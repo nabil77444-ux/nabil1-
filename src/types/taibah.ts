@@ -59,6 +59,10 @@ export interface UserProfile {
   localHashRounds?: number;
   passwordVersion?: string;
   passwordUpdatedAt?: Timestamp;
+  mustChangePassword?: boolean;
+  tempPasswordExpiresAt?: number;
+  activeResetRequestId?: string;
+  activatedBy?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -74,6 +78,7 @@ export interface RegistrationRequest {
   status: 'pending' | 'approved' | 'rejected';
   rejectionReason?: string;
   reviewedBy?: string;
+  activatedBy?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -84,8 +89,13 @@ export interface PasswordResetRequest {
   identifier: string;
   name?: string;
   phone?: string;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'code_sent' | 'approved' | 'completed' | 'rejected';
   resolvedBy?: string;
+  tempCode?: string;
+  tempCodeExpiresAt?: number;
+  botMessage?: string;
+  generatedBy?: string;
+  completedAt?: Timestamp;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -110,9 +120,15 @@ export interface CardDoc {
   id: string;
   packageId: string;
   cardNumber: string;
-  status: 'available' | 'assigned_to_agent' | 'sold' | 'returned' | 'recalled' | 'injected';
+  status: 'available' | 'assigned_to_agent' | 'assigned' | 'transferred' | 'sold' | 'returned' | 'recalled' | 'injected';
   ownerId: string;
+  ownerPhone?: string;
+  ownerName?: string;
+  ownerRole?: UserRole | string;
   agentId?: string;
+  assignedBy?: string;
+  clientId?: string;
+  assignedTo?: string;
   cardType?: 'electronic' | 'paper' | string;
   type?: string;
   format?: string;
@@ -289,11 +305,15 @@ export interface TopupRequest {
   items?: TopupLineItem[];
   totalCards: number;
   totalAmount: number;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'processing' | 'approved' | 'rejected';
   rejectionReason?: string;
   notes?: string;
   processedBy?: string;
+  processedByName?: string;
+  processedByRole?: UserRole;
   processedAt?: Timestamp;
+  transferredCardIds?: string[];
+  transferredCount?: number;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -373,6 +393,15 @@ export interface AppSettingsDoc {
   pdfFooterText?: string;
   appDescription?: string;
   apkDownloadUrl?: string;
+  botAutoActivateClients?: boolean;
+  botAutoActivateAgents?: boolean;
+  botAutoPasswordReset?: boolean;
+  updatedAt?: Timestamp;
+}
+
+export interface BotGatewayConfigDoc {
+  webhookUrl?: string;
+  webhookToken?: string;
   updatedAt?: Timestamp;
 }
 
@@ -413,6 +442,9 @@ export const DEFAULT_APP_SETTINGS: Omit<AppSettingsDoc, 'updatedAt'> = {
   lowStockThreshold: 20,
   agentDiscountPercent: 70,
   clientDiscountPercent: 80,
+  botAutoActivateClients: true,
+  botAutoActivateAgents: false,
+  botAutoPasswordReset: true,
   directSaleMessageTemplate: DEFAULT_DIRECT_SALE_TEMPLATE,
   smsMessageTemplate: DEFAULT_DIRECT_SALE_TEMPLATE,
   whatsappMessageTemplate: DEFAULT_DIRECT_SALE_TEMPLATE,

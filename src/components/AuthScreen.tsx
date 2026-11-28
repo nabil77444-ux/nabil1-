@@ -5,9 +5,10 @@ import {
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
 } from 'firebase/auth';
-import { collection, doc, getDocFromServer, getDocs, limit, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocFromServer, getDocs, limit, onSnapshot, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import {
   AlertCircle,
+  CheckCircle2,
   Clock,
   ExternalLink,
   Eye,
@@ -56,6 +57,7 @@ import {
 } from '../lib/biometric';
 import { useFeedback } from '../lib/feedback';
 import { useFirebase } from '../contexts/FirebaseContext';
+import { BOT_ACTOR_ID, computeResetTokenDocId } from '../lib/taibahBot';
 import {
   CloudTimeoutError,
   findCachedLocalUserHint,
@@ -436,6 +438,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
   const [bioStatus, setBioStatus] = useState(() => getBiometricMethodStatus());
   const [bioBusy, setBioBusy] = useState(false);
   const [showPinModal, setShowPinModal] = useState(false);
+  const [botActivatedNotice, setBotActivatedNotice] = useState<{
+    name: string;
+    phone: string;
+    email: string;
+    password?: string;
+    profile?: UserProfile;
+  } | null>(null);
 
   useEffect(() => {
     resetBiometricPromptLock();
@@ -446,6 +455,39 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
       resetBiometricPromptLock();
     };
   }, []);
+
+  // Live activation listener when a newly registered account is awaiting Admin review
+  useEffect(() => {
+    if (!sessionUnlocked || !firebaseUser?.uid || !profile || profile.status !== 'pending') {
+      return;
+    }
+    const unsub = onSnapshot(
+      doc(db, 'users', firebaseUser.uid),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as Partial<UserProfile>;
+        if (data.status === 'active') {
+          const liveProfile: UserProfile = {
+            ...profile,
+            ...data,
+            uid: firebaseUser.uid,
+            status: 'active',
+          };
+          setBotActivatedNotice({
+            name: liveProfile.name || profile.name,
+            phone: liveProfile.phone || profile.phone,
+            email: liveProfile.email || profile.email,
+            profile: liveProfile,
+          });
+          notifySuccess('تم تفعيل الحساب بنجاح ✅ يمكنك الآن فتح التطبيق وتشغيل حسابك.');
+        }
+      },
+      () => {
+        // Non-fatal transient listener error
+      }
+    );
+    return () => unsub();
+  }, [sessionUnlocked, firebaseUser, profile, notifySuccess]);
 
   // Auto-heal guard ONLY after user explicitly unlocked the current session
   useEffect(() => {
@@ -545,6 +587,109 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
         }
       } catch {
         // ignore restricted storage
+      }
+
+      // =========================================================================
+      // STEP 0: TAIBAH NET BOT TEMPORARY PASSWORD LOGIN (`TN-XXXXXX`, 30-min TTL)
+      // Checks deterministic non-PII `passwordResetTokens/{hashKey}` when user logs in with bot temp code
+      // =========================================================================
+      const normalizedPwdUpper = rawPassword.trim().toUpperCase();
+      if (/^TN-\d{6}$/.test(normalizedPwdUpper) && (typeof navigator === 'undefined' || navigator.onLine)) {
+        try {
+          const tokenKeyCandidates = Array.from(
+            new Set(
+              [
+                computeResetTokenDocId(normalizedPhone),
+                computeResetTokenDocId(normalizedEmail),
+                computeResetTokenDocId(cleanId),
+              ].filter(Boolean)
+            )
+          );
+          for (const tokenDocId of tokenKeyCandidates) {
+            const tokenSnap = await raceWithTimeout(
+              getDocFromServer(doc(db, 'passwordResetTokens', tokenDocId)),
+              4500
+            ).catch(() => null);
+            if (!tokenSnap || !tokenSnap.exists()) continue;
+            const tokenData = tokenSnap.data() as {
+              uid: string;
+              role: 'agent' | 'client';
+              status: UserProfile['status'];
+              parentAgentId?: string;
+              discountRate?: number;
+              passwordHash: string;
+              passwordSalt: string;
+              hashRounds?: number;
+              passwordVersion?: string;
+              expiresAtMs: number;
+              resetRequestId?: string;
+              consumed?: boolean;
+            };
+
+            if (tokenData.consumed === true) {
+              notifyError(
+                'تم استخدام الرمز المؤقت مسبقاً',
+                'اطلب رمزاً مؤقتاً جديداً من «نسيت كلمة المرور» أو سجّل بكلمة مرورك الجديدة.'
+              );
+              return;
+            }
+            if (Date.now() > Number(tokenData.expiresAtMs || 0)) {
+              notifyError(
+                'انتهت صلاحية كلمة المرور المؤقتة (30 دقيقة)',
+                'اضغط «نسيت كلمة المرور» للحصول على رمز مؤقت جديد فوراً.'
+              );
+              return;
+            }
+            if (tokenData.status === 'suspended' || tokenData.status === 'rejected') {
+              notifyError('تم إيقاف الحساب', 'تم إيقاف هذا الحساب مؤقتاً من قِبل الإدارة.');
+              return;
+            }
+            if (
+              verifyPasswordAgainstSaltedHash(
+                normalizedPwdUpper,
+                tokenData.passwordHash,
+                tokenData.passwordSalt,
+                tokenData.hashRounds
+              )
+            ) {
+              const cachedHint = findCachedLocalUserHint(cleanId, tokenData.uid);
+              const tempLoginProfile: UserProfile = {
+                uid: tokenData.uid,
+                name: cachedHint?.name || (normalizedPhone ? `حساب ${normalizedPhone}` : 'مستخدم طيبة نت'),
+                phone: normalizedPhone || cachedHint?.phone || '',
+                email: normalizedEmail || cachedHint?.email || `${normalizedPhone}@taibah.net`,
+                role: tokenData.role || cachedHint?.role || 'client',
+                status: 'active',
+                parentAgentId: tokenData.parentAgentId || cachedHint?.parentAgentId || '',
+                discountRate:
+                  typeof tokenData.discountRate === 'number'
+                    ? tokenData.discountRate
+                    : cachedHint?.discountRate || 85,
+                balance: cachedHint?.balance || 0,
+                mustChangePassword: true,
+                tempPasswordExpiresAt: tokenData.expiresAtMs,
+                activeResetRequestId: tokenData.resetRequestId || '',
+                passwordVersion: tokenData.passwordVersion,
+              };
+              clearManualSignOutForBiometric();
+              saveAccountToLocalVaultSync(
+                tempLoginProfile,
+                normalizedPwdUpper,
+                cleanId,
+                tokenData.passwordVersion
+              );
+              activateLocalSession(tempLoginProfile, {
+                email: tempLoginProfile.email,
+                password: normalizedPwdUpper,
+              });
+              onUnlockSession(tempLoginProfile.uid, tempLoginProfile.email);
+              notifySuccess('تم التحقق من كلمة المرور المؤقتة — يرجى تعيين كلمة مرورك الجديدة الآن ✅');
+              return;
+            }
+          }
+        } catch {
+          // Fall through to standard verification if offline/unreachable
+        }
       }
 
       // =========================================================================
@@ -1244,23 +1389,56 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
       const cred = await createUserWithEmailAndPassword(auth, authEmail, rawRegPassword);
       const uid = cred.user.uid;
 
-      // 1. Create pending user profile in Firestore (no discount % exposed on registration!)
+      // Check Taibah Net Bot auto-activation setting from `settings/global`
+      let autoActivateClients = true;
+      let autoActivateAgents = false;
+      let defaultAgentRate = 70;
+      let defaultClientRate = 80;
+      try {
+        const settingsSnap = await raceWithTimeout(getDoc(doc(db, 'settings', 'global')), 3500);
+        if (settingsSnap.exists()) {
+          const s = settingsSnap.data() as {
+            botAutoActivateClients?: boolean;
+            botAutoActivateAgents?: boolean;
+            agentDiscountPercent?: number;
+            clientDiscountPercent?: number;
+          };
+          autoActivateClients = s.botAutoActivateClients !== false;
+          autoActivateAgents = s.botAutoActivateAgents === true;
+          if (typeof s.agentDiscountPercent === 'number') defaultAgentRate = s.agentDiscountPercent;
+          if (typeof s.clientDiscountPercent === 'number') defaultClientRate = s.clientDiscountPercent;
+        }
+      } catch {
+        // Default to bot auto-activation for clients ON, agents OFF
+      }
+
+      const shouldAutoActivate =
+        (regRole === 'client' && autoActivateClients) ||
+        (regRole === 'agent' && autoActivateAgents);
+      const assignedRate = shouldAutoActivate
+        ? regRole === 'agent'
+          ? defaultAgentRate
+          : defaultClientRate
+        : 100;
+
+      // 1. Create user profile in Firestore (auto-activated by Taibah Bot when enabled!)
       await setDoc(doc(db, 'users', uid), {
         uid,
         name: cleanName.slice(0, 100),
         phone: cleanPhone.slice(0, 20),
         email: authEmail.slice(0, 120),
         role: regRole,
-        status: 'pending',
+        status: shouldAutoActivate ? 'active' : 'pending',
         parentAgentId: '',
-        discountRate: 100,
+        discountRate: assignedRate,
         balance: 0,
         fcmTokens: [],
+        ...(shouldAutoActivate ? { activatedBy: BOT_ACTOR_ID } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
 
-      // 2. Create real-time registration request for Super Admin onSnapshot queue
+      // 2. Create real-time registration request record for Super Admin onSnapshot queue
       const reqId = generateSafeDocId('reg');
       await setDoc(doc(db, 'registrationRequests', reqId), {
         applicantUid: uid,
@@ -1269,7 +1447,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
         email: authEmail.slice(0, 120),
         requestedRole: regRole,
         parentAgentId: '',
-        status: 'pending',
+        status: shouldAutoActivate ? 'approved' : 'pending',
+        ...(shouldAutoActivate ? { activatedBy: BOT_ACTOR_ID, reviewedBy: BOT_ACTOR_ID } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1279,16 +1458,44 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
       await setDoc(doc(db, 'notifications', notifId), {
         recipientId: 'super_admin',
         senderId: uid,
-        title: 'طلب انضمام حساب جديد',
-        body: `تقدّم ${cleanName} (${cleanPhone}) بطلب فتح حساب ${regRole === 'agent' ? 'وكيل' : 'عميل / نقطة بيع'}.`,
+        title: shouldAutoActivate ? 'تفعيل حساب تلقائي بواسطة الروبوت ✅' : 'طلب انضمام حساب جديد',
+        body: shouldAutoActivate
+          ? `سجّل ${cleanName} (${cleanPhone}) كـ ${regRole === 'agent' ? 'وكيل' : 'عميل / نقطة بيع'} وتم تفعيل حسابه تلقائياً بواسطة روبوت طيبة نت ✅.`
+          : `تقدّم ${cleanName} (${cleanPhone}) بطلب فتح حساب ${regRole === 'agent' ? 'وكيل' : 'عميل / نقطة بيع'}.`,
         category: 'registration',
         targetRoute: 'agents_management',
         isRead: false,
         createdAt: serverTimestamp(),
       });
 
-      onUnlockSession();
-      notifySuccess('تم إرسال طلب فتح الحساب للإدارة بنجاح — سيظهر لديكم التفعيل فور الاعتماد');
+      if (shouldAutoActivate) {
+        const activeNewProfile: UserProfile = {
+          uid,
+          name: cleanName.slice(0, 100),
+          phone: cleanPhone.slice(0, 20),
+          email: authEmail.slice(0, 120),
+          role: regRole,
+          status: 'active',
+          parentAgentId: '',
+          discountRate: assignedRate,
+          balance: 0,
+          activatedBy: BOT_ACTOR_ID,
+          fcmTokens: [],
+        };
+        saveAccountToLocalVaultSync(activeNewProfile, rawRegPassword, cleanPhone);
+        rememberSessionCredentialInMemory(authEmail, rawRegPassword);
+        setBotActivatedNotice({
+          name: cleanName,
+          phone: cleanPhone,
+          email: authEmail,
+          password: rawRegPassword,
+          profile: activeNewProfile,
+        });
+        notifySuccess('تم تفعيل الحساب بنجاح ✅ يمكنك الآن فتح التطبيق وتشغيل حسابك.');
+      } else {
+        onUnlockSession(uid, authEmail);
+        notifySuccess('تم إرسال طلب فتح الحساب للإدارة بنجاح — سيظهر لديكم التفعيل فور الاعتماد');
+      }
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/operation-not-allowed' || code === 'auth/configuration-not-found') {
@@ -1331,7 +1538,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
         await sendPasswordResetEmail(auth, cleaned.toLowerCase()).catch(() => {});
       }
 
-      notifySuccess('تم إرسال طلب استعادة كلمة المرور للإدارة بنجاح');
+      notifySuccess(
+        'تم إرسال طلب استعادة كلمة المرور بنجاح — سيقوم روبوت شبكة طيبة نت بتجهيز كلمة مرور مؤقتة وإرسالها إليك خلال لحظات ✅'
+      );
       if (resetIdentifierRef.current) resetIdentifierRef.current.value = '';
       if (resetNameRef.current) resetNameRef.current.value = '';
       setView('login');
@@ -1342,6 +1551,79 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
       setSubmitting(false);
     }
   };
+
+  // Post-registration live activation confirmation card (bot auto-activated OR live admin approval)
+  if (botActivatedNotice) {
+    return (
+      <div
+        dir="rtl"
+        className="taibah-app-frame h-[100dvh] w-full overflow-hidden flex items-center justify-center bg-gradient-to-b from-[#0F172A] via-[#1A365D] to-[#0F172A] p-4 safe-top safe-bottom"
+      >
+        <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-6 shadow-2xl text-center space-y-3">
+          <div className="w-16 h-16 rounded-full mx-auto p-1 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shadow-lg">
+            <div className="w-full h-full rounded-full bg-[#061124] flex items-center justify-center overflow-hidden p-1">
+              <img
+                src={TAIBAH_ASSETS.logo}
+                alt="شعار شبكة طيبة نت"
+                referrerPolicy="no-referrer"
+                className="w-full h-full rounded-full object-contain"
+              />
+            </div>
+          </div>
+          <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400">
+            <CheckCircle2 className="w-7 h-7" />
+          </div>
+          <h2 className="text-lg font-extrabold text-emerald-700 dark:text-emerald-400">
+            تم تفعيل الحساب بنجاح ✅
+          </h2>
+          <p className="text-xs font-bold text-slate-700 dark:text-slate-200 leading-relaxed">
+            مرحباً <strong className="text-[#1A365D] dark:text-[#FDE68A]">{botActivatedNotice.name}</strong> ({botActivatedNotice.phone}) — يمكنك الآن فتح التطبيق وتشغيل حسابك مباشرة.
+          </p>
+          <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-300 dark:border-emerald-800 px-3 py-2 text-[11px] font-extrabold text-emerald-800 dark:text-emerald-200">
+            شبكة طيبة نت اللاسلكية 🌐 — تم التفعيل الفوري بواسطة روبوت طيبة نت
+          </div>
+          <div className="space-y-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                const info = botActivatedNotice;
+                setBotActivatedNotice(null);
+                if (info.profile && info.password) {
+                  clearManualSignOutForBiometric();
+                  activateLocalSession(info.profile, {
+                    email: info.email,
+                    password: info.password,
+                  });
+                  onUnlockSession(info.profile.uid, info.email);
+                } else {
+                  if (identifierRef.current) identifierRef.current.value = info.phone;
+                  setView('login');
+                }
+              }}
+              className="w-full min-h-[46px] royal-btn-3d border-2 border-[#D4AF37] text-white font-extrabold text-sm rounded-xl flex items-center justify-center gap-2 shadow-md"
+            >
+              <LogIn className="w-4 h-4 text-[#FDE68A]" />
+              <span>دخول مباشر للتطبيق الآن</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const phoneToFill = botActivatedNotice.phone;
+                setBotActivatedNotice(null);
+                setView('login');
+                window.setTimeout(() => {
+                  if (identifierRef.current) identifierRef.current.value = phoneToFill;
+                }, 50);
+              }}
+              className="w-full min-h-[40px] rounded-xl border-2 border-slate-300 dark:border-slate-700 text-xs font-extrabold text-slate-600 dark:text-slate-300"
+            >
+              تسجيل الدخول برقم الهاتف ({botActivatedNotice.phone})
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // Post-login status gates — shown ONLY after user explicitly unlocked this session!
   if (sessionUnlocked && firebaseUser && profileLoading && !needsAdminEmailVerification) {

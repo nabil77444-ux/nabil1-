@@ -732,6 +732,7 @@ public class TaibahUpdateNotifierPlugin extends Plugin {
             boolean appendMode;
             long downloaded;
             long totalBytes;
+            long serverContentLength = -1L;
 
             if (responseCode == HttpURLConnection.HTTP_PARTIAL && existingBytes > 0L) {
                 appendMode = true;
@@ -739,9 +740,11 @@ public class TaibahUpdateNotifierPlugin extends Plugin {
                 long contentLen = getContentLengthSafe(conn);
                 long rangeTotal = parseTotalFromContentRange(conn.getHeaderField("Content-Range"));
                 if (rangeTotal > 0L) {
+                    serverContentLength = rangeTotal;
                     totalBytes = rangeTotal;
                 } else if (contentLen > 0L) {
-                    totalBytes = existingBytes + contentLen;
+                    serverContentLength = existingBytes + contentLen;
+                    totalBytes = serverContentLength;
                 } else {
                     totalBytes = expectedBytes;
                 }
@@ -749,7 +752,12 @@ public class TaibahUpdateNotifierPlugin extends Plugin {
                 appendMode = false;
                 downloaded = 0L;
                 long contentLen = getContentLengthSafe(conn);
-                totalBytes = contentLen > 0L ? contentLen : expectedBytes;
+                if (contentLen > 0L) {
+                    serverContentLength = contentLen;
+                    totalBytes = contentLen;
+                } else {
+                    totalBytes = expectedBytes;
+                }
             } else {
                 throw new IOException("استجابة السيرفر غير صالحة (HTTP " + responseCode + ")");
             }
@@ -824,11 +832,17 @@ public class TaibahUpdateNotifierPlugin extends Plugin {
                 throw ioErr;
             }
 
-            if (totalBytes > 0L && downloaded < totalBytes) {
-                throw new IOException("انقطع التحميل قبل الاكتمال (" + downloaded + "/" + totalBytes + ")");
-            }
             if (downloaded <= 0L) {
                 throw new IOException("الملف المستلم فارغ");
+            }
+            if (serverContentLength > 0L && downloaded != serverContentLength) {
+                throw new IOException("عدم تطابق حجم الحزمة مع السيرفر (" + downloaded + "/" + serverContentLength + ")");
+            }
+            if (serverContentLength <= 0L && expectedBytes > 0L && downloaded != expectedBytes) {
+                throw new IOException("عدم تطابق حجم الحزمة المتوقع (" + downloaded + "/" + expectedBytes + ")");
+            }
+            if (partFile.length() != downloaded) {
+                throw new IOException("حجم الملف المحفوظ على الجهاز لا يطابق الحجم المستلم (" + partFile.length() + "/" + downloaded + ")");
             }
 
             emitProgress(downloaded, Math.max(downloaded, totalBytes), 95, 0.0, mirrorIndex, mirrorCount, mirrorLabel, "downloading");

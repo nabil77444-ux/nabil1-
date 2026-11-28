@@ -206,10 +206,13 @@ interface SerializedTopup {
   items?: TopupLineItem[];
   totalCards: number;
   totalAmount: number;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'processing' | 'approved' | 'rejected';
   rejectionReason?: string;
   notes?: string;
   processedBy?: string;
+  processedByName?: string;
+  processedByRole?: TopupRequest['processedByRole'];
+  transferredCount?: number;
   processedAtMs?: number;
   createdAtMs: number;
   updatedAtMs: number;
@@ -240,6 +243,9 @@ export function saveCachedTopupRequests(uid: string, list: TopupRequest[]): void
       rejectionReason: t.rejectionReason,
       notes: t.notes,
       processedBy: t.processedBy,
+      processedByName: t.processedByName,
+      processedByRole: t.processedByRole,
+      transferredCount: t.transferredCount,
       processedAtMs: t.processedAt?.toMillis?.(),
       createdAtMs: t.createdAt?.toMillis?.() ?? Date.now(),
       updatedAtMs: t.updatedAt?.toMillis?.() ?? Date.now(),

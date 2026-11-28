@@ -38,6 +38,9 @@ export interface LocalVaultAccount {
   passwordHash: string;
   hashRounds?: number;
   passwordVersion?: string;
+  mustChangePassword?: boolean;
+  tempPasswordExpiresAt?: number;
+  activeResetRequestId?: string;
   biometricEnabled?: boolean;
   activatedAt: number;
   lastLoginAt: number;
@@ -503,6 +506,9 @@ export function saveAccountToLocalVaultSync(
     passwordHash,
     hashRounds: DEFAULT_HASH_ROUNDS,
     passwordVersion: passwordVersion ?? existing?.passwordVersion,
+    mustChangePassword: profile.mustChangePassword === true,
+    tempPasswordExpiresAt: profile.tempPasswordExpiresAt,
+    activeResetRequestId: profile.activeResetRequestId,
     activatedAt: existing?.activatedAt || now,
     lastLoginAt: now,
     updatedAt: now,
@@ -561,7 +567,19 @@ export function updateVaultAccountProfile(
   patch: Partial<
     Pick<
       LocalVaultAccount,
-      'name' | 'phone' | 'email' | 'role' | 'status' | 'disabled' | 'parentAgentId' | 'discountRate' | 'balance' | 'passwordVersion'
+      | 'name'
+      | 'phone'
+      | 'email'
+      | 'role'
+      | 'status'
+      | 'disabled'
+      | 'parentAgentId'
+      | 'discountRate'
+      | 'balance'
+      | 'passwordVersion'
+      | 'mustChangePassword'
+      | 'tempPasswordExpiresAt'
+      | 'activeResetRequestId'
     >
   >
 ): LocalVaultAccount | null {
@@ -662,6 +680,9 @@ export function vaultAccountToUserProfile(acc: LocalVaultAccount): UserProfile {
     parentAgentId: acc.parentAgentId || '',
     discountRate: acc.discountRate,
     balance: acc.balance,
+    mustChangePassword: acc.mustChangePassword === true,
+    tempPasswordExpiresAt: acc.tempPasswordExpiresAt,
+    activeResetRequestId: acc.activeResetRequestId,
     fcmTokens: [],
   };
 }

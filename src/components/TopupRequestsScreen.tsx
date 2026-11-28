@@ -5,6 +5,7 @@ import {
   Clock,
   CloudOff,
   Inbox,
+  Loader2,
   MessageCircle,
   Minus,
   Phone,
@@ -43,6 +44,7 @@ interface GroupedRequester {
   requesterRole: 'agent' | 'client';
   discountRate: number;
   targetName: string;
+  parentAgentLabel?: string;
   requests: TopupRequest[];
   pendingCount: number;
   offlinePendingCount: number;
@@ -90,6 +92,8 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
 
   // Agent 2-tab switcher: 'incoming' (طلبات عملائي) | 'outgoing' (طلباتي للإدارة)
   const [agentTab, setAgentTab] = useState<'incoming' | 'outgoing'>('incoming');
+  // Super Admin filter bar: 'all' (الكل) | 'agents' (طلبات الوكلاء) | 'clients' (طلبات العملاء)
+  const [adminFilter, setAdminFilter] = useState<'all' | 'agents' | 'clients'>('all');
 
   // Resolve client's parent agent ID & display name gracefully without reading agent PII docs
   const clientParentAgentId = useMemo(
@@ -168,27 +172,56 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
       .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
   }, [isClient, profile?.uid, topupRequests]);
 
-  // Super Admin Requests: ONLY requests directed to Super Admin (agents + direct admin clients; never mix agent sub-clients)
-  const adminDirectedRequests = useMemo(() => {
+  // Super Admin Requests: ALL requests (Agents + Direct Clients + Agent-linked Clients) with instant filter bar
+  const allAdminVisibleRequests = useMemo(() => {
     if (!isAdmin) return [];
-    return topupRequests.filter((req) => {
-      if (req.targetRole === 'agent') return false;
-      if (req.targetAgentId && req.targetAgentId !== 'super_admin') return false;
-      if (req.targetId && req.targetId !== 'super_admin') return false;
-      if (req.requesterRole === 'client') {
-        const requesterDoc = managedUsers.find((u) => u.uid === req.requesterId);
-        if (getParentAgentIdOf(requesterDoc)) return false;
-      }
-      return true;
+    return [...topupRequests].sort((a, b) => {
+      const aPending = a.status === 'pending' ? 1 : 0;
+      const bPending = b.status === 'pending' ? 1 : 0;
+      if (aPending !== bPending) return bPending - aPending;
+      return (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0);
     });
-  }, [isAdmin, topupRequests, managedUsers]);
+  }, [isAdmin, topupRequests]);
+
+  const adminFilterCounts = useMemo(() => {
+    const allCount = allAdminVisibleRequests.length;
+    const agentsCount = allAdminVisibleRequests.filter((r) => r.requesterRole === 'agent').length;
+    const clientsCount = allAdminVisibleRequests.filter((r) => r.requesterRole === 'client').length;
+    return { allCount, agentsCount, clientsCount };
+  }, [allAdminVisibleRequests]);
+
+  const adminFilteredRequests = useMemo(() => {
+    if (adminFilter === 'agents') {
+      return allAdminVisibleRequests.filter((r) => r.requesterRole === 'agent');
+    }
+    if (adminFilter === 'clients') {
+      return allAdminVisibleRequests.filter((r) => r.requesterRole === 'client');
+    }
+    return allAdminVisibleRequests;
+  }, [allAdminVisibleRequests, adminFilter]);
 
   // Group requests by Requester for Super Admin view
   const groupedAdminCards = useMemo<GroupedRequester[]>(() => {
     if (!isAdmin) return [];
     const map = new Map<string, GroupedRequester>();
-    for (const req of adminDirectedRequests) {
+    for (const req of adminFilteredRequests) {
       const isOff = isOfflineQueuedTopupId(req.id);
+      const requesterDoc = managedUsers.find((u) => u.uid === req.requesterId);
+      const linkedAgentUid =
+        req.targetAgentId && req.targetAgentId !== 'super_admin'
+          ? req.targetAgentId
+          : req.targetRole === 'agent' && req.targetId && req.targetId !== 'super_admin'
+            ? req.targetId
+            : getParentAgentIdOf(requesterDoc);
+      const linkedAgentDoc = linkedAgentUid
+        ? managedUsers.find((u) => u.uid === linkedAgentUid)
+        : undefined;
+      const parentAgentLabel =
+        req.requesterRole === 'client' && linkedAgentUid
+          ? linkedAgentDoc?.name ||
+            (req.targetName && req.targetName !== SUPER_ADMIN_CONFIG.name ? req.targetName : 'وكيل معتمد')
+          : '';
+
       const existing = map.get(req.requesterId);
       if (existing) {
         existing.requests.push(req);
@@ -196,6 +229,9 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
         if (isOff) existing.offlinePendingCount += 1;
         existing.totalCards += Number(req.totalCards) || 0;
         existing.totalAmount += Number(req.totalAmount) || 0;
+        if (!existing.parentAgentLabel && parentAgentLabel) {
+          existing.parentAgentLabel = parentAgentLabel;
+        }
       } else {
         map.set(req.requesterId, {
           requesterId: req.requesterId,
@@ -207,7 +243,8 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
             (req.requesterRole === 'agent'
               ? appSettings.agentDiscountPercent
               : appSettings.clientDiscountPercent),
-          targetName: req.targetName || SUPER_ADMIN_CONFIG.name,
+          targetName: parentAgentLabel || req.targetName || SUPER_ADMIN_CONFIG.name,
+          parentAgentLabel,
           requests: [req],
           pendingCount: req.status === 'pending' ? 1 : 0,
           offlinePendingCount: isOff ? 1 : 0,
@@ -217,7 +254,7 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
       }
     }
     return Array.from(map.values()).sort((a, b) => b.pendingCount - a.pendingCount);
-  }, [isAdmin, adminDirectedRequests, appSettings]);
+  }, [isAdmin, adminFilteredRequests, managedUsers, appSettings]);
 
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const selectedGroup = useMemo(
@@ -358,10 +395,23 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
         </span>
       );
     }
+    if (req.status === 'processing') {
+      return (
+        <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-lg flex items-center gap-1 bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-200">
+          <Loader2 className="w-3 h-3 shrink-0 animate-spin" /> جاري نقل الكروت...
+        </span>
+      );
+    }
     if (req.status === 'approved') {
+      const fulfilledByLabel =
+        req.processedByRole === 'agent' && req.processedByName
+          ? `تمت التغذية بواسطة الوكيل ${req.processedByName} ✅`
+          : req.processedByRole === 'super_admin'
+            ? 'تمت التغذية بواسطة الإدارة ✅'
+            : 'تمت التغذية ✅';
       return (
         <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-lg flex items-center gap-1 bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
-          <CheckCircle2 className="w-3 h-3 shrink-0" /> تمت التغذية ✅
+          <CheckCircle2 className="w-3 h-3 shrink-0" /> {fulfilledByLabel}
         </span>
       );
     }
@@ -776,16 +826,56 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
       )}
 
       {/* ================================================================= */}
-      {/* VIEW 4: SUPER ADMIN — GROUPED REQUESTS DIRECTED TO SUPER ADMIN    */}
+      {/* VIEW 4: SUPER ADMIN — ALL REQUESTS (AGENTS + DIRECT & AGENT CLIENTS) */}
       {/* ================================================================= */}
       {isAdmin && (
         <>
+          {/* Top Filter Bar: All / Agents / Clients */}
+          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800 border-2 border-[#D4AF37]/70">
+            <button
+              type="button"
+              onClick={() => setAdminFilter('all')}
+              className={`min-h-[38px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1 ${
+                adminFilter === 'all'
+                  ? 'bg-[#1A365D] text-[#FDE68A] border border-[#D4AF37] shadow-sm'
+                  : 'text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              <span>الكل</span>
+              <span className="text-[10px] opacity-85 tabular-nums">({adminFilterCounts.allCount})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdminFilter('agents')}
+              className={`min-h-[38px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1 ${
+                adminFilter === 'agents'
+                  ? 'bg-[#1A365D] text-[#FDE68A] border border-[#D4AF37] shadow-sm'
+                  : 'text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              <span>طلبات الوكلاء</span>
+              <span className="text-[10px] opacity-85 tabular-nums">({adminFilterCounts.agentsCount})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdminFilter('clients')}
+              className={`min-h-[38px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1 ${
+                adminFilter === 'clients'
+                  ? 'bg-[#1A365D] text-[#FDE68A] border border-[#D4AF37] shadow-sm'
+                  : 'text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              <span>طلبات العملاء</span>
+              <span className="text-[10px] opacity-85 tabular-nums">({adminFilterCounts.clientsCount})</span>
+            </button>
+          </div>
+
           {groupedAdminCards.length === 0 ? (
             <div className="rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/60 p-8 text-center">
               <Send className="w-10 h-10 mx-auto text-[#D4AF37] mb-2" />
-              <h3 className="text-sm font-extrabold">لا توجد طلبات تغذية موجّهة للإدارة حالياً (0)</h3>
+              <h3 className="text-sm font-extrabold">لا توجد طلبات تغذية في هذا التصنيف حالياً (0)</h3>
               <p className="text-xs text-slate-500 mt-1">
-                طلبات التغذية من الوكلاء والعملاء المباشرين تظهر هنا فوراً للتنفيذ، بينما تُوجَّه طلبات عملاء الوكلاء تلقائياً إلى وكلائهم.
+                تظهر هنا جميع طلبات التغذية للوكلاء والعملاء المباشرين وعملاء الوكلاء لحظياً مع منع التنفيذ المزدوج.
               </p>
             </div>
           ) : (
@@ -793,9 +883,16 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
               {groupedAdminCards.map((group) => {
                 const firstLetter = group.requesterName.trim().charAt(0) || 'ط';
                 const hasPending = group.pendingCount > 0;
+                const latestApproved = group.requests.find((r) => r.status === 'approved');
                 const actionablePending = group.requests.find(
                   (r) => r.status === 'pending' && !isOfflineQueuedTopupId(r.id)
                 );
+                const groupFulfilledText = latestApproved
+                  ? latestApproved.processedByRole === 'agent' && latestApproved.processedByName
+                    ? `تمت التغذية بواسطة الوكيل ${latestApproved.processedByName} ✅`
+                    : 'تمت التغذية بواسطة الإدارة ✅'
+                  : 'تمت التغذية ✅';
+
                 return (
                   <div
                     key={group.requesterId}
@@ -813,11 +910,17 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                           <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
                             {getRoleArabicLabel(group.requesterRole)} · نسبة {group.discountRate}%
                           </div>
+                          {group.parentAgentLabel && (
+                            <div className="mt-0.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-300 dark:border-blue-700 text-[10.5px] font-extrabold text-[#1A365D] dark:text-blue-200">
+                              <UserCheck className="w-3 h-3 shrink-0" />
+                              <span>الوكيل التابع له: {group.parentAgentLabel}</span>
+                            </div>
+                          )}
                         </div>
                       </div>
 
                       <span
-                        className={`shrink-0 px-2.5 py-1 rounded-xl text-[11px] font-extrabold ${
+                        className={`shrink-0 px-2.5 py-1 rounded-xl text-[10.5px] font-extrabold ${
                           group.offlinePendingCount > 0
                             ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-200'
                             : hasPending
@@ -829,7 +932,7 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                           ? `أوفلاين (${group.offlinePendingCount})`
                           : hasPending
                             ? `قيد الانتظار (${group.pendingCount})`
-                            : 'تمت التغذية ✅'}
+                            : groupFulfilledText}
                       </span>
                     </div>
 

@@ -105,7 +105,13 @@ service cloud.firestore {
 
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'name', 'phone', 'email', 'role', 'status', 'parentAgentId', 'discountRate', 'balance', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'name', 'phone', 'email', 'role', 'status', 'parentAgentId', 'parentAgentName', 'discountRate', 'balance', 'fcmTokens', 'rejectionReason', 'linkedSourceId', 'localPasswordHash', 'localPasswordSalt', 'localHashRounds', 'passwordVersion', 'passwordUpdatedAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'name', 'phone', 'email', 'role', 'status', 'parentAgentId', 'parentAgentName',
+          'discountRate', 'balance', 'fcmTokens', 'rejectionReason', 'linkedSourceId',
+          'localPasswordHash', 'localPasswordSalt', 'localHashRounds', 'passwordVersion', 'passwordUpdatedAt',
+          'mustChangePassword', 'tempPasswordExpiresAt', 'activeResetRequestId', 'activatedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
         isValidId(data.uid) &&
         isValidString(data.name, 2, 100) &&
         isValidString(data.phone, 7, 20) &&
@@ -124,6 +130,10 @@ service cloud.firestore {
         (!('localHashRounds' in data) || (data.localHashRounds is number && data.localHashRounds >= 1 && data.localHashRounds <= 5000)) &&
         (!('passwordVersion' in data) || isValidString(data.passwordVersion, 1, 64)) &&
         (!('passwordUpdatedAt' in data) || data.passwordUpdatedAt is timestamp) &&
+        (!('mustChangePassword' in data) || data.mustChangePassword is bool) &&
+        (!('tempPasswordExpiresAt' in data) || (data.tempPasswordExpiresAt is number && data.tempPasswordExpiresAt >= 0)) &&
+        (!('activeResetRequestId' in data) || isValidString(data.activeResetRequestId, 0, 128)) &&
+        (!('activatedBy' in data) || isValidString(data.activatedBy, 0, 128)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -199,7 +209,7 @@ service cloud.firestore {
 
     function isValidRegistrationRequest(data) {
       return data.keys().hasAll(['applicantUid', 'name', 'phone', 'email', 'requestedRole', 'parentAgentId', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['applicantUid', 'name', 'phone', 'email', 'requestedRole', 'parentAgentId', 'status', 'rejectionReason', 'reviewedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['applicantUid', 'name', 'phone', 'email', 'requestedRole', 'parentAgentId', 'status', 'rejectionReason', 'reviewedBy', 'activatedBy', 'createdAt', 'updatedAt']) &&
         isValidId(data.applicantUid) &&
         isValidString(data.name, 2, 100) &&
         isValidString(data.phone, 7, 20) &&
@@ -209,20 +219,52 @@ service cloud.firestore {
         data.status in ['pending', 'approved', 'rejected'] &&
         (!('rejectionReason' in data) || isValidString(data.rejectionReason, 0, 300)) &&
         (!('reviewedBy' in data) || isValidString(data.reviewedBy, 0, 128)) &&
+        (!('activatedBy' in data) || isValidString(data.activatedBy, 0, 128)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
     function isValidPasswordResetRequest(data) {
       return data.keys().hasAll(['identifier', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['requesterUid', 'identifier', 'name', 'phone', 'status', 'resolvedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'requesterUid', 'identifier', 'name', 'phone', 'status',
+          'tempCode', 'tempCodeExpiresAt', 'botMessage', 'generatedBy', 'resolvedBy', 'completedAt',
+          'createdAt', 'updatedAt'
+        ]) &&
         isValidString(data.identifier, 3, 120) &&
         (!('requesterUid' in data) || isValidString(data.requesterUid, 0, 128)) &&
         (!('name' in data) || isValidString(data.name, 0, 100)) &&
         (!('phone' in data) || isValidString(data.phone, 0, 20)) &&
-        data.status in ['pending', 'approved', 'rejected'] &&
+        data.status in ['pending', 'code_sent', 'approved', 'completed', 'rejected'] &&
+        (!('tempCode' in data) || isValidString(data.tempCode, 0, 32)) &&
+        (!('tempCodeExpiresAt' in data) || (data.tempCodeExpiresAt is number && data.tempCodeExpiresAt >= 0)) &&
+        (!('botMessage' in data) || isValidString(data.botMessage, 0, 1500)) &&
+        (!('generatedBy' in data) || isValidString(data.generatedBy, 0, 128)) &&
         (!('resolvedBy' in data) || isValidString(data.resolvedBy, 0, 128)) &&
+        (!('completedAt' in data) || data.completedAt is timestamp) &&
         data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPasswordResetToken(data) {
+      return data.keys().hasAll(['uid', 'role', 'status', 'passwordHash', 'passwordSalt', 'expiresAtMs', 'consumed', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'role', 'status', 'parentAgentId', 'discountRate',
+          'passwordHash', 'passwordSalt', 'hashRounds', 'passwordVersion',
+          'expiresAtMs', 'resetRequestId', 'consumed', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.role in ['agent', 'client'] &&
+        data.status in ['pending', 'active', 'rejected', 'suspended'] &&
+        (!('parentAgentId' in data) || isValidString(data.parentAgentId, 0, 128)) &&
+        (!('discountRate' in data) || (data.discountRate is number && data.discountRate >= 0 && data.discountRate <= 100)) &&
+        isValidString(data.passwordHash, 32, 128) &&
+        isValidString(data.passwordSalt, 8, 64) &&
+        (!('hashRounds' in data) || (data.hashRounds is number && data.hashRounds >= 1 && data.hashRounds <= 5000)) &&
+        (!('passwordVersion' in data) || isValidString(data.passwordVersion, 1, 64)) &&
+        data.expiresAtMs is number && data.expiresAtMs > 0 &&
+        (!('resetRequestId' in data) || isValidString(data.resetRequestId, 0, 128)) &&
+        data.consumed is bool &&
         data.updatedAt is timestamp;
     }
 
@@ -246,13 +288,24 @@ service cloud.firestore {
     function isValidCardDoc(data) {
       return data.keys().hasAll(['packageId', 'cardNumber', 'status', 'ownerId', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
-          'packageId', 'cardNumber', 'status', 'ownerId', 'soldTo', 'soldToName', 'soldToPhone',
+          'packageId', 'cardNumber', 'status', 'ownerId', 'ownerPhone', 'ownerName', 'ownerRole',
+          'agentId', 'assignedBy', 'clientId', 'assignedTo', 'cardType', 'price',
+          'soldTo', 'soldToName', 'soldToPhone',
           'saleType', 'saleId', 'batchId', 'recalledFrom', 'previousOwnerId', 'createdAt', 'updatedAt'
         ]) &&
         isValidString(data.packageId, 1, 64) &&
         data.cardNumber is string && data.cardNumber.size() >= 10 && data.cardNumber.size() <= 11 && data.cardNumber.matches('^[0-9]{10,11}$') &&
-        data.status in ['available', 'assigned_to_agent', 'sold', 'returned', 'recalled', 'injected'] &&
+        data.status in ['available', 'assigned_to_agent', 'assigned', 'transferred', 'sold', 'returned', 'recalled', 'injected'] &&
         isValidId(data.ownerId) &&
+        (!('ownerPhone' in data) || isValidString(data.ownerPhone, 0, 32)) &&
+        (!('ownerName' in data) || isValidString(data.ownerName, 0, 128)) &&
+        (!('ownerRole' in data) || data.ownerRole in ['super_admin', 'agent', 'client', '']) &&
+        (!('agentId' in data) || isValidString(data.agentId, 0, 128)) &&
+        (!('assignedBy' in data) || isValidString(data.assignedBy, 0, 128)) &&
+        (!('clientId' in data) || isValidString(data.clientId, 0, 128)) &&
+        (!('assignedTo' in data) || isValidString(data.assignedTo, 0, 128)) &&
+        (!('cardType' in data) || data.cardType in ['electronic', 'paper', '']) &&
+        (!('price' in data) || (data.price is number && data.price >= 0 && data.price <= 100000)) &&
         (!('soldTo' in data) || isValidString(data.soldTo, 0, 128)) &&
         (!('soldToName' in data) || isValidString(data.soldToName, 0, 128)) &&
         (!('soldToPhone' in data) || isValidString(data.soldToPhone, 0, 32)) &&
@@ -321,7 +374,12 @@ service cloud.firestore {
 
     function isValidTopupRequest(data) {
       return data.keys().hasAll(['requesterId', 'requesterName', 'requesterRole', 'targetId', 'totalCards', 'totalAmount', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['requesterId', 'requesterName', 'requesterPhone', 'requesterRole', 'discountRate', 'targetId', 'targetAgentId', 'targetRole', 'targetName', 'items', 'totalCards', 'totalAmount', 'status', 'rejectionReason', 'notes', 'processedBy', 'processedAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'requesterId', 'requesterName', 'requesterPhone', 'requesterRole', 'discountRate',
+          'targetId', 'targetAgentId', 'targetRole', 'targetName', 'items', 'totalCards', 'totalAmount',
+          'status', 'rejectionReason', 'notes', 'processedBy', 'processedByName', 'processedByRole',
+          'processedAt', 'transferredCardIds', 'transferredCount', 'createdAt', 'updatedAt'
+        ]) &&
         isValidId(data.requesterId) &&
         isValidString(data.requesterName, 2, 100) &&
         (!('requesterPhone' in data) || isValidString(data.requesterPhone, 0, 20)) &&
@@ -334,11 +392,15 @@ service cloud.firestore {
         (!('items' in data) || (data.items is list && data.items.size() <= 20 && (data.items.size() == 0 || data.items[0] is map))) &&
         data.totalCards is number && data.totalCards >= 1 &&
         data.totalAmount is number && data.totalAmount >= 0 &&
-        data.status in ['pending', 'approved', 'rejected'] &&
+        data.status in ['pending', 'processing', 'approved', 'rejected'] &&
         (!('rejectionReason' in data) || isValidString(data.rejectionReason, 0, 300)) &&
         (!('notes' in data) || isValidString(data.notes, 0, 500)) &&
         (!('processedBy' in data) || isValidString(data.processedBy, 0, 128)) &&
+        (!('processedByName' in data) || isValidString(data.processedByName, 0, 100)) &&
+        (!('processedByRole' in data) || data.processedByRole in ['super_admin', 'agent']) &&
         (!('processedAt' in data) || data.processedAt is timestamp) &&
+        (!('transferredCardIds' in data) || (data.transferredCardIds is list && data.transferredCardIds.size() <= 500 && (data.transferredCardIds.size() == 0 || (data.transferredCardIds[0] is string && data.transferredCardIds[0].size() <= 128)))) &&
+        (!('transferredCount' in data) || (data.transferredCount is number && data.transferredCount >= 0)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -386,6 +448,9 @@ service cloud.firestore {
           'pdfFooterText',
           'appDescription',
           'apkDownloadUrl',
+          'botAutoActivateClients',
+          'botAutoActivateAgents',
+          'botAutoPasswordReset',
           'updatedAt'
         ]) &&
         isValidString(data.newsTicker, 0, 500) &&
@@ -405,6 +470,18 @@ service cloud.firestore {
         (!('pdfFooterText' in data) || isValidString(data.pdfFooterText, 0, 300)) &&
         (!('appDescription' in data) || isValidString(data.appDescription, 0, 600)) &&
         (!('apkDownloadUrl' in data) || isValidString(data.apkDownloadUrl, 0, 300)) &&
+        (!('botAutoActivateClients' in data) || data.botAutoActivateClients is bool) &&
+        (!('botAutoActivateAgents' in data) || data.botAutoActivateAgents is bool) &&
+        (!('botAutoPasswordReset' in data) || data.botAutoPasswordReset is bool) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBotGatewayDoc(data) {
+      return data.keys().hasAll(['webhookUrl', 'webhookToken', 'updatedAt']) &&
+        data.keys().hasOnly(['webhookUrl', 'webhookToken', 'updatedAt']) &&
+        isValidString(data.webhookUrl, 0, 400) &&
+        (data.webhookUrl == '' || data.webhookUrl.matches('^https://.*')) &&
+        isValidString(data.webhookToken, 0, 300) &&
         data.updatedAt is timestamp;
     }
 
@@ -479,9 +556,27 @@ service cloud.firestore {
             incoming().role == 'client' &&
             incoming().status == 'active' &&
             incoming().balance == 0 &&
-            incoming().discountRate >= 80 &&
+            incoming().discountRate >= 50 &&
             incoming().discountRate <= 100 &&
-            incoming().parentAgentId == ''
+            incoming().parentAgentId == '' &&
+            (
+              !exists(/databases/$(database)/documents/settings/global) ||
+              !('botAutoActivateClients' in get(/databases/$(database)/documents/settings/global).data) ||
+              get(/databases/$(database)/documents/settings/global).data.botAutoActivateClients == true
+            )
+          ) ||
+          (
+            isOwner(uid) &&
+            isSelfProfileMatch(incoming()) &&
+            incoming().role == 'agent' &&
+            incoming().status == 'active' &&
+            incoming().activatedBy == 'taibah_bot' &&
+            incoming().balance == 0 &&
+            incoming().discountRate >= 50 &&
+            incoming().discountRate <= 100 &&
+            incoming().parentAgentId == '' &&
+            exists(/databases/$(database)/documents/settings/global) &&
+            get(/databases/$(database)/documents/settings/global).data.botAutoActivateAgents == true
           )
         );
       allow update: if isValidId(uid) && isSignedIn() && isValidUserProfile(incoming()) &&
@@ -495,6 +590,20 @@ service cloud.firestore {
             isOwner(uid) &&
             incoming().uid == existing().uid &&
             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'fcmTokens', 'updatedAt'])
+          ) ||
+          (
+            isOwner(uid) &&
+            incoming().uid == existing().uid &&
+            incoming().role == existing().role &&
+            incoming().status == existing().status &&
+            incoming().balance == existing().balance &&
+            incoming().discountRate == existing().discountRate &&
+            incoming().parentAgentId == existing().parentAgentId &&
+            incoming().mustChangePassword == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'localPasswordHash', 'localPasswordSalt', 'localHashRounds', 'passwordVersion',
+              'mustChangePassword', 'tempPasswordExpiresAt', 'activeResetRequestId', 'passwordUpdatedAt', 'updatedAt'
+            ])
           ) ||
           (
             existing().role in ['agent', 'client'] &&
@@ -595,9 +704,28 @@ service cloud.firestore {
       );
       allow create: if isValidId(requestId) && isSignedIn() && isValidRegistrationRequest(incoming()) &&
         incoming().applicantUid == request.auth.uid &&
-        incoming().status == 'pending' &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time && (
+          incoming().status == 'pending' ||
+          (
+            incoming().status == 'approved' &&
+            incoming().activatedBy == 'taibah_bot' &&
+            incoming().reviewedBy == 'taibah_bot' && (
+              (
+                incoming().requestedRole == 'client' && (
+                  !exists(/databases/$(database)/documents/settings/global) ||
+                  !('botAutoActivateClients' in get(/databases/$(database)/documents/settings/global).data) ||
+                  get(/databases/$(database)/documents/settings/global).data.botAutoActivateClients == true
+                )
+              ) ||
+              (
+                incoming().requestedRole == 'agent' &&
+                exists(/databases/$(database)/documents/settings/global) &&
+                get(/databases/$(database)/documents/settings/global).data.botAutoActivateAgents == true
+              )
+            )
+          )
+        );
       allow update: if isValidId(requestId) && isSignedIn() && isValidRegistrationRequest(incoming()) &&
         incoming().applicantUid == existing().applicantUid &&
         incoming().createdAt == existing().createdAt &&
@@ -613,7 +741,7 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 4. Password Reset Requests
+    // 4. Password Reset Requests & Non-PII Bot Reset Tokens
     // =========================================================================
     match /passwordResetRequests/{requestId} {
       allow get: if isValidId(requestId) && isSignedIn() && (isSuperAdmin() || existing().requesterUid == request.auth.uid);
@@ -622,10 +750,35 @@ service cloud.firestore {
         incoming().status == 'pending' &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isValidId(requestId) && isValidPasswordResetRequest(incoming()) && isSuperAdmin() &&
+      allow update: if isValidId(requestId) && isValidPasswordResetRequest(incoming()) &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (
+            existing().status == 'code_sent' &&
+            incoming().status == 'completed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'updatedAt'])
+          )
+        );
       allow delete: if isValidId(requestId) && isSuperAdmin();
+    }
+
+    match /passwordResetTokens/{tokenId} {
+      allow get: if isValidId(tokenId);
+      allow list: if false;
+      allow create: if isValidId(tokenId) && isSuperAdmin() &&
+        isValidPasswordResetToken(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(tokenId) && isValidPasswordResetToken(incoming()) &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (
+            existing().consumed == false &&
+            incoming().consumed == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['consumed', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(tokenId) && isSuperAdmin();
     }
 
     // =========================================================================
@@ -669,15 +822,17 @@ service cloud.firestore {
           (
             incoming().createdAt == existing().createdAt &&
             existing().ownerId == request.auth.uid &&
-            incoming().status in ['available', 'assigned_to_agent', 'sold', 'returned'] &&
+            incoming().status in ['available', 'assigned_to_agent', 'assigned', 'transferred', 'sold', 'returned'] &&
             (!('previousOwnerId' in incoming()) || incoming().previousOwnerId == request.auth.uid || (('previousOwnerId' in existing()) && incoming().previousOwnerId == existing().previousOwnerId)) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'ownerId', 'soldTo', 'soldToName', 'soldToPhone', 'saleType', 'saleId', 'previousOwnerId', 'updatedAt'
+              'packageId', 'status', 'ownerId', 'ownerPhone', 'ownerName', 'ownerRole',
+              'agentId', 'assignedBy', 'clientId', 'assignedTo', 'cardType', 'price',
+              'soldTo', 'soldToName', 'soldToPhone', 'saleType', 'saleId', 'previousOwnerId', 'updatedAt'
             ])
           ) ||
           (
             incoming().createdAt == existing().createdAt &&
-            existing().status in ['available', 'assigned_to_agent'] &&
+            existing().status in ['available', 'assigned_to_agent', 'assigned', 'transferred'] &&
             existing().ownerId != request.auth.uid &&
             isParentAgentOfOwner(existing().ownerId) &&
             incoming().ownerId == request.auth.uid &&
@@ -685,7 +840,8 @@ service cloud.firestore {
             incoming().recalledFrom == existing().ownerId &&
             incoming().previousOwnerId == existing().ownerId &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'ownerId', 'status', 'soldTo', 'soldToName', 'soldToPhone', 'saleType', 'saleId', 'recalledFrom', 'previousOwnerId', 'updatedAt'
+              'ownerId', 'ownerPhone', 'ownerName', 'ownerRole', 'agentId', 'assignedBy', 'clientId', 'assignedTo',
+              'status', 'soldTo', 'soldToName', 'soldToPhone', 'saleType', 'saleId', 'recalledFrom', 'previousOwnerId', 'updatedAt'
             ])
           )
         );
@@ -797,12 +953,15 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           isSuperAdmin() ||
           (
-            existing().status == 'pending' &&
+            existing().status in ['pending', 'processing'] &&
             (
               existing().targetId == request.auth.uid ||
               (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid)
             ) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'notes', 'processedBy', 'processedAt', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'rejectionReason', 'notes', 'processedBy', 'processedByName', 'processedByRole',
+              'processedAt', 'transferredCardIds', 'transferredCount', 'updatedAt'
+            ])
           )
         );
       allow delete: if isValidId(requestId) && isSuperAdmin();
@@ -857,13 +1016,22 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 13. Global App Settings (Public non-PII read for App Description & APK Direct Link on Login)
+    // 13. Global App Settings & Super-Admin-Only Bot Gateway Credentials
     // =========================================================================
     match /settings/{settingId} {
-      allow get: if isValidId(settingId) && settingId == 'global';
+      allow get: if isValidId(settingId) && (
+        settingId == 'global' ||
+        (settingId == 'bot_gateway' && isSuperAdmin())
+      );
       allow list: if isSuperAdmin();
-      allow create: if isValidId(settingId) && isValidAppSettingsDoc(incoming()) && isSuperAdmin() && incoming().updatedAt == request.time;
-      allow update: if isValidId(settingId) && isValidAppSettingsDoc(incoming()) && isSuperAdmin() && incoming().updatedAt == request.time;
+      allow create: if isValidId(settingId) && isSuperAdmin() && incoming().updatedAt == request.time && (
+        (settingId == 'global' && isValidAppSettingsDoc(incoming())) ||
+        (settingId == 'bot_gateway' && isValidBotGatewayDoc(incoming()))
+      );
+      allow update: if isValidId(settingId) && isSuperAdmin() && incoming().updatedAt == request.time && (
+        (settingId == 'global' && isValidAppSettingsDoc(incoming())) ||
+        (settingId == 'bot_gateway' && isValidBotGatewayDoc(incoming()))
+      );
       allow delete: if false;
     }
 
@@ -908,7 +1076,7 @@ service cloud.firestore {
       return data.keys().hasAll(['version', 'updatedAt']) &&
         data.keys().hasOnly([
           'version', 'buildNumber', 'versionCode', 'nativeVersion', 'minNativeVersion',
-          'updateSizeBytes', 'updateSizeText', 'sizeMb',
+          'bundleSizeBytes', 'sizeBytes', 'updateSizeBytes', 'sizeText', 'updateSizeText', 'sizeMb',
           'releaseTitle', 'releaseSummary', 'changes', 'notes',
           'bundleUrl', 'otaUrl', 'bundleMirrors', 'apkUrl', 'publishedAt', 'updatedAt'
         ]) &&
@@ -917,7 +1085,10 @@ service cloud.firestore {
         (!('versionCode' in data) || (data.versionCode is number && data.versionCode >= 0 && data.versionCode <= 10000000)) &&
         (!('nativeVersion' in data) || isValidString(data.nativeVersion, 0, 32)) &&
         (!('minNativeVersion' in data) || isValidString(data.minNativeVersion, 0, 32)) &&
+        (!('bundleSizeBytes' in data) || (data.bundleSizeBytes is number && data.bundleSizeBytes >= 0 && data.bundleSizeBytes <= 200000000)) &&
+        (!('sizeBytes' in data) || (data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 200000000)) &&
         (!('updateSizeBytes' in data) || (data.updateSizeBytes is number && data.updateSizeBytes >= 0 && data.updateSizeBytes <= 200000000)) &&
+        (!('sizeText' in data) || isValidString(data.sizeText, 0, 64)) &&
         (!('updateSizeText' in data) || isValidString(data.updateSizeText, 0, 64)) &&
         (!('sizeMb' in data) || (data.sizeMb is number && data.sizeMb >= 0 && data.sizeMb <= 200)) &&
         (!('releaseTitle' in data) || isValidString(data.releaseTitle, 0, 120)) &&

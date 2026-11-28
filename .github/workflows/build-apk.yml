@@ -53,16 +53,8 @@ jobs:
           npm run lint
           npm run build
           rm -f update.zip version.json
-          # Ultra-compressed UI-only OTA bundle (-9): excludes source maps, heavy OCR/PDF workers, and unused large launcher PNGs
-          (cd dist && zip -r -9 -q ../update.zip . \
-            -x "*.map" \
-            -x "*tesseract*" \
-            -x "*vendor-ocr*" \
-            -x "*pdf.worker*" \
-            -x "*vendor-pdf*" \
-            -x "pwa-512x512.png" \
-            -x "pwa-maskable-512x512.png" \
-            -x "apple-touch-icon.png")
+          # Full uncut OTA bundle (-9): packages the ENTIRE dist/ output with zero feature/asset exclusions (excludes *.map source maps only)
+          (cd dist && zip -r -9 -q ../update.zip . -x "*.map")
           test -s update.zip || { echo "::error::update.zip was not created"; exit 1; }
           # Verify index.html exists directly at the root of update.zip
           zipinfo -1 update.zip | grep -qx 'index.html' || { echo "::error::index.html missing from update.zip root"; exit 1; }
@@ -107,10 +99,12 @@ jobs:
                   with open("release-notes.json", "r", encoding="utf-8") as rf:
                       rn = json.load(rf)
                   if isinstance(rn, dict):
-                      if isinstance(rn.get("title"), str) and rn["title"].strip():
-                          release_title = rn["title"].strip()[:120]
-                      if isinstance(rn.get("summary"), str) and rn["summary"].strip():
-                          release_summary = rn["summary"].strip()[:240]
+                      raw_title = rn.get("releaseTitle") or rn.get("title")
+                      raw_summary = rn.get("releaseSummary") or rn.get("summary")
+                      if isinstance(raw_title, str) and raw_title.strip():
+                          release_title = raw_title.strip()[:120]
+                      if isinstance(raw_summary, str) and raw_summary.strip():
+                          release_summary = raw_summary.strip()[:240]
                       if isinstance(rn.get("changes"), list):
                           for item in rn["changes"][:15]:
                               if not isinstance(item, dict):
@@ -148,7 +142,10 @@ jobs:
               "versionCode": version_code,
               "nativeVersion": native_version,
               "minNativeVersion": native_version,
+              "bundleSizeBytes": size_bytes,
+              "sizeBytes": size_bytes,
               "updateSizeBytes": size_bytes,
+              "sizeText": size_text,
               "updateSizeText": size_text,
               "sizeMb": size_mb,
               "releaseTitle": release_title,
@@ -163,7 +160,7 @@ jobs:
           }
           with open("version.json", "w", encoding="utf-8") as f:
               json.dump(manifest, f, ensure_ascii=False, indent=2)
-          print("=== Generated OTA Manifest (version.json) ===")
+          print("=== Generated Full Uncut OTA Manifest (version.json) ===")
           print(json.dumps(manifest, ensure_ascii=False, indent=2))
           PYEOF
           ls -lh update.zip

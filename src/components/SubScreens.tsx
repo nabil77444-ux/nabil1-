@@ -5,6 +5,7 @@ import {
   Bell,
   BellRing,
   CheckCheck,
+  Clock,
   DatabaseBackup,
   DownloadCloud,
   FileClock,
@@ -248,6 +249,10 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
 }) => {
   const {
     profile,
+    isOnline,
+    isSyncing,
+    pendingOfflineSyncCount,
+    autoSyncStatus,
     packages,
     sales,
     totalAvailableCards,
@@ -878,22 +883,63 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                   : 'التحقق من وجود تحديث خفيف'}
               </span>
             </button>
-            {lastUpdateCheckInfo && !lastUpdateCheckInfo.error && lastUpdateCheckInfo.version && (
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 px-3 py-2 flex items-center justify-between gap-2 flex-wrap text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                <span className="tabular-nums">
-                  آخر إصدار تم فحصه:{' '}
-                  <strong className="text-[#1A365D] dark:text-[#FDE68A]">
-                    v{lastUpdateCheckInfo.version}
-                    {lastUpdateCheckInfo.buildNumber ? ` (#${lastUpdateCheckInfo.buildNumber})` : ''}
-                  </strong>
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 px-3 py-2.5 space-y-2 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-extrabold">
+                  <Clock className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                  <span>تاريخ آخر تحديث:</span>
                 </span>
-                {lastUpdateCheckInfo.sourceLabel && (
-                  <span className="text-[10.5px] font-extrabold text-emerald-700 dark:text-emerald-400">
-                    المصدر: {lastUpdateCheckInfo.sourceLabel}
-                  </span>
-                )}
+                <span className="tabular-nums font-extrabold text-[#1A365D] dark:text-[#FDE68A]">
+                  {lastUpdateCheckInfo?.checkedAt
+                    ? formatDateTimeAr(lastUpdateCheckInfo.checkedAt)
+                    : 'لم يتم الفحص بعد'}
+                </span>
               </div>
-            )}
+
+              <div className="flex items-center justify-between gap-2 flex-wrap pt-1.5 border-t border-slate-200/80 dark:border-slate-700/80">
+                <span className="text-slate-600 dark:text-slate-300 font-bold">حالة المزامنة:</span>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10.5px] font-extrabold ${
+                    isSyncing || autoSyncStatus.isSyncing
+                      ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-800 dark:text-blue-200'
+                      : !isOnline
+                        ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200'
+                        : pendingOfflineSyncCount > 0
+                          ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200'
+                          : 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300'
+                  }`}
+                >
+                  {isSyncing || autoSyncStatus.isSyncing
+                    ? 'جاري المزامنة...'
+                    : !isOnline
+                      ? pendingOfflineSyncCount > 0
+                        ? `وضع غير متصل (${formatCount(pendingOfflineSyncCount)} بانتظار المزامنة)`
+                        : 'وضع غير متصل'
+                      : pendingOfflineSyncCount > 0
+                        ? `بانتظار المزامنة (${formatCount(pendingOfflineSyncCount)})`
+                        : autoSyncStatus.lastSyncedAt
+                          ? `متزامن بنجاح ✅ (${formatDateTimeAr(autoSyncStatus.lastSyncedAt)})`
+                          : 'متزامن بنجاح ✅'}
+                </span>
+              </div>
+
+              {lastUpdateCheckInfo && !lastUpdateCheckInfo.error && lastUpdateCheckInfo.version && (
+                <div className="flex items-center justify-between gap-2 flex-wrap pt-1.5 border-t border-slate-200/80 dark:border-slate-700/80">
+                  <span className="tabular-nums">
+                    آخر إصدار تم فحصه:{' '}
+                    <strong className="text-[#1A365D] dark:text-[#FDE68A]">
+                      v{lastUpdateCheckInfo.version}
+                      {lastUpdateCheckInfo.buildNumber ? ` (#${lastUpdateCheckInfo.buildNumber})` : ''}
+                    </strong>
+                  </span>
+                  {lastUpdateCheckInfo.sourceLabel && (
+                    <span className="text-[10.5px] font-extrabold text-emerald-700 dark:text-emerald-400">
+                      المصدر: {lastUpdateCheckInfo.sourceLabel}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           {pendingBioMethod && profile && (

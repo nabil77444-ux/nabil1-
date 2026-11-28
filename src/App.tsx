@@ -9,6 +9,7 @@ import { HomeScreen } from './components/HomeScreen';
 import { SidebarDrawer } from './components/SidebarDrawer';
 import { ActiveSubScreen, preloadCoreSubScreens } from './components/SubScreens';
 import { UpdatePromptModal } from './components/UpdatePromptModal';
+import { MandatoryPasswordChangeModal } from './components/MandatoryPasswordChangeModal';
 import {
   EXPLICIT_SIGNOUT_EVENT,
   hasActiveSessionUnlocked,
@@ -22,10 +23,13 @@ import {
   hasDeferredUpdate,
   isUpdateSnoozedForCurrentSession,
   listenForUpdateDialogIntent,
+  loadLastUpdateCheckInfo,
   notifyUpdaterReady,
   requestNativeNotificationPermissionOnce,
+  saveLastUpdateCheckInfo,
   subscribeDeferredUpdateChanges,
   type AppUpdateManifest,
+  type LastUpdateCheckInfo,
 } from './services/updaterService';
 import type { AppRoute } from './types/taibah';
 
@@ -101,14 +105,9 @@ const TaibahAppShell: React.FC = () => {
   } | null>(null);
   const [deferredUpdate, setDeferredUpdate] = useState<boolean>(() => hasDeferredUpdate());
   const [isCheckingUpdate, setIsCheckingUpdate] = useState<boolean>(false);
-  const [lastUpdateCheckInfo, setLastUpdateCheckInfo] = useState<{
-    version?: string;
-    buildNumber?: number;
-    sourceLabel?: string;
-    hasUpdate: boolean;
-    checkedAt: number;
-    error?: string;
-  } | null>(null);
+  const [lastUpdateCheckInfo, setLastUpdateCheckInfo] = useState<LastUpdateCheckInfo | null>(() =>
+    loadLastUpdateCheckInfo()
+  );
   const updateCheckInFlightRef = useRef(false);
 
   useEffect(() => {
@@ -165,14 +164,16 @@ const TaibahAppShell: React.FC = () => {
           canMirrorToFirestore: profile?.role === 'super_admin',
         });
 
-        setLastUpdateCheckInfo({
+        const nextCheckInfo: LastUpdateCheckInfo = {
           version: result.latestCheckedVersion || result.manifest?.version || result.currentVersion,
           buildNumber: result.latestCheckedBuildNumber || result.manifest?.buildNumber,
           sourceLabel: result.checkedSourceLabel || result.manifest?.sourceLabel,
           hasUpdate: result.hasUpdate,
           checkedAt: Date.now(),
           error: result.error,
-        });
+        };
+        setLastUpdateCheckInfo(nextCheckInfo);
+        saveLastUpdateCheckInfo(nextCheckInfo);
 
         if (result.hasUpdate && result.manifest) {
           if (silent && !ignoreSnooze && isUpdateSnoozedForCurrentSession(result.manifest.version)) {
@@ -456,6 +457,16 @@ const TaibahAppShell: React.FC = () => {
           sessionUnlocked={sessionUnlocked}
           onUnlockSession={handleUnlockSession}
         />
+        {updateModalNode}
+      </>
+    );
+  }
+
+  // 2B. Mandatory Password Change Gate after logging in with a Bot-issued temporary password (`TN-XXXXXX`)
+  if (profile?.mustChangePassword === true) {
+    return (
+      <>
+        <MandatoryPasswordChangeModal />
         {updateModalNode}
       </>
     );

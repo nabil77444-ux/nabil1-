@@ -73,7 +73,10 @@ export interface AppUpdateManifest {
   versionCode?: number;
   nativeVersion?: string;
   minNativeVersion?: string;
+  bundleSizeBytes?: number;
+  sizeBytes?: number;
   updateSizeBytes?: number;
+  sizeText?: string;
   updateSizeText?: string;
   sizeMb?: number;
   releaseTitle?: string;
@@ -104,6 +107,15 @@ export interface UpdateCheckResult {
   error?: string;
 }
 
+export interface LastUpdateCheckInfo {
+  version?: string;
+  buildNumber?: number;
+  sourceLabel?: string;
+  hasUpdate: boolean;
+  checkedAt: number;
+  error?: string;
+}
+
 export const APP_CURRENT_VERSION =
   (import.meta.env.VITE_APP_VERSION as string | undefined)?.trim() || '2.1.0';
 
@@ -130,8 +142,38 @@ const APPLIED_OTA_VERSION_KEY = 'taibah_applied_ota_version_v1';
 const APPLIED_OTA_BUILD_NUMBER_KEY = 'taibah_applied_ota_build_number_v1';
 const UPDATE_SNOOZE_LOCAL_KEY = 'taibah_update_snooze_v1';
 const UPDATE_SNOOZE_SESSION_KEY = 'taibah_update_snooze_session_v1';
+const LAST_UPDATE_CHECK_INFO_KEY = 'taibah_last_update_check_info_v1';
 const NOTIF_PERMISSION_ASKED_KEY = 'taibah_notif_perm_asked_v1';
 const DEFERRED_UPDATE_EVENT = 'taibah:deferred-update-changed';
+
+export function saveLastUpdateCheckInfo(info: LastUpdateCheckInfo): void {
+  try {
+    window.localStorage.setItem(LAST_UPDATE_CHECK_INFO_KEY, JSON.stringify(info));
+  } catch {
+    // ignore storage quota/restricted storage errors
+  }
+}
+
+export function loadLastUpdateCheckInfo(): LastUpdateCheckInfo | null {
+  try {
+    const raw = window.localStorage.getItem(LAST_UPDATE_CHECK_INFO_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LastUpdateCheckInfo>;
+    if (typeof parsed.checkedAt !== 'number' || !Number.isFinite(parsed.checkedAt) || parsed.checkedAt <= 0) {
+      return null;
+    }
+    return {
+      version: typeof parsed.version === 'string' ? parsed.version : undefined,
+      buildNumber: typeof parsed.buildNumber === 'number' ? parsed.buildNumber : undefined,
+      sourceLabel: typeof parsed.sourceLabel === 'string' ? parsed.sourceLabel : undefined,
+      hasUpdate: Boolean(parsed.hasUpdate),
+      checkedAt: parsed.checkedAt,
+      error: typeof parsed.error === 'string' ? parsed.error : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
 
 function isValidRepoSlug(value?: string | null): value is string {
   const clean = String(value || '').trim();
@@ -157,10 +199,24 @@ export function formatUpdateSizeAr(bytes?: number, fallbackMb?: number): string 
 }
 
 export function resolveManifestSizeText(manifest: AppUpdateManifest): string {
+  const bytes =
+    (typeof manifest.bundleSizeBytes === 'number' && manifest.bundleSizeBytes > 0
+      ? manifest.bundleSizeBytes
+      : 0) ||
+    (typeof manifest.sizeBytes === 'number' && manifest.sizeBytes > 0 ? manifest.sizeBytes : 0) ||
+    (typeof manifest.updateSizeBytes === 'number' && manifest.updateSizeBytes > 0
+      ? manifest.updateSizeBytes
+      : 0);
+  if (bytes > 0) {
+    return formatUpdateSizeAr(bytes, manifest.sizeMb);
+  }
+  if (manifest.sizeText && manifest.sizeText.trim()) {
+    return manifest.sizeText.trim();
+  }
   if (manifest.updateSizeText && manifest.updateSizeText.trim()) {
     return manifest.updateSizeText.trim();
   }
-  return formatUpdateSizeAr(manifest.updateSizeBytes, manifest.sizeMb);
+  return formatUpdateSizeAr(undefined, manifest.sizeMb);
 }
 
 /**
@@ -738,11 +794,15 @@ function parseManifestObject(
     rawVersionCode > 0 ? rawVersionCode : parsedBuild > 0 ? 1000 + parsedBuild : 0;
 
   const resolvedBytes =
-    typeof raw.updateSizeBytes === 'number' && raw.updateSizeBytes > 0
-      ? raw.updateSizeBytes
-      : typeof fallbackBytes === 'number' && fallbackBytes > 0
-        ? fallbackBytes
-        : undefined;
+    typeof raw.bundleSizeBytes === 'number' && raw.bundleSizeBytes > 0
+      ? raw.bundleSizeBytes
+      : typeof raw.sizeBytes === 'number' && raw.sizeBytes > 0
+        ? raw.sizeBytes
+        : typeof raw.updateSizeBytes === 'number' && raw.updateSizeBytes > 0
+          ? raw.updateSizeBytes
+          : typeof fallbackBytes === 'number' && fallbackBytes > 0
+            ? fallbackBytes
+            : undefined;
 
   const resolvedSizeMb =
     typeof raw.sizeMb === 'number' && raw.sizeMb > 0
@@ -752,6 +812,8 @@ function parseManifestObject(
         : Number(raw.sizeMb) || undefined;
 
   const resolvedSizeText =
+    (resolvedBytes ? formatUpdateSizeAr(resolvedBytes, resolvedSizeMb) : '') ||
+    (typeof raw.sizeText === 'string' && raw.sizeText.trim()) ||
     (typeof raw.updateSizeText === 'string' && raw.updateSizeText.trim()) ||
     formatUpdateSizeAr(resolvedBytes, resolvedSizeMb);
 
@@ -810,7 +872,10 @@ function parseManifestObject(
     nativeVersion: resolvedNativeVersion,
     minNativeVersion:
       typeof raw.minNativeVersion === 'string' ? raw.minNativeVersion : resolvedNativeVersion,
+    bundleSizeBytes: resolvedBytes,
+    sizeBytes: resolvedBytes,
     updateSizeBytes: resolvedBytes,
+    sizeText: resolvedSizeText,
     updateSizeText: resolvedSizeText,
     sizeMb: resolvedSizeMb,
     releaseTitle: resolvedReleaseTitle,
@@ -883,10 +948,18 @@ async function mirrorManifestToFirestoreSilently(manifest: AppUpdateManifest): P
     }
     if (manifest.nativeVersion) payload.nativeVersion = manifest.nativeVersion.slice(0, 32);
     if (manifest.minNativeVersion) payload.minNativeVersion = manifest.minNativeVersion.slice(0, 32);
-    if (typeof manifest.updateSizeBytes === 'number' && manifest.updateSizeBytes > 0) {
-      payload.updateSizeBytes = manifest.updateSizeBytes;
+    const mirrorBytes =
+      manifest.bundleSizeBytes || manifest.sizeBytes || manifest.updateSizeBytes || 0;
+    if (typeof mirrorBytes === 'number' && mirrorBytes > 0) {
+      payload.bundleSizeBytes = mirrorBytes;
+      payload.sizeBytes = mirrorBytes;
+      payload.updateSizeBytes = mirrorBytes;
     }
-    if (manifest.updateSizeText) payload.updateSizeText = manifest.updateSizeText.slice(0, 64);
+    const mirrorSizeText = manifest.sizeText || manifest.updateSizeText;
+    if (mirrorSizeText) {
+      payload.sizeText = mirrorSizeText.slice(0, 64);
+      payload.updateSizeText = mirrorSizeText.slice(0, 64);
+    }
     if (typeof manifest.sizeMb === 'number' && manifest.sizeMb > 0) {
       payload.sizeMb = manifest.sizeMb;
     }
@@ -1280,6 +1353,8 @@ export async function downloadAndApplyAppUpdate(
   );
 
   const expectedTotalBytes =
+    manifest.bundleSizeBytes ||
+    manifest.sizeBytes ||
     manifest.updateSizeBytes ||
     (manifest.sizeMb ? Math.round(manifest.sizeMb * 1024 * 1024) : 0);
 

@@ -52,6 +52,8 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
 
   const sizeText = resolveManifestSizeText(manifest);
   const manifestBytes =
+    manifest.bundleSizeBytes ||
+    manifest.sizeBytes ||
     manifest.updateSizeBytes ||
     (manifest.sizeMb ? Math.round(manifest.sizeMb * 1024 * 1024) : 0);
 
