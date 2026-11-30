@@ -1472,7 +1472,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
     return (
       <div
         dir="rtl"
-        className="taibah-app-frame overflow-y-auto taibah-scroll flex items-center justify-center bg-gradient-to-b from-[#0F2147] via-[#12367A] to-[#0F2147] p-4"
+        className="taibah-app-frame taibah-sub-scroll taibah-scroll flex items-center justify-center bg-gradient-to-b from-[#0F2147] via-[#12367A] to-[#0F2147] p-4"
       >
         <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-6 shadow-2xl text-center space-y-3">
           <div className="w-16 h-16 rounded-full mx-auto p-1 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shadow-lg">
@@ -1545,7 +1545,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
     return (
       <div
         dir="rtl"
-        className="taibah-app-frame overflow-y-auto taibah-scroll flex items-center justify-center bg-gradient-to-b from-[#0F2147] via-[#12367A] to-[#0F2147] p-4"
+        className="taibah-app-frame taibah-sub-scroll taibah-scroll flex items-center justify-center bg-gradient-to-b from-[#0F2147] via-[#12367A] to-[#0F2147] p-4"
       >
         <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-6 shadow-2xl text-center">
           <div className="w-18 h-18 rounded-full mx-auto p-1 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shadow-lg">
@@ -1584,7 +1584,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
     return (
       <div
         dir="rtl"
-        className="taibah-app-frame overflow-y-auto taibah-scroll flex items-center justify-center bg-gradient-to-b from-[#0F2147] via-[#12367A] to-[#0F2147] p-4"
+        className="taibah-app-frame taibah-sub-scroll taibah-scroll flex items-center justify-center bg-gradient-to-b from-[#0F2147] via-[#12367A] to-[#0F2147] p-4"
       >
         <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-5 shadow-2xl text-center">
           <div className="w-16 h-16 rounded-full mx-auto p-1 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shadow-lg">
@@ -1650,7 +1650,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
     return (
       <div
         dir="rtl"
-        className="taibah-app-frame overflow-y-auto taibah-scroll flex items-center justify-center bg-gradient-to-b from-[#0F2147] via-[#12367A] to-[#0F2147] p-4"
+        className="taibah-app-frame taibah-sub-scroll taibah-scroll flex items-center justify-center bg-gradient-to-b from-[#0F2147] via-[#12367A] to-[#0F2147] p-4"
       >
         <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-5 shadow-2xl text-center">
           <div className="w-16 h-16 rounded-full mx-auto p-1 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shadow-lg">
@@ -1700,7 +1700,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
     return (
       <div
         dir="rtl"
-        className="taibah-app-frame overflow-y-auto taibah-scroll flex items-center justify-center bg-gradient-to-b from-[#0F2147] via-[#12367A] to-[#0F2147] p-4"
+        className="taibah-app-frame taibah-sub-scroll taibah-scroll flex items-center justify-center bg-gradient-to-b from-[#0F2147] via-[#12367A] to-[#0F2147] p-4"
       >
         <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-5 shadow-2xl text-center">
           <div className="w-16 h-16 rounded-full mx-auto p-1 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shadow-lg">
@@ -1751,7 +1751,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
   return (
     <div
       dir="rtl"
-      className="taibah-app-frame flex flex-col items-center justify-between bg-slate-100 dark:bg-[#0B1220] overflow-y-auto taibah-scroll px-3.5 py-4 relative"
+      className="taibah-app-frame flex flex-col items-center justify-between bg-slate-100 dark:bg-[#0B1220] taibah-sub-scroll taibah-scroll px-3.5 py-4 relative"
     >
       {/* Theme Toggle floating inside frame */}
       <button

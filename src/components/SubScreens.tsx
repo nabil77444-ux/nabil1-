@@ -50,6 +50,7 @@ import { getInstalledAppVersion } from '../services/updaterService';
 import { runSafeStorageCleanup } from '../services/storageCleanupService';
 import { DirectSaleScreen } from './DirectSaleScreen';
 import { ErrorBoundary } from './ErrorBoundary';
+import { HeaderProgressBar } from './HeaderProgressBar';
 import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_HERO_SLIDES,
@@ -82,6 +83,8 @@ const loadRecallCardsPanel = () =>
   import('./RecallCardsPanel').then((m) => ({ default: m.RecallCardsPanel }));
 const loadStockCount = () =>
   import('./StockCountScreen').then((m) => ({ default: m.StockCountScreen }));
+const loadTaskScheduler = () =>
+  import('./TaskScheduler').then((m) => ({ default: m.TaskScheduler }));
 
 const SalesListScreen = lazy(loadSalesList);
 const WholesaleCardsScreen = lazy(loadWholesaleCards);
@@ -92,6 +95,7 @@ const AgentsManagementScreen = lazy(loadAgentsManagement);
 const ReportsCenterScreen = lazy(loadReportsCenter);
 const RecallCardsPanel = lazy(loadRecallCardsPanel);
 const StockCountScreen = lazy(loadStockCount);
+const TaskScheduler = lazy(loadTaskScheduler);
 
 let preloadedOnce = false;
 export function preloadCoreSubScreens(): void {
@@ -166,7 +170,8 @@ const SubScreenShell: React.FC<SubScreenShellProps> = ({
     dir="rtl"
     className="taibah-app-frame flex flex-col bg-slate-100 dark:bg-[#0B1220] text-slate-900 dark:text-slate-100"
   >
-    <header className="royal-header-3d px-3 border-b border-blue-300/35 shrink-0 z-30">
+    <header className="royal-header-3d relative px-3 border-b border-blue-300/35 shrink-0 z-30">
+      <HeaderProgressBar />
       <div className="py-2 flex items-center justify-between gap-2">
         <button
           type="button"
@@ -203,8 +208,8 @@ const SubScreenShell: React.FC<SubScreenShellProps> = ({
     <main
       className={
         fixedViewport
-          ? 'flex-1 min-h-0 w-full max-w-5xl mx-auto px-3 py-2.5 overflow-hidden flex flex-col'
-          : 'flex-1 min-h-0 w-full overflow-y-auto taibah-scroll'
+          ? 'flex-1 min-h-0 w-full max-w-5xl mx-auto px-3 py-2.5 overflow-hidden overscroll-none flex flex-col'
+          : 'flex-1 min-h-0 w-full taibah-sub-scroll taibah-scroll'
       }
     >
       {fixedViewport ? (
@@ -393,7 +398,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
   const isAdminOrAgent = isAdmin || isAgent;
 
   // Strict route guards by role
-  if ((route === 'packages' || route === 'audit_logs') && !isAdmin) {
+  if ((route === 'packages' || route === 'audit_logs' || route === 'task_scheduler') && !isAdmin) {
     onBack();
     return null;
   }
@@ -1893,6 +1898,23 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
             )}
           </div>
         )}
+      </SubScreenShell>
+    );
+  }
+
+  // =========================================================================
+  // TASK SCHEDULER (Super Admin Only — Automated Scheduled Operations)
+  // =========================================================================
+  if (route === 'task_scheduler') {
+    return (
+      <SubScreenShell
+        title="جدولة المهام التلقائية"
+        subtitle="جدولة تصفير البيانات وإرسال التقارير الشهرية والنسخ الاحتياطي عبر Firestore"
+        onBack={onBack}
+      >
+        <Suspense fallback={<LazyFallback />}>
+          <TaskScheduler hideNumbers={hideNumbers} />
+        </Suspense>
       </SubScreenShell>
     );
   }

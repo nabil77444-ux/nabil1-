@@ -19,7 +19,8 @@ export type AppRoute =
   | 'notifications'
   | 'settings'
   | 'audit_logs'
-  | 'backup';
+  | 'backup'
+  | 'task_scheduler';
 
 export const SUPER_ADMIN_CONFIG = {
   name: 'نبيل العرشي',
@@ -735,3 +736,34 @@ export function formatDateTimeAr(ts?: Timestamp | Date | number): string {
   const minutes = String(date.getMinutes()).padStart(2, '0');
   return `${dd}/${mm}/${yyyy} - ${hours12}:${minutes} ${period}`;
 }
+
+export type ScheduledTaskType =
+  | 'data_reset_sales'
+  | 'data_reset_full'
+  | 'monthly_report'
+  | 'cloud_backup'
+  | 'cleanup_cache';
+
+export type ScheduledTaskRecurrence = 'once' | 'daily' | 'weekly' | 'monthly';
+
+export type ScheduledTaskStatus = 'scheduled' | 'paused' | 'completed' | 'failed';
+
+export interface ScheduledTaskDoc {
+  id: string;
+  title: string;
+  taskType: ScheduledTaskType;
+  recurrence: ScheduledTaskRecurrence;
+  scheduledForMs: number;
+  status: ScheduledTaskStatus;
+  autoBackupBeforeReset: boolean;
+  targetPhone?: string;
+  notes?: string;
+  lastRunAtMs?: number;
+  lastRunSummary?: string;
+  runCount: number;
+  createdBy: string;
+  createdByName: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+

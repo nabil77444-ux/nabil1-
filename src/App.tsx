@@ -8,6 +8,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { HomeScreen } from './components/HomeScreen';
 import { SidebarDrawer } from './components/SidebarDrawer';
 import { ActiveSubScreen, preloadCoreSubScreens } from './components/SubScreens';
+import { ScheduledTasksAutoRunner } from './components/TaskScheduler';
 import { UpdatePromptModal } from './components/UpdatePromptModal';
 import { MandatoryPasswordChangeModal } from './components/MandatoryPasswordChangeModal';
 import {
@@ -55,6 +56,7 @@ const VALID_ROUTES: AppRoute[] = [
   'settings',
   'audit_logs',
   'backup',
+  'task_scheduler',
 ];
 
 function isNativePlatformSafe(): boolean {
@@ -414,6 +416,10 @@ const TaibahAppShell: React.FC = () => {
       notifyInfo('صلاحية الإدارة فقط', 'سجل العمليات الرقابي مخصص للمدير العام فقط.');
       return;
     }
+    if (nextRoute === 'task_scheduler' && role !== 'super_admin') {
+      notifyInfo('صلاحية الإدارة فقط', 'جدولة المهام التلقائية مخصصة للمدير العام فقط.');
+      return;
+    }
     setActiveRoute(nextRoute);
   };
 
@@ -565,6 +571,8 @@ const TaibahAppShell: React.FC = () => {
         onClose={() => setSidebarOpen(false)}
         onNavigate={handleNavigate}
       />
+
+      <ScheduledTasksAutoRunner />
 
       {updateModalNode}
     </div>

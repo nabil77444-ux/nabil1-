@@ -29,6 +29,7 @@ import {
 import { useFirebase } from '../contexts/FirebaseContext';
 import { useFeedback } from '../lib/feedback';
 import { shareInstalledAppApk } from '../services/appShareService';
+import { HeaderProgressBar } from './HeaderProgressBar';
 import {
   DEFAULT_HERO_SLIDES,
   formatCount,
@@ -270,7 +271,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
       className="taibah-app-frame flex flex-col bg-slate-100 dark:bg-[#0B1220] text-slate-900 dark:text-slate-100 select-none"
     >
       {/* 1. MODERN BRIGHT ROYAL BLUE HEADER inside the top edge of the 4-sided frame */}
-      <header className="royal-header-3d shrink-0 px-3 z-20 border-b border-blue-300/35">
+      <header className="royal-header-3d relative shrink-0 px-3 z-20 border-b border-blue-300/35">
+        <HeaderProgressBar />
         <div className="py-2 flex items-center justify-between gap-2">
           {/* Right (RTL): Uncropped Circular Official Logo */}
           <button
@@ -434,14 +436,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
         </div>
       </div>
 
-      {/* MAIN SCROLLABLE CONTENT BODY inside the 4-sided enclosed frame */}
-      <main className="flex-1 min-h-0 overflow-y-auto taibah-scroll w-full">
-        <div className="w-full max-w-5xl mx-auto px-2.5 pt-2.5 pb-3 flex flex-col gap-2">
-          {/* 3. ENLARGED PROMOTIONAL HERO SLIDER (h-48 sm:h-52, min-h-[195px]) */}
+      {/* MAIN LOCKED DASHBOARD CONTENT BODY inside the 4-sided enclosed frame */}
+      <main className="flex-1 min-h-0 w-full flex flex-col taibah-home-body taibah-scroll">
+        <div className="flex-1 min-h-0 w-full max-w-5xl mx-auto px-2.5 py-1.5 flex flex-col gap-1.5">
+          {/* 3. BALANCED PROMOTIONAL HERO SLIDER (compact clamp 112px–140px so all 9 icons fit cleanly below) */}
           {sliderEnabled && (
             <section
               aria-label="معرض راوتر MikroTik وشبكة طيبة نت"
-              className="relative shrink-0 h-48 sm:h-52 min-h-[195px] rounded-2xl overflow-hidden border-[1.5px] border-[#1E3A8A]/85 dark:border-blue-500/50 shadow-md bg-[#0F2147]"
+              className="relative shrink-0 h-[clamp(112px,16.5vh,140px)] rounded-2xl overflow-hidden border-[1.5px] border-[#1E3A8A]/85 dark:border-blue-500/50 shadow-sm bg-[#0F2147]"
             >
               {slides.map((slide, idx) => (
                 <div
@@ -458,11 +460,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                   />
                   {/* Soft dark bottom-only scrim for crisp text & indicator legibility */}
                   <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-[#0B162E]/92 via-[#0B162E]/45 to-transparent" />
-                  <div className="absolute inset-x-0 bottom-0 flex flex-col justify-end px-3.5 pb-3 pt-6">
-                    <h2 className="text-sm sm:text-base font-extrabold text-white leading-snug drop-shadow-xs">
+                  <div className="absolute inset-x-0 bottom-0 flex flex-col justify-end px-3 pb-2 pt-4">
+                    <h2 className="text-[13px] sm:text-sm font-extrabold text-white leading-snug drop-shadow-xs line-clamp-1">
                       {slide.title}
                     </h2>
-                    <p className="text-[11px] sm:text-xs font-semibold text-blue-100 mt-0.5 line-clamp-1 pl-14">
+                    <p className="text-[10.5px] sm:text-xs font-semibold text-blue-100 mt-0.5 line-clamp-1 pl-14">
                       {slide.subtitle}
                     </p>
                   </div>
@@ -470,15 +472,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
               ))}
 
               {slides.length > 1 && (
-                <div className="absolute bottom-3 left-3 z-20 flex items-center gap-1.5">
+                <div className="absolute bottom-2.5 left-3 z-20 flex items-center gap-1.5">
                   {slides.map((s, idx) => (
                     <button
                       key={s.id || idx}
                       type="button"
                       onClick={() => setSlideIndex(idx)}
                       aria-label={`الشريحة ${idx + 1}`}
-                      className={`h-2 rounded-full transition-all ${
-                        idx === slideIndex ? 'w-5 bg-[#60A5FA]' : 'w-2 bg-white/55 hover:bg-white/85'
+                      className={`h-1.5 rounded-full transition-all ${
+                        idx === slideIndex ? 'w-5 bg-[#60A5FA]' : 'w-1.5 bg-white/55 hover:bg-white/85'
                       }`}
                     />
                   ))}
@@ -490,14 +492,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
           {/* 4. ROYAL-NAVY NEWS TICKER + STOCK STATUS BAR */}
           <section className="shrink-0 flex flex-col gap-1.5">
             {tickerEnabled && (
-              <div className="h-7 rounded-xl bg-[#0F2147] dark:bg-slate-900 border border-[#1D4ED8]/75 flex items-center overflow-hidden">
-                <span className="shrink-0 h-full px-2.5 bg-gradient-to-b from-[#2563EB] to-[#1D4ED8] text-white text-[10.5px] font-extrabold flex items-center gap-1">
+              <div className="h-[26px] rounded-xl bg-[#0F2147] dark:bg-slate-900 border border-[#1D4ED8]/75 flex items-center overflow-hidden">
+                <span className="shrink-0 h-full px-2 bg-gradient-to-b from-[#2563EB] to-[#1D4ED8] text-white text-[10px] font-extrabold flex items-center gap-1">
                   <Bell className="w-3 h-3" />
                   أخبار
                 </span>
                 <div className="flex-1 overflow-hidden px-2">
                   <div
-                    className="animate-marquee-rtl text-[11.5px] font-bold text-white"
+                    className="animate-marquee-rtl text-[11px] font-bold text-white"
                     style={{ ['--marquee-duration' as string]: `${tickerDurationSec}s` }}
                   >
                     {appSettings.newsTicker}
@@ -508,7 +510,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
 
             {!warningDismissed && (
               <div
-                className={`min-h-[30px] rounded-xl pr-2.5 pl-1 border flex items-center justify-between gap-1 text-[11.5px] font-bold transition-colors ${
+                className={`min-h-[28px] rounded-xl pr-2.5 pl-1 border flex items-center justify-between gap-1 text-[11px] font-bold transition-colors ${
                   role === 'super_admin' && pendingTopups.length > 0
                     ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-400 text-amber-900 dark:text-amber-200'
                     : isLowStock || Boolean(lowestPackage)
@@ -554,7 +556,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                   <button
                     type="button"
                     onClick={() => openTopupForPackage(lowestPackage.id)}
-                    className="shrink-0 px-2 py-0.5 rounded-lg bg-[#12367A] text-white text-[10.5px] font-extrabold whitespace-nowrap"
+                    className="shrink-0 px-2 py-0.5 rounded-lg bg-[#12367A] text-white text-[10px] font-extrabold whitespace-nowrap"
                   >
                     اطلب تغذية
                   </button>
@@ -563,7 +565,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                   type="button"
                   onClick={() => setWarningDismissed(true)}
                   aria-label="إغلاق شريط التنبيه"
-                  className="w-6 h-6 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 flex items-center justify-center shrink-0"
+                  className="w-5 h-5 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 flex items-center justify-center shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -571,13 +573,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
             )}
           </section>
 
-          {/* 5. COMPACT LUXURY 9-ICON ROYAL GRID (Uniform 100px-104px cards, crisp aligned gradients) */}
+          {/* 5. FLEX-BALANCED LUXURY 9-ICON ROYAL GRID (All 3 rows 1..9 fit 100% above bottom nav without clipping) */}
           <section
             aria-label="الأيقونات الرئيسية"
-            className={`grid ${
+            className={`flex-1 min-h-0 grid ${
               tiles.length >= 7
-                ? 'grid-cols-3 gap-2'
-                : 'grid-cols-2 sm:grid-cols-3 gap-2.5'
+                ? 'grid-cols-3 grid-rows-3 gap-2'
+                : 'grid-cols-2 sm:grid-cols-3 auto-rows-fr gap-2'
             }`}
           >
             {tiles.map((tile) => (
@@ -585,7 +587,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                 key={tile.route}
                 type="button"
                 onClick={() => onNavigate(tile.route)}
-                className="relative w-full h-[100px] sm:h-[104px] rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#1E3A8A]/80 dark:border-blue-500/45 shadow-xs active:scale-[0.97] transition-transform flex flex-col items-center justify-center gap-1.5 px-1.5 pt-2 pb-1.5 overflow-hidden"
+                className="taibah-icon-tile relative w-full h-full min-h-[76px] rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#1E3A8A]/80 dark:border-blue-500/45 shadow-xs flex flex-col items-center justify-center gap-1 px-1.5 py-1.5 overflow-hidden"
               >
                 {/* Top-Right Corner: Elegant Royal Navy Sequential Number Badge (1..9) */}
                 <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[#0F2147] border border-blue-400/60 text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums">
@@ -605,15 +607,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                   </span>
                 )}
 
-                {/* Luxury Compact Gradient Icon Container (w-10 h-10 rounded-xl, pure white glyph) */}
+                {/* Luxury Compact Gradient Icon Container (w-9 h-9 to w-10 h-10 rounded-xl, pure white glyph) */}
                 <div
-                  className={`w-10 h-10 rounded-xl ${tile.gradientClass} flex items-center justify-center shadow-sm shrink-0`}
+                  className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl ${tile.gradientClass} flex items-center justify-center shadow-sm shrink-0`}
                 >
                   <TileIconGlyph route={tile.route} />
                 </div>
 
                 {/* Aligned Horizontal Arabic Label */}
-                <span className="w-full text-[11.5px] font-extrabold leading-tight text-center text-slate-900 dark:text-white min-h-[28px] flex items-center justify-center px-0.5">
+                <span className="w-full text-[11px] sm:text-[11.5px] font-extrabold leading-tight text-center text-slate-900 dark:text-white flex items-center justify-center px-0.5 line-clamp-2">
                   {tile.title}
                 </span>
               </button>

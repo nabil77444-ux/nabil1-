@@ -626,6 +626,7 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({ hideNu
   const [accSearch, setAccSearch] = useState('');
   const debouncedAccSearch = useDebounce(accSearch, 180);
   const [accVisibleLimit, setAccVisibleLimit] = useState(PAGE_SIZE);
+  const [accViewMode, setAccViewMode] = useState<'table' | 'cards'>('table');
 
   // Reset pagination when filters change
   useEffect(() => {
@@ -1724,8 +1725,47 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({ hideNu
         })}
       </div>
 
+      {/* FIXED PINNED HEADER FOR TAB 4 («المحاسبة والديون»): ALWAYS VISIBLE TOTAL AMOUNTS DUE */}
+      {activeTab === 'accounting_debts' && (
+        <div className="shrink-0 rounded-2xl bg-gradient-to-l from-[#0F2147] via-[#12367A] to-[#1D4ED8] border-2 border-[#F59E0B]/85 px-3.5 py-2.5 text-white shadow-md">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] font-extrabold text-amber-200 flex items-center gap-1.5">
+                <Wallet className="w-4 h-4 text-[#FDE68A] shrink-0" />
+                <span className="truncate">إجمالي المبالغ المستحقة (الديون)</span>
+              </div>
+              <div
+                className={`mt-0.5 text-xl sm:text-2xl font-black tracking-tight tabular-nums whitespace-nowrap ${
+                  accountingData.totals.debtAmount > 0 ? 'text-[#FDE68A]' : 'text-emerald-300'
+                }`}
+              >
+                {formatYER(accountingData.totals.debtAmount, hideNumbers)}
+              </div>
+            </div>
+
+            <div className="flex flex-col items-end gap-1 shrink-0">
+              <span
+                className={`px-2.5 py-0.5 rounded-xl text-[10.5px] font-extrabold border tabular-nums whitespace-nowrap ${
+                  accountingData.totals.debtAmount > 0
+                    ? 'bg-red-600/90 border-red-300/80 text-white'
+                    : 'bg-emerald-600/90 border-emerald-300/80 text-white'
+                }`}
+              >
+                {accountingData.totals.debtAmount > 0
+                  ? `${formatCount(accountingData.rows.filter((r) => r.debtAmount > 0).length, hideNumbers)} حساب مدين`
+                  : 'متوازن بدون ديون'}
+              </span>
+              <span className="text-[10.5px] font-bold text-blue-100 tabular-nums whitespace-nowrap">
+                المدفوع: {formatYER(accountingData.totals.paidAmount, hideNumbers)} •{' '}
+                {formatCount(accountingData.rows.length, hideNumbers)} حساب
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* SCROLLABLE ACTIVE TAB BODY */}
-      <div className="flex-1 min-h-0 overflow-y-auto taibah-scroll space-y-3 pb-24">
+      <div className="flex-1 min-h-0 min-w-0 taibah-sub-scroll taibah-scroll space-y-3 pb-24">
         {/* ================================================================= */}
         {/* TAB 1: «مبيعات الزبائن»                                            */}
         {/* ================================================================= */}
@@ -2378,21 +2418,195 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({ hideNu
                 <h3 className="text-sm font-extrabold">لا توجد حركات محاسبية في هذه الفترة (0)</h3>
               </div>
             ) : (
-              <div className="space-y-2.5">
-                {accountingData.rows.slice(0, accVisibleLimit).map((row) => (
-                  <AccountingPersonCard
-                    key={row.uid}
-                    row={row}
-                    hideNumbers={hideNumbers}
-                    onExportPdf={() => handleExportAccounting('pdf', row)}
-                    onExportWa={() => handleExportAccounting('wa', row)}
-                    onOpenAudit={
-                      !isClient && row.profileRef
-                        ? () => setAuditModalUser(row.profileRef || null)
-                        : undefined
-                    }
-                  />
-                ))}
+              <div className="space-y-2.5 min-w-0 max-w-full">
+                {/* View Mode Switcher + Horizontal Scroll Hint */}
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <span className="text-[11px] font-extrabold text-slate-600 dark:text-slate-300">
+                    {accViewMode === 'table'
+                      ? 'اسحب الجدول أفقياً فقط لعرض جميع الأعمدة ↔'
+                      : 'عرض البطاقات التفصيلية'}
+                  </span>
+                  <div className="inline-flex rounded-xl bg-slate-200/80 dark:bg-slate-800 p-0.5 border border-slate-300/80 dark:border-slate-700">
+                    <button
+                      type="button"
+                      onClick={() => setAccViewMode('table')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-colors ${
+                        accViewMode === 'table'
+                          ? 'bg-[#12367A] text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      جدول أفقي
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAccViewMode('cards')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-colors ${
+                        accViewMode === 'cards'
+                          ? 'bg-[#12367A] text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      بطاقات
+                    </button>
+                  </div>
+                </div>
+
+                {accViewMode === 'table' ? (
+                  <div className="w-full max-w-full min-w-0 rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#1E3A8A]/70 dark:border-blue-500/45 shadow-sm overflow-hidden">
+                    <div className="taibah-table-scroll-x taibah-scroll">
+                      <table className="w-full min-w-[780px] text-right border-collapse">
+                        <thead>
+                          <tr className="bg-[#0F2147] text-white text-[11px] font-extrabold border-b border-blue-400/30">
+                            <th className="py-2.5 px-2.5 whitespace-nowrap text-center">#</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap">الحساب / الاسم</th>
+                            <th className="py-2.5 px-2.5 whitespace-nowrap text-center">الكروت</th>
+                            <th className="py-2.5 px-2.5 whitespace-nowrap text-center">حق الإدارة</th>
+                            <th className="py-2.5 px-2.5 whitespace-nowrap text-center">حق الوكيل</th>
+                            <th className="py-2.5 px-2.5 whitespace-nowrap text-center">حق العميل</th>
+                            <th className="py-2.5 px-2.5 whitespace-nowrap text-center text-emerald-300">
+                              المدفوع
+                            </th>
+                            <th className="py-2.5 px-3 whitespace-nowrap text-center text-[#FDE68A] bg-red-900/55">
+                              المستحق / الدين
+                            </th>
+                            <th className="py-2.5 px-2.5 whitespace-nowrap text-center">المرتجع</th>
+                            <th className="py-2.5 px-2.5 whitespace-nowrap text-center">إجراءات</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
+                          {accountingData.rows.slice(0, accVisibleLimit).map((row, idx) => (
+                            <tr
+                              key={row.uid}
+                              className="hover:bg-blue-50/50 dark:hover:bg-slate-800/60 transition-colors"
+                            >
+                              <td className="py-2.5 px-2.5 text-center font-extrabold text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                                {idx + 1}
+                              </td>
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                <div className="font-extrabold text-slate-900 dark:text-white">
+                                  {row.name}
+                                </div>
+                                <div className="text-[10.5px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+                                  {row.roleLabel} • {formatNumEn(row.discountRate)}%
+                                  {row.phone ? ` • ${row.phone}` : ''}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-2.5 text-center font-extrabold text-[#12367A] dark:text-blue-200 tabular-nums whitespace-nowrap">
+                                {formatCount(row.totalCards, hideNumbers)}
+                              </td>
+                              <td className="py-2.5 px-2.5 text-center font-extrabold text-[#0F2147] dark:text-blue-200 tabular-nums whitespace-nowrap">
+                                {formatYER(row.adminRight, hideNumbers)}
+                              </td>
+                              <td className="py-2.5 px-2.5 text-center font-bold text-indigo-700 dark:text-indigo-300 tabular-nums whitespace-nowrap">
+                                {formatYER(row.agentRight, hideNumbers)}
+                              </td>
+                              <td className="py-2.5 px-2.5 text-center font-bold text-sky-700 dark:text-sky-300 tabular-nums whitespace-nowrap">
+                                {formatYER(row.clientRight, hideNumbers)}
+                              </td>
+                              <td className="py-2.5 px-2.5 text-center font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums whitespace-nowrap">
+                                {formatYER(row.paidAmount, hideNumbers)}
+                              </td>
+                              <td
+                                className={`py-2.5 px-3 text-center font-black tabular-nums whitespace-nowrap ${
+                                  row.debtAmount > 0
+                                    ? 'bg-red-50/85 dark:bg-red-950/40 text-red-700 dark:text-red-300'
+                                    : 'bg-emerald-50/60 dark:bg-emerald-950/25 text-emerald-700 dark:text-emerald-300'
+                                }`}
+                              >
+                                {formatYER(row.debtAmount, hideNumbers)}
+                              </td>
+                              <td className="py-2.5 px-2.5 text-center font-bold text-slate-600 dark:text-slate-300 tabular-nums whitespace-nowrap">
+                                {formatYER(row.returnedAmount, hideNumbers)}
+                              </td>
+                              <td className="py-2.5 px-2.5 whitespace-nowrap">
+                                <div className="flex items-center justify-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleExportAccounting('pdf', row)}
+                                    title="تصدير كشف PDF"
+                                    className="h-7 px-2 rounded-lg bg-[#0F2147] hover:bg-[#163269] text-white text-[10.5px] font-extrabold inline-flex items-center gap-1"
+                                  >
+                                    <FileDown className="w-3 h-3" />
+                                    <span>PDF</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleExportAccounting('wa', row)}
+                                    title="مشاركة واتساب"
+                                    className="h-7 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] font-extrabold inline-flex items-center gap-1"
+                                  >
+                                    <Send className="w-3 h-3" />
+                                    <span>واتساب</span>
+                                  </button>
+                                  {!isClient && row.profileRef && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setAuditModalUser(row.profileRef || null)}
+                                      title="جرد الكروت"
+                                      className="h-7 px-2 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-[#1D4ED8]/60 text-[#0F2147] dark:text-blue-200 text-[10.5px] font-extrabold inline-flex items-center gap-1"
+                                    >
+                                      <UserCheck className="w-3 h-3" />
+                                      <span>جرد</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                        <tfoot>
+                          <tr className="bg-slate-100 dark:bg-slate-800/90 border-t-2 border-[#1E3A8A]/60 text-xs font-black">
+                            <td className="py-2.5 px-2.5 text-center" colSpan={2}>
+                              الإجمالي العام ({formatCount(accountingData.rows.length, hideNumbers)} حساب)
+                            </td>
+                            <td className="py-2.5 px-2.5 text-center text-[#12367A] dark:text-blue-200 tabular-nums whitespace-nowrap">
+                              {formatCount(
+                                accountingData.rows.reduce((acc, r) => acc + r.totalCards, 0),
+                                hideNumbers
+                              )}
+                            </td>
+                            <td className="py-2.5 px-2.5 text-center text-[#0F2147] dark:text-blue-200 tabular-nums whitespace-nowrap">
+                              {formatYER(accountingData.totals.adminRight, hideNumbers)}
+                            </td>
+                            <td className="py-2.5 px-2.5 text-center text-indigo-700 dark:text-indigo-300 tabular-nums whitespace-nowrap">
+                              {formatYER(accountingData.totals.agentRight, hideNumbers)}
+                            </td>
+                            <td className="py-2.5 px-2.5 text-center text-sky-700 dark:text-sky-300 tabular-nums whitespace-nowrap">
+                              {formatYER(accountingData.totals.clientRight, hideNumbers)}
+                            </td>
+                            <td className="py-2.5 px-2.5 text-center text-emerald-700 dark:text-emerald-300 tabular-nums whitespace-nowrap">
+                              {formatYER(accountingData.totals.paidAmount, hideNumbers)}
+                            </td>
+                            <td className="py-2.5 px-3 text-center bg-red-600 text-white tabular-nums whitespace-nowrap">
+                              {formatYER(accountingData.totals.debtAmount, hideNumbers)}
+                            </td>
+                            <td className="py-2.5 px-2.5 text-center text-slate-700 dark:text-slate-200 tabular-nums whitespace-nowrap">
+                              {formatYER(accountingData.totals.returnedAmount, hideNumbers)}
+                            </td>
+                            <td className="py-2.5 px-2.5" />
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                  </div>
+                ) : (
+                  accountingData.rows.slice(0, accVisibleLimit).map((row) => (
+                    <AccountingPersonCard
+                      key={row.uid}
+                      row={row}
+                      hideNumbers={hideNumbers}
+                      onExportPdf={() => handleExportAccounting('pdf', row)}
+                      onExportWa={() => handleExportAccounting('wa', row)}
+                      onOpenAudit={
+                        !isClient && row.profileRef
+                          ? () => setAuditModalUser(row.profileRef || null)
+                          : undefined
+                      }
+                    />
+                  ))
+                )}
+
                 {accountingData.rows.length > accVisibleLimit && (
                   <button
                     type="button"

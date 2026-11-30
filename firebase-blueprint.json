@@ -339,6 +339,29 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["version", "updatedAt"]
+    },
+    "ScheduledTaskDoc": {
+      "title": "ScheduledTaskDoc",
+      "description": "Super Admin scheduled automated operations (data reset, monthly reports, cloud backups, cache cleanup) executed at a scheduled timestamp",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "taskType": { "type": "string", "enum": ["data_reset_sales", "data_reset_full", "monthly_report", "cloud_backup", "cleanup_cache"] },
+        "recurrence": { "type": "string", "enum": ["once", "daily", "weekly", "monthly"] },
+        "scheduledForMs": { "type": "number" },
+        "status": { "type": "string", "enum": ["scheduled", "paused", "completed", "failed"] },
+        "autoBackupBeforeReset": { "type": "boolean" },
+        "targetPhone": { "type": "string", "maxLength": 25 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "lastRunAtMs": { "type": "number" },
+        "lastRunSummary": { "type": "string", "maxLength": 400 },
+        "runCount": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "taskType", "recurrence", "scheduledForMs", "status", "autoBackupBeforeReset", "runCount", "createdBy", "createdByName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -359,6 +382,7 @@
     "/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLogDoc" }, "description": "Immutable operation audit logs" },
     "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLogDoc" }, "description": "Legacy alias audit logs collection for historical account recovery" },
     "/settings/{settingId}": { "schema": { "$ref": "#/entities/AppSettingsDoc" }, "description": "Global Taibah Net configuration" },
-    "/app_meta/{docId}": { "schema": { "$ref": "#/entities/AppUpdateMetaDoc" }, "description": "Lightweight OTA update manifest mirror (latest_update)" }
+    "/app_meta/{docId}": { "schema": { "$ref": "#/entities/AppUpdateMetaDoc" }, "description": "Lightweight OTA update manifest mirror (latest_update)" },
+    "/scheduledTasks/{taskId}": { "schema": { "$ref": "#/entities/ScheduledTaskDoc" }, "description": "Super Admin scheduled automated operations" }
   }
 }

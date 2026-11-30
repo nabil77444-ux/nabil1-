@@ -3,6 +3,7 @@ import {
   BarChart3,
   Bell,
   Boxes,
+  CalendarClock,
   CreditCard,
   DatabaseBackup,
   FileClock,
@@ -170,6 +171,13 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
       visible: true,
     },
     {
+      route: 'task_scheduler',
+      label: 'جدولة المهام التلقائية',
+      icon: CalendarClock,
+      iconBg: 'bg-gradient-to-br from-[#0F2147] to-[#2563EB] text-white',
+      visible: isAdmin,
+    },
+    {
       route: 'audit_logs',
       label: 'سجل العمليات (Audit Log)',
       icon: FileClock,
@@ -229,7 +237,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
         </div>
 
         {/* Scrollable Navigation Links — Crisp High-Contrast Framed Cards */}
-        <div className="flex-1 overflow-y-auto taibah-scroll p-3 space-y-2">
+        <div className="flex-1 taibah-sub-scroll taibah-scroll p-3 space-y-2">
           {navItems
             .filter((item) => item.visible)
             .map((item) => {

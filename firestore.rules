@@ -1116,5 +1116,57 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
       allow delete: if isValidId(docId) && isSuperAdmin();
     }
+
+    // =========================================================================
+    // 16. Super Admin Scheduled Automated Tasks (/scheduledTasks/{taskId})
+    // =========================================================================
+    function isValidScheduledTaskDoc(data) {
+      return data.keys().hasAll([
+          'title', 'taskType', 'recurrence', 'scheduledForMs', 'status',
+          'autoBackupBeforeReset', 'runCount', 'createdBy', 'createdByName',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'taskType', 'recurrence', 'scheduledForMs', 'status',
+          'autoBackupBeforeReset', 'targetPhone', 'notes',
+          'lastRunAtMs', 'lastRunSummary', 'runCount',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.title, 2, 120) &&
+        data.taskType in ['data_reset_sales', 'data_reset_full', 'monthly_report', 'cloud_backup', 'cleanup_cache'] &&
+        data.recurrence in ['once', 'daily', 'weekly', 'monthly'] &&
+        data.scheduledForMs is number && data.scheduledForMs >= 1700000000000 && data.scheduledForMs <= 4102444800000 &&
+        data.status in ['scheduled', 'paused', 'completed', 'failed'] &&
+        data.autoBackupBeforeReset is bool &&
+        (!('targetPhone' in data) || isValidString(data.targetPhone, 0, 25)) &&
+        (!('notes' in data) || isValidString(data.notes, 0, 400)) &&
+        (!('lastRunAtMs' in data) || (data.lastRunAtMs is number && data.lastRunAtMs >= 0 && data.lastRunAtMs <= 4102444800000)) &&
+        (!('lastRunSummary' in data) || isValidString(data.lastRunSummary, 0, 400)) &&
+        data.runCount is number && data.runCount >= 0 && data.runCount <= 100000 &&
+        isValidId(data.createdBy) &&
+        isValidString(data.createdByName, 1, 100) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /scheduledTasks/{taskId} {
+      allow get: if isValidId(taskId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(taskId) && isSignedIn() && isValidScheduledTaskDoc(incoming()) && isSuperAdmin() &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().runCount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(taskId) && isSignedIn() && isValidScheduledTaskDoc(incoming()) && isSuperAdmin() &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'taskType', 'recurrence', 'scheduledForMs', 'status',
+          'autoBackupBeforeReset', 'targetPhone', 'notes',
+          'lastRunAtMs', 'lastRunSummary', 'runCount', 'updatedAt'
+        ]);
+      allow delete: if isValidId(taskId) && isSuperAdmin();
+    }
   }
 }

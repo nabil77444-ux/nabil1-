@@ -11,13 +11,18 @@
   html,
   body,
   #root {
-    font-family: 'Cairo', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-    direction: rtl;
-    height: 100%;
+    position: fixed;
+    inset: 0;
     width: 100%;
+    height: 100dvh;
     margin: 0;
     padding: 0;
     overflow: hidden;
+    overscroll-behavior: none;
+    -webkit-overflow-scrolling: auto;
+    touch-action: manipulation;
+    font-family: 'Cairo', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    direction: rtl;
     background-color: #0B162E;
   }
 
@@ -35,7 +40,7 @@
   }
 }
 
-/* Global 4-Sided Isolating Outer Shell — protects every screen from Android status bar, nav bar & side edges */
+/* Global 4-Sided Isolating Outer Shell — hard-locked on all 4 sides against any movement or bounce */
 .taibah-outer-shell {
   position: fixed;
   inset: 0;
@@ -49,6 +54,10 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  contain: layout paint;
+  isolation: isolate;
 }
 
 /* Unified Continuous 4-Sided Royal App Frame inside .taibah-outer-shell */
@@ -60,10 +69,60 @@
   border: 2px solid #1E3A8A;
   border-radius: 20px;
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  contain: layout paint;
+  isolation: isolate;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
 }
 
+/* Locked Home Dashboard Body — zero movement on standard phones, auto-scroll fallback only below 620px height */
+.taibah-home-body {
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+}
+
+@media (max-height: 620px) {
+  .taibah-home-body {
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior-y: contain;
+    overscroll-behavior-x: none;
+    touch-action: pan-y;
+  }
+}
+
+/* Sub-screen Middle Content Scroll Container — vertical pan-y only, zero horizontal wobble or frame drift */
+.taibah-sub-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  overscroll-behavior-x: none;
+  touch-action: pan-y;
+}
+
+/* Isolated Horizontal-Only Table Scroll Container — scrolls table columns cleanly without disturbing the outer frame */
+.taibah-table-scroll-x {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: none;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+}
+
+html.dark,
+html.dark body,
+html.dark #root,
+.dark .taibah-outer-shell {
+  @apply bg-gradient-to-b from-[#0F172A] to-[#0B162E];
+}
+
 .dark .taibah-app-frame {
+  @apply bg-gradient-to-b from-[#0F172A] to-[#0B162E];
   border: 2px solid rgba(59, 130, 246, 0.65);
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.55);
 }
@@ -95,6 +154,10 @@
     0 3px 10px -2px rgba(15, 33, 71, 0.08),
     0 2px 0 0 rgba(30, 58, 138, 0.22);
   transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform: translateZ(0);
+  will-change: transform;
+  backface-visibility: hidden;
+  contain: layout style;
 }
 
 .dark .royal-tile-3d {
@@ -104,7 +167,19 @@
 }
 
 .royal-tile-3d:active {
-  transform: scale(0.975);
+  transform: translateZ(0) scale(0.975);
+}
+
+.taibah-icon-tile {
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform: translateZ(0);
+  will-change: transform;
+  backface-visibility: hidden;
+  contain: layout style;
+}
+
+.taibah-icon-tile:active {
+  transform: translateZ(0) scale(0.97);
 }
 
 .royal-btn-3d {
@@ -114,6 +189,8 @@
     0 6px 12px rgba(15, 33, 71, 0.24),
     inset 0 1px 0 rgba(255, 255, 255, 0.22);
   transition: transform 130ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+  backface-visibility: hidden;
 }
 
 .royal-btn-3d:active {
@@ -128,6 +205,8 @@
     0 6px 12px rgba(29, 78, 216, 0.22),
     inset 0 1px 0 rgba(255, 255, 255, 0.26);
   transition: transform 130ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+  backface-visibility: hidden;
 }
 
 .gold-btn-3d:active {
@@ -154,9 +233,33 @@
   animation-play-state: paused;
 }
 
+/* Slim Header Firestore Fetch Progress Bar (RTL GPU-composited sweep) */
+@keyframes taibah-header-progress-rtl {
+  0% {
+    transform: translateX(120%) scaleX(0.55);
+  }
+  50% {
+    transform: translateX(-110%) scaleX(1.1);
+  }
+  100% {
+    transform: translateX(-280%) scaleX(0.55);
+  }
+}
+
+.taibah-header-progress-bar {
+  will-change: transform;
+  animation: taibah-header-progress-rtl 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-marquee-rtl {
     animation: none;
+    transform: none;
+  }
+
+  .taibah-header-progress-bar {
+    animation: none;
+    width: 100%;
     transform: none;
   }
 }

@@ -359,7 +359,8 @@ interface FirebaseContextValue {
   resetAppData: (
     scope: 'sales_only' | 'full_reset',
     adminPassword: string,
-    onProgress?: (stage: string) => void
+    onProgress?: (stage: string) => void,
+    options?: { scheduledExecution?: boolean }
   ) => Promise<{ ok: boolean; error?: string; deletedCount: number }>;
 }
 
@@ -7919,7 +7920,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     async (
       scope: 'sales_only' | 'full_reset',
       adminPassword: string,
-      onProgress?: (stage: string) => void
+      onProgress?: (stage: string) => void,
+      options?: { scheduledExecution?: boolean }
     ): Promise<{ ok: boolean; error?: string; deletedCount: number }> => {
       const activeUser = auth.currentUser || firebaseUser;
       if (!activeUser || !profile || profile.role !== 'super_admin' || !activeUser.email) {
@@ -7938,35 +7940,50 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         };
       }
 
-      const cleanPass = adminPassword.trim();
-      if (cleanPass.length < 6) {
-        return {
-          ok: false,
-          error: 'يرجى إدخال كلمة مرور المدير العام الصحيحة لتأكيد التصفير.',
-          deletedCount: 0,
-        };
-      }
-
-      // Mandatory Firebase Auth Re-Authentication with Super Admin's real password
-      onProgress?.('جاري التحقق من كلمة مرور المدير العام...');
-      try {
-        const credential = EmailAuthProvider.credential(activeUser.email, cleanPass);
-        await reauthenticateWithCredential(activeUser, credential);
-        await activeUser.getIdToken(true);
-      } catch (err) {
-        const code = (err as { code?: string })?.code || '';
-        if (code === 'auth/too-many-requests') {
+      if (options?.scheduledExecution === true) {
+        // Automated scheduled execution by already-authenticated Super Admin:
+        // Refresh Firebase ID token strictly without storing any plaintext password.
+        onProgress?.('جاري التحقق من جلسة المدير العام للمهمة المجدولة...');
+        try {
+          await activeUser.getIdToken(true);
+        } catch {
           return {
             ok: false,
-            error: 'تم تجاوز محاولات إدخال كلمة المرور، يرجى الانتظار قليلاً ثم المحاولة.',
+            error: 'تعذر تجديد جلسة المدير العام لتنفيذ التصفير المجدول.',
             deletedCount: 0,
           };
         }
-        return {
-          ok: false,
-          error: 'كلمة مرور المدير العام غير صحيحة. تم إلغاء عملية التصفير لحماية البيانات.',
-          deletedCount: 0,
-        };
+      } else {
+        const cleanPass = adminPassword.trim();
+        if (cleanPass.length < 6) {
+          return {
+            ok: false,
+            error: 'يرجى إدخال كلمة مرور المدير العام الصحيحة لتأكيد التصفير.',
+            deletedCount: 0,
+          };
+        }
+
+        // Mandatory Firebase Auth Re-Authentication with Super Admin's real password
+        onProgress?.('جاري التحقق من كلمة مرور المدير العام...');
+        try {
+          const credential = EmailAuthProvider.credential(activeUser.email, cleanPass);
+          await reauthenticateWithCredential(activeUser, credential);
+          await activeUser.getIdToken(true);
+        } catch (err) {
+          const code = (err as { code?: string })?.code || '';
+          if (code === 'auth/too-many-requests') {
+            return {
+              ok: false,
+              error: 'تم تجاوز محاولات إدخال كلمة المرور، يرجى الانتظار قليلاً ثم المحاولة.',
+              deletedCount: 0,
+            };
+          }
+          return {
+            ok: false,
+            error: 'كلمة مرور المدير العام غير صحيحة. تم إلغاء عملية التصفير لحماية البيانات.',
+            deletedCount: 0,
+          };
+        }
       }
 
       let currentStepPath = `resetAppData/${scope}`;
