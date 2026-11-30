@@ -337,9 +337,9 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
   return (
     <div className="space-y-3 safe-bottom-clear">
       {/* Header Banner */}
-      <div className="royal-header-3d rounded-3xl border-2 border-[#D4AF37] p-4 shadow-xl flex items-center justify-between gap-3">
+      <div className="royal-header-3d rounded-3xl border-2 border-[#163269] p-4 shadow-xl flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-11 h-11 rounded-2xl bg-white/15 border border-[#D4AF37] flex items-center justify-center text-[#FDE68A] shrink-0">
+          <div className="w-11 h-11 rounded-2xl bg-white/15 border border-[#163269] flex items-center justify-center text-[#FDE68A] shrink-0">
             <UserCheck className="w-6 h-6" />
           </div>
           <div className="min-w-0">
@@ -349,7 +349,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
             </p>
           </div>
         </div>
-        <div className="w-11 h-11 rounded-full bg-[#061124] p-0.5 border-2 border-[#D4AF37] shrink-0 overflow-hidden shadow">
+        <div className="w-11 h-11 rounded-full bg-[#061124] p-0.5 border-2 border-[#163269] shrink-0 overflow-hidden shadow">
           <img
             src={TAIBAH_ASSETS.logo}
             alt="شعار طيبة نت"
@@ -360,13 +360,13 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
 
       {/* Live Summary Strip */}
       <div className="grid grid-cols-3 gap-2">
-        <div className="rounded-2xl bg-[#0F172A] text-white border-2 border-[#D4AF37] p-2.5 text-center shadow">
+        <div className="rounded-2xl bg-[#0F172A] text-white border-2 border-[#163269] p-2.5 text-center shadow">
           <div className="text-[10px] font-bold text-[#FDE68A]">الوكلاء</div>
           <div className="text-base font-extrabold tabular-nums">
             {formatCount(agents.length, hideNumbers)}
           </div>
         </div>
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/70 p-2.5 text-center shadow">
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#163269]/70 p-2.5 text-center shadow">
           <div className="text-[10px] font-bold text-slate-500">العملاء</div>
           <div className="text-base font-extrabold text-[#1A365D] dark:text-white tabular-nums">
             {formatCount(clients.length, hideNumbers)}
@@ -396,8 +396,8 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
           onClick={() => setActiveTab(activeTab === 'joins' ? 'hierarchy' : 'joins')}
           className={`min-h-[42px] rounded-xl border-2 text-xs font-extrabold flex items-center justify-center gap-1.5 px-2 relative ${
             activeTab === 'joins'
-              ? 'bg-[#1A365D] text-[#FDE68A] border-[#D4AF37]'
-              : 'bg-white dark:bg-slate-900 border-[#D4AF37]/70 text-slate-800 dark:text-white'
+              ? 'bg-[#1A365D] text-[#FDE68A] border-[#163269]'
+              : 'bg-white dark:bg-slate-900 border-[#163269]/70 text-slate-800 dark:text-white'
           }`}
         >
           <UserCheck className="w-4 h-4 shrink-0" />
@@ -417,7 +417,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
               setTargetTransferAgentId('');
               setShowTransferModal(true);
             }}
-            className="min-h-[42px] rounded-xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/70 text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold flex items-center justify-center gap-1.5 px-2"
+            className="min-h-[42px] rounded-xl bg-white dark:bg-slate-900 border-2 border-[#163269]/70 text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold flex items-center justify-center gap-1.5 px-2"
           >
             <ArrowLeftRight className="w-4 h-4 shrink-0" />
             <span>نقل العملاء</span>
@@ -430,8 +430,8 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
             onClick={() => setActiveTab(activeTab === 'resets' ? 'hierarchy' : 'resets')}
             className={`min-h-[42px] rounded-xl border-2 text-xs font-extrabold flex items-center justify-center gap-1.5 px-2 ${
               activeTab === 'resets'
-                ? 'bg-[#1A365D] text-[#FDE68A] border-[#D4AF37]'
-                : 'bg-white dark:bg-slate-900 border-[#D4AF37]/70 text-slate-800 dark:text-white'
+                ? 'bg-[#1A365D] text-[#FDE68A] border-[#163269]'
+                : 'bg-white dark:bg-slate-900 border-[#163269]/70 text-slate-800 dark:text-white'
             }`}
           >
             <KeyRound className="w-4 h-4 shrink-0" />
@@ -457,7 +457,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
             setBotWebhookTokenInput(botGatewayConfig.webhookToken || '');
             setShowBotSettingsModal(true);
           }}
-          className="w-full min-h-[44px] rounded-2xl bg-gradient-to-l from-[#0F172A] via-[#1A365D] to-[#1E3A8A] border-2 border-[#D4AF37] text-white text-xs font-extrabold flex items-center justify-between px-4 shadow-md"
+          className="w-full min-h-[44px] rounded-2xl bg-gradient-to-l from-[#0F172A] via-[#1A365D] to-[#1E3A8A] border-2 border-[#163269] text-white text-xs font-extrabold flex items-center justify-between px-4 shadow-md"
         >
           <span className="flex items-center gap-2">
             <Bot className="w-5 h-5 text-[#FDE68A] shrink-0" />
@@ -529,7 +529,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
 
       {/* SECTION A: LIVE JOIN REQUESTS QUEUE (Update 10 — Instant Approve as Client / Agent / Reject) */}
       {(activeTab === 'joins' || pendingRegistrations.length > 0) && (
-        <section className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-3.5 shadow-md space-y-2.5">
+        <section className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-3.5 shadow-md space-y-2.5">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-extrabold text-[#1A365D] dark:text-[#FDE68A] flex items-center gap-1.5">
               <UserCheck className="w-4 h-4" />
@@ -549,7 +549,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
               {pendingRegistrations.map((req) => (
                 <div
                   key={req.id}
-                  className="rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-[#D4AF37]/70 p-3 space-y-2.5"
+                  className="rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-[#163269]/70 p-3 space-y-2.5"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div>
@@ -577,7 +577,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                       <button
                         type="button"
                         onClick={() => approveRegistration(req, 'agent')}
-                        className="min-h-[38px] rounded-xl bg-[#1A365D] hover:bg-[#142a4a] text-[#FDE68A] border border-[#D4AF37] text-[11px] font-extrabold flex items-center justify-center gap-1"
+                        className="min-h-[38px] rounded-xl bg-[#1A365D] hover:bg-[#142a4a] text-[#FDE68A] border border-[#163269] text-[11px] font-extrabold flex items-center justify-center gap-1"
                       >
                         <ShieldCheck className="w-3.5 h-3.5" />
                         قبول كوكيل
@@ -637,7 +637,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                       <button
                         type="button"
                         onClick={() => triggerExternalSendLink(buildSmsSendUrl(req.phone, msg))}
-                        className="min-h-[34px] rounded-xl bg-[#1A365D] hover:bg-[#0F172A] text-[#FDE68A] border border-[#D4AF37] text-[11px] font-extrabold flex items-center justify-center gap-1"
+                        className="min-h-[34px] rounded-xl bg-[#1A365D] hover:bg-[#0F172A] text-[#FDE68A] border border-[#163269] text-[11px] font-extrabold flex items-center justify-center gap-1"
                       >
                         <MessageSquare className="w-3.5 h-3.5" />
                         <span>إرسال SMS</span>
@@ -651,12 +651,12 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
         </section>
       )}
 
-      {/* SECTION B: PASSWORD RESET REQUESTS QUEUE (Taibah Bot Automated Temp Code `TN-XXXXXX` + One-Click Delivery) */}
+      {/* SECTION B: PASSWORD RESET REQUESTS QUEUE (Taibah Bot Automated Pure 6-Digit Code + One-Click Copy & Delivery) */}
       {isAdmin && activeTab === 'resets' && (
-        <section className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-amber-500 p-3.5 shadow-md space-y-3">
+        <section className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] dark:border-blue-500/40 p-3.5 shadow-md space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-extrabold text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
-              <KeyRound className="w-4 h-4" />
+            <h3 className="text-sm font-extrabold text-[#0F2147] dark:text-blue-200 flex items-center gap-1.5">
+              <KeyRound className="w-4 h-4 text-[#1D4ED8] dark:text-blue-400" />
               <span>طلبات استعادة كلمة المرور — روبوت طيبة نت ({pendingPasswordResets.length})</span>
             </h3>
           </div>
@@ -671,17 +671,18 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
               const isExpired =
                 hasCode && pr.tempCodeExpiresAt ? Date.now() > pr.tempCodeExpiresAt : false;
               const targetPhone = pr.phone || pr.identifier || '';
+              const cleanCodeOnly = String(pr.tempCode || '').trim();
               const messageText =
                 pr.botMessage ||
-                (pr.tempCode ? buildPasswordResetBotMessage(pr.name || '', pr.tempCode, 30) : '');
+                (cleanCodeOnly ? buildPasswordResetBotMessage(pr.name || '', cleanCodeOnly, 30) : '');
 
               return (
                 <div
                   key={pr.id}
-                  className={`rounded-2xl border-2 p-3 space-y-2.5 ${
+                  className={`rounded-2xl border-[1.5px] p-3 space-y-2.5 ${
                     isCompleted
-                      ? 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-400'
-                      : 'bg-slate-50 dark:bg-slate-800/80 border-amber-400/70'
+                      ? 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-500'
+                      : 'bg-slate-50 dark:bg-slate-800/80 border-[#1E3A8A]/40 dark:border-blue-500/35'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -706,7 +707,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                         className={`px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold shrink-0 ${
                           isExpired
                             ? 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300'
-                            : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                            : 'bg-blue-100 text-[#0F2147] dark:bg-blue-950/60 dark:text-blue-200'
                         }`}
                       >
                         {isExpired ? 'منتهي الصلاحية' : 'بانتظار دخول المستخدم'}
@@ -718,33 +719,50 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                     )}
                   </div>
 
-                  {/* Generated Bot Temp Code Display */}
+                  {/* Generated Bot Pure 6-Digit Code Display + One-Click Copy Code Only */}
                   {hasCode && !isCompleted && (
-                    <div className="rounded-xl bg-[#0F172A] border border-[#D4AF37] px-3 py-2 flex items-center justify-between gap-2">
-                      <div>
-                        <div className="text-[10px] font-bold text-slate-300">
-                          كلمة المرور المؤقتة (صلاحية 30 دقيقة):
+                    <div className="rounded-xl bg-[#0F2147] border border-[#2563EB] px-3 py-2.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-[10px] font-bold text-blue-200">
+                            رمز الاستعادة المؤقت (6 أرقام — صلاحية 30 دقيقة):
+                          </div>
+                          <div
+                            dir="ltr"
+                            className="text-xl font-black text-white tracking-[0.22em] tabular-nums mt-0.5 select-all"
+                          >
+                            {cleanCodeOnly}
+                          </div>
                         </div>
-                        <div
-                          dir="ltr"
-                          className="text-base font-extrabold text-[#FDE68A] tracking-wider tabular-nums"
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (cleanCodeOnly && navigator.clipboard) {
+                              void navigator.clipboard.writeText(cleanCodeOnly);
+                              notifySuccess(`تم نسخ الرمز (${cleanCodeOnly}) فقط ✅`);
+                            }
+                          }}
+                          className="min-h-[36px] px-3 rounded-xl bg-[#2563EB] hover:bg-blue-500 text-white text-[11px] font-extrabold flex items-center gap-1.5 shrink-0 shadow-xs"
                         >
-                          {pr.tempCode}
-                        </div>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>نسخ الرقم فقط</span>
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (messageText && navigator.clipboard) {
-                            void navigator.clipboard.writeText(messageText);
-                            notifySuccess('تم نسخ رسالة الاستعادة مع الرمز المؤقت ✅');
-                          }
-                        }}
-                        className="min-h-[34px] px-3 rounded-lg bg-[#D4AF37] text-[#0F172A] text-[11px] font-extrabold flex items-center gap-1 shrink-0"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>نسخ الرسالة</span>
-                      </button>
+                      <div className="flex items-center justify-end border-t border-blue-400/20 pt-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (messageText && navigator.clipboard) {
+                              void navigator.clipboard.writeText(messageText);
+                              notifySuccess('تم نسخ رسالة الاستعادة كاملة ✅');
+                            }
+                          }}
+                          className="min-h-[30px] px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-blue-100 text-[10.5px] font-extrabold flex items-center gap-1"
+                        >
+                          <Copy className="w-3 h-3" />
+                          <span>نسخ الرسالة كاملة</span>
+                        </button>
+                      </div>
                     </div>
                   )}
 
@@ -768,7 +786,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                             onClick={() =>
                               triggerExternalSendLink(buildSmsSendUrl(targetPhone, messageText))
                             }
-                            className="min-h-[36px] rounded-xl bg-[#1A365D] hover:bg-[#0F172A] text-[#FDE68A] border border-[#D4AF37] text-[11px] font-extrabold flex items-center justify-center gap-1"
+                            className="min-h-[36px] rounded-xl bg-[#0F2147] hover:bg-[#163269] text-white border border-[#2563EB] text-[11px] font-extrabold flex items-center justify-center gap-1"
                           >
                             <MessageSquare className="w-3.5 h-3.5 shrink-0" />
                             <span>إرسال SMS</span>
@@ -815,7 +833,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
       {/* SECTION C: UPDATE 8 HIERARCHICAL VIEW — DARK NAVY AGENT CARDS + VERTICAL GOLD LINE SUB-CLIENTS */}
       {isAdmin && agents.length > 0 && (
         <section className="space-y-3">
-          <div className="rounded-xl bg-[#0F172A] border border-[#D4AF37] px-3.5 py-2 text-xs font-extrabold text-[#FDE68A] flex items-center justify-between">
+          <div className="rounded-xl bg-[#0F172A] border border-[#163269] px-3.5 py-2 text-xs font-extrabold text-[#FDE68A] flex items-center justify-between">
             <span>الوكلاء المعتمدون وعملاؤهم التابعون</span>
             <span className="tabular-nums">{agents.length} وكيل</span>
           </div>
@@ -827,7 +845,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                 {/* Dark Navy Agent Card — Clean 2-Row Vertical Layout */}
                 <div
                   className={`rounded-2xl bg-gradient-to-l from-[#0F172A] via-[#1A365D] to-[#1E3A8A] border-2 p-3.5 text-white shadow-lg flex flex-col gap-3 ${
-                    agent.status === 'suspended' ? 'border-red-500' : 'border-[#D4AF37]'
+                    agent.status === 'suspended' ? 'border-red-500' : 'border-[#163269]'
                   }`}
                 >
                   {/* Top Section: Full Agent Info Across Full Width */}
@@ -856,7 +874,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                         className={`text-left shrink-0 text-xs font-extrabold tabular-nums whitespace-nowrap px-2.5 py-1 rounded-xl border ${
                           Number(agent.balance || 0) >= 20000
                             ? 'bg-red-600/85 text-white border-red-300'
-                            : 'bg-white/10 text-[#FDE68A] border-[#D4AF37]/40'
+                            : 'bg-white/10 text-[#FDE68A] border-[#163269]/40'
                         }`}
                       >
                         {formatYER(agent.balance || 0, hideNumbers)}
@@ -919,7 +937,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                     <button
                       type="button"
                       onClick={() => openManageModal(agent)}
-                      className="min-h-[36px] px-1.5 rounded-xl bg-white/15 hover:bg-white/25 border border-[#D4AF37] text-xs font-extrabold text-white flex items-center justify-center whitespace-nowrap"
+                      className="min-h-[36px] px-1.5 rounded-xl bg-white/15 hover:bg-white/25 border border-[#163269] text-xs font-extrabold text-white flex items-center justify-center whitespace-nowrap"
                     >
                       إدارة الحساب
                     </button>
@@ -928,20 +946,20 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
 
                 {/* Sub-Clients Nested Along a Vertical Gold Line — Clean 2-Row Layout */}
                 {subClients.length > 0 && (
-                  <div className="mr-3.5 pr-3 border-r-2 border-[#D4AF37] space-y-2">
+                  <div className="mr-3.5 pr-3 border-r-2 border-[#163269] space-y-2">
                     {subClients.map((sub, sIdx) => (
                       <div
                         key={sub.uid}
                         className={`rounded-xl border-2 p-3 shadow-sm flex flex-col gap-2.5 ${
                           sub.status === 'suspended'
                             ? 'bg-red-50/60 dark:bg-red-950/25 border-red-500/80'
-                            : 'bg-white dark:bg-slate-900 border-[#D4AF37]/70'
+                            : 'bg-white dark:bg-slate-900 border-[#163269]/70'
                         }`}
                       >
                         {/* Top Row: Number + Full Name + Phone/Rate (Right) | Balance (Left) */}
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                            <span className="w-6 h-6 rounded-full bg-slate-950 border border-[#D4AF37] text-[#FDE68A] text-[11px] font-extrabold flex items-center justify-center shrink-0 tabular-nums mt-0.5">
+                            <span className="w-6 h-6 rounded-full bg-slate-950 border border-[#163269] text-[#FDE68A] text-[11px] font-extrabold flex items-center justify-center shrink-0 tabular-nums mt-0.5">
                               {sIdx + 1}
                             </span>
                             <div className="min-w-0 flex-1">
@@ -1022,7 +1040,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                           <button
                             type="button"
                             onClick={() => openManageModal(sub)}
-                            className="min-h-[34px] px-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-[#D4AF37]/60 text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold flex items-center justify-center whitespace-nowrap"
+                            className="min-h-[34px] px-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-[#163269]/60 text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold flex items-center justify-center whitespace-nowrap"
                           >
                             إدارة
                           </button>
@@ -1039,7 +1057,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
 
       {/* SECTION D: DIRECT ADMIN CLIENTS SECTION (Navy Header + Numbered White Cards) */}
       <section className="space-y-2.5 pb-20">
-        <div className="rounded-xl bg-[#1A365D] border-2 border-[#D4AF37] px-3.5 py-2.5 text-xs font-extrabold text-white flex items-center justify-between">
+        <div className="rounded-xl bg-[#1A365D] border-2 border-[#163269] px-3.5 py-2.5 text-xs font-extrabold text-white flex items-center justify-between">
           <span className="flex items-center gap-1.5">
             <Users className="w-4 h-4 text-[#FDE68A]" />
             {isAdmin ? 'العملاء التابعون للإدارة العامة مباشرة' : 'عملائي ونقاط البيع التابعة لي'}
@@ -1061,13 +1079,13 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                 className={`royal-tile-3d rounded-2xl border-2 p-3 shadow-sm flex flex-col gap-2.5 ${
                   client.status === 'suspended'
                     ? 'bg-red-50/60 dark:bg-red-950/25 border-red-500/80'
-                    : 'bg-white dark:bg-slate-900 border-[#D4AF37]/70'
+                    : 'bg-white dark:bg-slate-900 border-[#163269]/70'
                 }`}
               >
                 {/* Top Section: Number + Full Client Name + Phone/Rate (Right) | Balance (Left) */}
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                    <span className="w-7 h-7 rounded-full bg-slate-950 border-2 border-[#D4AF37] text-[#FDE68A] text-xs font-extrabold flex items-center justify-center shrink-0 tabular-nums mt-0.5">
+                    <span className="w-7 h-7 rounded-full bg-slate-950 border-2 border-[#163269] text-[#FDE68A] text-xs font-extrabold flex items-center justify-center shrink-0 tabular-nums mt-0.5">
                       {idx + 1}
                     </span>
                     <div className="min-w-0 flex-1">
@@ -1172,7 +1190,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <form
             onSubmit={handleAddUser}
-            className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-5 shadow-2xl space-y-3"
+            className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-5 shadow-2xl space-y-3"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-[#1A365D] dark:text-[#FDE68A]">
@@ -1194,7 +1212,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                   onClick={() => setAddRole('client')}
                   className={`min-h-[40px] rounded-xl border-2 text-xs font-extrabold shadow-xs ${
                     addRole === 'client'
-                      ? 'bg-[#1A365D] text-[#FDE68A] border-[#D4AF37]'
+                      ? 'bg-[#1A365D] text-[#FDE68A] border-[#163269]'
                       : 'bg-blue-50/75 dark:bg-slate-800 border-blue-700/70 dark:border-blue-400/70 text-[#1A365D] dark:text-blue-100'
                   }`}
                 >
@@ -1205,7 +1223,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                   onClick={() => setAddRole('agent')}
                   className={`min-h-[40px] rounded-xl border-2 text-xs font-extrabold shadow-xs ${
                     addRole === 'agent'
-                      ? 'bg-[#1A365D] text-[#FDE68A] border-[#D4AF37]'
+                      ? 'bg-[#1A365D] text-[#FDE68A] border-[#163269]'
                       : 'bg-blue-50/75 dark:bg-slate-800 border-blue-700/70 dark:border-blue-400/70 text-[#1A365D] dark:text-blue-100'
                   }`}
                 >
@@ -1222,7 +1240,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
               value={addName}
               onChange={(e) => setAddName(e.target.value)}
               placeholder="الاسم الكامل / اسم المحل"
-              className="w-full min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold shadow-xs focus:border-[#D4AF37] focus:outline-none"
+              className="w-full min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold shadow-xs focus:border-[#2563EB] focus:outline-none"
             />
 
             <div className="flex items-center gap-1.5">
@@ -1237,7 +1255,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                 onChange={(e) => setAddPhone(normalizeDigits(e.target.value))}
                 onBlur={() => setAddPhone((v) => normalizeDigits(v))}
                 placeholder="رقم الهاتف (77xxxxxxx)"
-                className="flex-1 min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold tabular-nums text-right shadow-xs focus:border-[#D4AF37] focus:outline-none"
+                className="flex-1 min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold tabular-nums text-right shadow-xs focus:border-[#2563EB] focus:outline-none"
               />
               <ContactPickerButton
                 onSelect={(c) => {
@@ -1255,14 +1273,14 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
               value={addEmail}
               onChange={(e) => setAddEmail(e.target.value)}
               placeholder="البريد الإلكتروني (اختياري)"
-              className="w-full min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold text-right shadow-xs focus:border-[#D4AF37] focus:outline-none"
+              className="w-full min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold text-right shadow-xs focus:border-[#2563EB] focus:outline-none"
             />
 
             {isAdmin && addRole === 'client' && agents.length > 0 && (
               <select
                 value={addParentAgent}
                 onChange={(e) => setAddParentAgent(e.target.value)}
-                className="w-full min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold shadow-xs focus:border-[#D4AF37] focus:outline-none"
+                className="w-full min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold shadow-xs focus:border-[#2563EB] focus:outline-none"
               >
                 <option value="">تابع للإدارة العامة مباشرة ({SUPER_ADMIN_CONFIG.name})</option>
                 {agents.map((ag) => (
@@ -1289,7 +1307,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
           <form
             onSubmit={handleSaveManage}
-            className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-5 shadow-2xl space-y-3 my-auto"
+            className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-5 shadow-2xl space-y-3 my-auto"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-[#1A365D] dark:text-[#FDE68A]">
@@ -1312,7 +1330,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                 setManagingUser(null);
                 setAuditTargetUser(target);
               }}
-              className="w-full min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-700 border border-[#D4AF37] text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow"
+              className="w-full min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-700 border border-[#163269] text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow"
             >
               <CreditCard className="w-4 h-4" />
               <span>كشف الكروت والمبيعات (كم استلم • كم باع • كم باقي • لمن باع)</span>
@@ -1327,7 +1345,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                     await toggleUserRoleUpgrade(managingUser);
                     setManagingUser(null);
                   }}
-                  className="w-full min-h-[42px] rounded-xl bg-gradient-to-l from-[#1A365D] to-[#2563EB] border border-[#D4AF37] text-[#FDE68A] text-xs font-extrabold flex items-center justify-center gap-2 shadow"
+                  className="w-full min-h-[42px] rounded-xl bg-gradient-to-l from-[#1A365D] to-[#2563EB] border border-[#163269] text-[#FDE68A] text-xs font-extrabold flex items-center justify-center gap-2 shadow"
                 >
                   <ArrowUpDown className="w-4 h-4" />
                   <span>
@@ -1401,7 +1419,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                     className="flex-1 min-w-0 min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-bold tabular-nums text-right"
                   />
                   <ContactPickerButton
-                    className="min-h-[40px] min-w-[38px] rounded-xl bg-[#1A365D] text-[#FDE68A] border border-[#D4AF37]/70 flex items-center justify-center shrink-0"
+                    className="min-h-[40px] min-w-[38px] rounded-xl bg-[#1A365D] text-[#FDE68A] border border-[#163269]/70 flex items-center justify-center shrink-0"
                     onSelect={(c) => {
                       if (c.name) setEditName(c.name);
                       if (c.phone) setEditPhone(normalizeDigits(c.phone));
@@ -1423,7 +1441,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                   placeholder="0"
                   onFocus={(e) => e.currentTarget.select()}
                   onChange={(e) => setEditRate(normalizeDigits(e.target.value).replace(/[^\d]/g, ''))}
-                  className="w-full min-h-[40px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-bold tabular-nums text-right focus:border-[#D4AF37] focus:outline-none"
+                  className="w-full min-h-[40px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-bold tabular-nums text-right focus:border-[#2563EB] focus:outline-none"
                 />
               </div>
               <div>
@@ -1436,7 +1454,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                   placeholder="0"
                   onFocus={(e) => e.currentTarget.select()}
                   onChange={(e) => setEditBalance(normalizeDigits(e.target.value).replace(/[^\d.-]/g, ''))}
-                  className="w-full min-h-[40px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-bold tabular-nums text-right focus:border-[#D4AF37] focus:outline-none"
+                  className="w-full min-h-[40px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-bold tabular-nums text-right focus:border-[#2563EB] focus:outline-none"
                 />
               </div>
               <div>
@@ -1444,7 +1462,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                 <select
                   value={editStatus}
                   onChange={(e) => setEditStatus(e.target.value as UserProfile['status'])}
-                  className="w-full min-h-[40px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-2 text-xs font-bold focus:border-[#D4AF37] focus:outline-none"
+                  className="w-full min-h-[40px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-2 text-xs font-bold focus:border-[#2563EB] focus:outline-none"
                 >
                   <option value="active">نشط</option>
                   <option value="suspended">موقوف</option>
@@ -1482,7 +1500,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
       {/* MODAL 3: TRANSFER CLIENTS BETWEEN AGENTS */}
       {showTransferModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-5 shadow-2xl space-y-3">
+          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-5 shadow-2xl space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-[#1A365D] dark:text-[#FDE68A]">
                 نقل العملاء بين الوكلاء والإدارة
@@ -1680,9 +1698,9 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
       {/* MODAL 6: SUPER ADMIN EXCLUSIVE CHANGE AGENT/CLIENT PASSWORD */}
       {isAdmin && passwordTargetUser && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 safe-top safe-bottom">
-          <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] shadow-2xl overflow-hidden">
+          <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] shadow-2xl overflow-hidden">
             {/* Header */}
-            <div className="royal-header-3d px-4 py-3 border-b-2 border-[#D4AF37] flex items-center justify-between gap-2">
+            <div className="royal-header-3d px-4 py-3 border-b-2 border-[#163269] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="w-9 h-9 rounded-xl bg-amber-500 text-[#0F172A] flex items-center justify-center shrink-0 shadow">
                   <KeyRound className="w-4 h-4" />
@@ -1740,7 +1758,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                   <button
                     type="button"
                     onClick={() => void handleCopySavedCredentials()}
-                    className="min-h-[42px] rounded-xl bg-[#1A365D] hover:bg-[#0F172A] border border-[#D4AF37] text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+                    className="min-h-[42px] rounded-xl bg-[#1A365D] hover:bg-[#0F172A] border border-[#163269] text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
                   >
                     {copiedPwdCreds ? (
                       <Check className="w-4 h-4 text-emerald-400" />
@@ -1794,7 +1812,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                       value={newPwdValue}
                       onChange={(e) => setNewPwdValue(e.target.value)}
                       placeholder="أدخل كلمة المرور الجديدة (حروف، أرقام، رموز)..."
-                      className="w-full min-h-[42px] rounded-xl border-2 border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 ps-3 pe-10 text-xs font-bold text-slate-900 dark:text-white focus:border-[#D4AF37] focus:outline-none"
+                      className="w-full min-h-[42px] rounded-xl border-2 border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 ps-3 pe-10 text-xs font-bold text-slate-900 dark:text-white focus:border-[#2563EB] focus:outline-none"
                     />
                     <button
                       type="button"
@@ -1828,7 +1846,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                       value={confirmPwdValue}
                       onChange={(e) => setConfirmPwdValue(e.target.value)}
                       placeholder="أعد كتابة كلمة المرور للتأكيد..."
-                      className="w-full min-h-[42px] rounded-xl border-2 border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 ps-3 pe-10 text-xs font-bold text-slate-900 dark:text-white focus:border-[#D4AF37] focus:outline-none"
+                      className="w-full min-h-[42px] rounded-xl border-2 border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 ps-3 pe-10 text-xs font-bold text-slate-900 dark:text-white focus:border-[#2563EB] focus:outline-none"
                     />
                     <button
                       type="button"
@@ -1886,8 +1904,8 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
           dir="rtl"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 safe-top safe-bottom"
         >
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col">
-            <div className="royal-header-3d px-4 py-3 border-b-2 border-[#D4AF37] flex items-center justify-between">
+          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col">
+            <div className="royal-header-3d px-4 py-3 border-b-2 border-[#163269] flex items-center justify-between">
               <div className="flex items-center gap-2 min-w-0">
                 <Bot className="w-5 h-5 text-[#FDE68A] shrink-0" />
                 <div className="min-w-0">
@@ -1973,7 +1991,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                     استعادة كلمة المرور التلقائية عبر الروبوت
                   </p>
                   <p className="text-[10px] font-bold text-slate-600 dark:text-slate-400">
-                    يولّد رمزاً مؤقتاً (TN-XXXXXX) صالحاً لـ 30 دقيقة مع إلزام تغييره فور الدخول.
+                    يولّد رمزاً رقمياً صافياً من 6 أرقام (مثل 461699) صالحاً لـ 30 دقيقة مع إلزام تغييره فور الدخول.
                   </p>
                 </div>
                 <input
@@ -2000,7 +2018,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                     value={botWebhookUrlInput}
                     onChange={(e) => setBotWebhookUrlInput(e.target.value)}
                     placeholder="https://bot.example.com/webhook/taibah"
-                    className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 text-xs font-bold text-slate-900 dark:text-white focus:border-[#D4AF37] focus:outline-none"
+                    className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 text-xs font-bold text-slate-900 dark:text-white focus:border-[#2563EB] focus:outline-none"
                   />
                 </div>
                 <div>
@@ -2015,7 +2033,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                     value={botWebhookTokenInput}
                     onChange={(e) => setBotWebhookTokenInput(e.target.value)}
                     placeholder="••••••••••••"
-                    className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 text-xs font-bold text-slate-900 dark:text-white focus:border-[#D4AF37] focus:outline-none"
+                    className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 text-xs font-bold text-slate-900 dark:text-white focus:border-[#2563EB] focus:outline-none"
                   />
                 </div>
               </div>
@@ -2032,7 +2050,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                 <button
                   type="submit"
                   disabled={savingBotSettings}
-                  className="min-h-[42px] royal-btn-3d border border-[#D4AF37] text-white text-xs font-extrabold rounded-xl flex items-center justify-center gap-1.5 disabled:opacity-60"
+                  className="min-h-[42px] royal-btn-3d border border-[#163269] text-white text-xs font-extrabold rounded-xl flex items-center justify-center gap-1.5 disabled:opacity-60"
                 >
                   {savingBotSettings ? (
                     <>

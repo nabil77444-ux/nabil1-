@@ -331,16 +331,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
       className="taibah-app-frame h-[100dvh] w-full overflow-hidden flex flex-col bg-slate-100 dark:bg-[#0B1220] text-slate-900 dark:text-slate-100 select-none"
     >
       {/* 1. TOP ROYAL HEADER with Safe Area Top Inset */}
-      <header className="royal-header-3d safe-top shrink-0 px-3 z-20 border-b-2 border-[#D4AF37]">
+      <header className="royal-header-3d safe-top shrink-0 px-3 z-20 border-b-2 border-[#2563EB]/70">
         <div className="py-1.5 flex items-center justify-between gap-2">
-          {/* Right (RTL): Uncropped Circular Official Logo with Gold Border */}
+          {/* Right (RTL): Uncropped Circular Official Logo with Royal Blue Border */}
           <button
             type="button"
             onClick={() => onNavigate('home')}
             className="flex items-center shrink-0 focus-visible:outline-none"
             aria-label="الشاشة الرئيسية"
           >
-            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full p-0.5 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shadow-lg shrink-0">
+            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full p-0.5 bg-gradient-to-tr from-[#0F2147] via-[#60A5FA] to-[#1D4ED8] shadow-lg shrink-0">
               <div className="w-full h-full rounded-full bg-[#061124] flex items-center justify-center overflow-hidden p-0.5">
                 <img
                   src={TAIBAH_ASSETS.logo}
@@ -357,7 +357,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
             <h1 className="text-[15px] sm:text-lg font-extrabold text-white truncate leading-tight">
               كروت طيبة نت
             </h1>
-            <p className="text-[11px] sm:text-xs font-bold text-[#FDE68A] truncate">
+            <p className="text-[11px] sm:text-xs font-bold text-blue-200 truncate">
               — شبكة طيبة نت - {SUPER_ADMIN_CONFIG.name} —
             </p>
           </div>
@@ -368,7 +368,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
               type="button"
               onClick={() => onNavigate('settings')}
               aria-label="الإعدادات"
-              className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gradient-to-b from-white/20 to-white/10 hover:from-white/30 hover:to-white/15 border-2 border-[#D4AF37] text-[#FDE68A] flex items-center justify-center active:scale-95 transition-transform shrink-0 shadow-md"
+              className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gradient-to-b from-white/20 to-white/10 hover:from-white/30 hover:to-white/15 border-[1.5px] border-blue-300/75 text-blue-100 flex items-center justify-center active:scale-95 transition-transform shrink-0 shadow-md"
             >
               <Settings className="w-4 h-4 sm:w-5 sm:h-5" />
               {hasDeferredUpdate && (
@@ -389,7 +389,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
             type="button"
             onClick={onOpenSidebar}
             aria-label="القائمة الجانبية"
-            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-[#1A365D] to-[#0F172A] border border-[#D4AF37]/80 text-[#FDE68A] flex items-center justify-center shadow-sm active:scale-95 transition-transform"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-[#0F2147] to-[#1D4ED8] border border-blue-400/60 text-white flex items-center justify-center shadow-sm active:scale-95 transition-transform"
           >
             <Menu className="w-4 h-4" />
           </button>
@@ -398,7 +398,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
             type="button"
             onClick={() => onNavigate('notifications')}
             aria-label="جرس الإشعارات"
-            className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-amber-50 to-amber-100 dark:from-amber-950/50 dark:to-amber-900/30 border border-amber-400/70 text-amber-700 dark:text-[#FDE68A] flex items-center justify-center shadow-sm active:scale-95 transition-transform"
+            className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-blue-50 to-blue-100 dark:from-blue-950/60 dark:to-blue-900/40 border border-blue-400/70 text-[#0F2147] dark:text-blue-200 flex items-center justify-center shadow-sm active:scale-95 transition-transform"
           >
             <Bell className="w-4 h-4" />
             {unreadNotificationsCount > 0 && (
@@ -471,7 +471,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
             onClick={onToggleTheme}
             title={isDark ? 'الوضع النهاري' : 'الوضع الليلي'}
             aria-label={isDark ? 'الوضع النهاري' : 'الوضع الليلي'}
-            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-amber-50 dark:bg-slate-800 border border-amber-300/80 dark:border-[#D4AF37]/60 text-amber-600 dark:text-[#FDE68A] flex items-center justify-center shadow-sm active:scale-95 transition-transform"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-blue-50 dark:bg-slate-800 border border-blue-300/80 dark:border-blue-500/50 text-[#0F2147] dark:text-blue-200 flex items-center justify-center shadow-sm active:scale-95 transition-transform"
           >
             {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
@@ -504,7 +504,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
         {sliderEnabled && (
           <section
             aria-label="معرض راوتر MikroTik وشبكة طيبة نت"
-            className="relative shrink-0 h-[14vh] min-h-[82px] max-h-[136px] sm:h-[16.5vh] rounded-2xl overflow-hidden border-2 border-[#D4AF37] shadow-lg bg-[#0F172A]"
+            className="relative shrink-0 h-[14vh] min-h-[82px] max-h-[136px] sm:h-[16.5vh] rounded-2xl overflow-hidden border-[1.5px] border-[#163269] dark:border-blue-500/45 shadow-lg bg-[#0F2147]"
           >
             {slides.map((slide, idx) => (
               <div
@@ -519,12 +519,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
                 />
-                <div className="absolute inset-0 bg-gradient-to-l from-[#0F172A]/90 via-[#0F172A]/45 to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-l from-[#0F2147]/90 via-[#0F2147]/45 to-transparent" />
                 <div className="absolute inset-y-0 right-0 flex flex-col justify-center pr-3.5 pl-12 max-w-[85%]">
                   <h2 className="text-sm sm:text-lg font-extrabold text-white leading-snug drop-shadow">
                     {slide.title}
                   </h2>
-                  <p className="text-[11px] sm:text-xs font-semibold text-[#FDE68A] mt-0.5 line-clamp-1">
+                  <p className="text-[11px] sm:text-xs font-semibold text-blue-200 mt-0.5 line-clamp-1">
                     {slide.subtitle}
                   </p>
                 </div>
@@ -540,7 +540,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                     onClick={() => setSlideIndex(idx)}
                     aria-label={`الشريحة ${idx + 1}`}
                     className={`h-2 rounded-full transition-all ${
-                      idx === slideIndex ? 'w-5 bg-[#D4AF37]' : 'w-2 bg-white/50 hover:bg-white/80'
+                      idx === slideIndex ? 'w-5 bg-[#2563EB]' : 'w-2 bg-white/50 hover:bg-white/80'
                     }`}
                   />
                 ))}
@@ -549,11 +549,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
           </section>
         )}
 
-        {/* 4. CONFIGURABLE GOLD-BORDERED NEWS TICKER + ISOLATED STOCK STATUS BAR */}
+        {/* 4. CONFIGURABLE ROYAL-NAVY NEWS TICKER + ISOLATED STOCK STATUS BAR */}
         <section className="shrink-0 flex flex-col gap-1">
           {tickerEnabled && (
-            <div className="h-7 rounded-xl bg-[#1A365D] dark:bg-slate-900 border-2 border-[#D4AF37] flex items-center overflow-hidden shadow-sm">
-              <span className="shrink-0 h-full px-2.5 bg-gradient-to-b from-[#F59E0B] to-[#D4AF37] text-[#0F172A] text-[10.5px] font-extrabold flex items-center gap-1">
+            <div className="h-7 rounded-xl bg-[#0F2147] dark:bg-slate-900 border-[1.5px] border-[#1D4ED8]/80 flex items-center overflow-hidden shadow-sm">
+              <span className="shrink-0 h-full px-2.5 bg-gradient-to-b from-[#2563EB] to-[#1D4ED8] text-white text-[10.5px] font-extrabold flex items-center gap-1">
                 <Bell className="w-3 h-3" />
                 أخبار
               </span>
@@ -616,7 +616,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => openTopupForPackage(lowestPackage.id)}
-                  className="shrink-0 px-2 py-0.5 rounded-lg bg-[#1A365D] text-[#FDE68A] border border-[#D4AF37]/80 text-[10.5px] font-extrabold whitespace-nowrap"
+                  className="shrink-0 px-2 py-0.5 rounded-lg bg-[#0F2147] text-white border border-[#2563EB] text-[10.5px] font-extrabold whitespace-nowrap"
                 >
                   اطلب تغذية
                 </button>
@@ -653,7 +653,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                 key={tile.route}
                 type="button"
                 onClick={() => onNavigate(tile.route)}
-                className={`royal-tile-3d relative w-full h-full min-h-0 rounded-2xl bg-gradient-to-b from-white via-white to-slate-50 dark:from-slate-900 dark:via-slate-900 dark:to-[#0F172A] border-2 border-[#D4AF37] flex flex-col items-center justify-center text-center overflow-hidden group ${
+                className={`royal-tile-3d relative w-full h-full min-h-0 rounded-2xl bg-gradient-to-b from-white via-white to-slate-50 dark:from-slate-900 dark:via-slate-900 dark:to-[#0F172A] border-[1.5px] border-[#163269]/75 dark:border-blue-500/40 flex flex-col items-center justify-center text-center overflow-hidden group ${
                   spaciousMode
                     ? 'gap-2.5 py-3 px-3'
                     : isThreeCol
@@ -661,8 +661,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                       : 'gap-1 sm:gap-2 py-1.5 sm:py-3 px-2.5'
                 } ${isOddLast ? 'col-span-2 md:col-span-1' : ''}`}
               >
-                {/* Top-Right Corner: Sleek Sequential Number Badge (1, 2, 3...) */}
-                <span className="absolute top-1.5 right-1.5 w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-full bg-slate-950 border-[1.5px] border-[#D4AF37] text-[#FDE68A] text-[10px] font-extrabold flex items-center justify-center shadow tabular-nums">
+                {/* Top-Right Corner: Royal Navy Sequential Number Badge (1..9) */}
+                <span className="absolute top-1.5 right-1.5 w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-full bg-[#0F2147] border border-[#2563EB]/80 text-white text-[10px] font-extrabold flex items-center justify-center shadow tabular-nums">
                   {tile.number}
                 </span>
 
@@ -706,10 +706,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
         </section>
       </main>
 
-      {/* 6. FIXED NAVY GOLD-BORDERED BOTTOM NAVIGATION BAR with Safe Area Bottom Clearance */}
+      {/* 6. FIXED ROYAL NAVY BOTTOM NAVIGATION BAR with Safe Area Bottom Clearance */}
       <nav
         aria-label="التنقل السفلي"
-        className="shrink-0 bg-[#0F172A] dark:bg-slate-950 border-t-2 border-[#D4AF37] pb-[calc(env(safe-area-inset-bottom,0px)+8px)] z-20"
+        className="shrink-0 bg-[#0F2147] dark:bg-slate-950 border-t-2 border-[#2563EB]/70 pb-[calc(env(safe-area-inset-bottom,0px)+8px)] z-20"
       >
         <div className="px-2 pt-1 pb-0.5 grid grid-cols-5 items-center gap-1">
           {[
@@ -727,10 +727,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                 type="button"
                 onClick={() => onNavigate(navItem.route)}
                 className={`min-h-[40px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all ${
-                  isActive ? 'text-[#FDE68A] bg-white/10' : 'text-slate-300 hover:text-white'
+                  isActive ? 'text-white bg-[#1D4ED8]/45 border border-blue-400/50' : 'text-blue-100/80 hover:text-white'
                 }`}
               >
-                <Icon className={`w-4 h-4 sm:w-[18px] sm:h-[18px] ${isActive ? 'text-[#D4AF37]' : ''}`} />
+                <Icon className={`w-4 h-4 sm:w-[18px] sm:h-[18px] ${isActive ? 'text-blue-200' : ''}`} />
                 <span className="text-[10.5px] sm:text-[11px] font-bold whitespace-nowrap">{navItem.label}</span>
               </button>
             );

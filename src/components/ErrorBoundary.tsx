@@ -63,7 +63,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, State> {
               : 'min-h-[100dvh] flex items-center justify-center bg-slate-100 dark:bg-[#0F172A] p-4 safe-top safe-bottom'
           }
         >
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-6 text-center shadow-2xl">
+          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-6 text-center shadow-2xl">
             <div className="w-14 h-14 rounded-full mx-auto p-0.5 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shadow-lg mb-3">
               <div className="w-full h-full rounded-full bg-[#061124] flex items-center justify-center overflow-hidden p-1">
                 <img
@@ -92,7 +92,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, State> {
                     this.setState({ hasError: false, message: '' });
                     this.props.onReturnHome?.();
                   }}
-                  className="min-h-[44px] royal-btn-3d border-2 border-[#D4AF37] text-white text-xs font-extrabold rounded-xl flex items-center justify-center gap-1.5 shadow"
+                  className="min-h-[44px] royal-btn-3d border-2 border-[#163269] text-white text-xs font-extrabold rounded-xl flex items-center justify-center gap-1.5 shadow"
                 >
                   <Home className="w-4 h-4 text-[#FDE68A]" />
                   <span>العودة للرئيسية</span>
@@ -100,7 +100,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, State> {
                 <button
                   type="button"
                   onClick={this.handleRetry}
-                  className="min-h-[44px] rounded-xl bg-amber-50 dark:bg-slate-800 border-2 border-[#D4AF37] text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold flex items-center justify-center gap-1.5"
+                  className="min-h-[44px] rounded-xl bg-amber-50 dark:bg-slate-800 border-2 border-[#163269] text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold flex items-center justify-center gap-1.5"
                 >
                   <RefreshCw className="w-4 h-4" />
                   <span>إعادة المحاولة</span>
@@ -110,7 +110,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, State> {
               <button
                 type="button"
                 onClick={() => window.location.reload()}
-                className="mt-5 w-full min-h-[46px] royal-btn-3d border-2 border-[#D4AF37] text-white font-bold rounded-xl flex items-center justify-center gap-2"
+                className="mt-5 w-full min-h-[46px] royal-btn-3d border-2 border-[#163269] text-white font-bold rounded-xl flex items-center justify-center gap-2"
               >
                 <RefreshCw className="w-4 h-4" />
                 إعادة تحميل التطبيق

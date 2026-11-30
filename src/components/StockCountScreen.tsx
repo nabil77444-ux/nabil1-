@@ -127,17 +127,17 @@ export const StockCountScreen: React.FC<StockCountScreenProps> = ({ hideNumbers 
 
   return (
     <div className="flex flex-col gap-3 pb-24">
-      {/* Compact Top Summary & Refresh Bar */}
-      <div className="rounded-2xl bg-gradient-to-l from-[#0F172A] via-[#1A365D] to-[#1E3A8A] border-2 border-[#D4AF37] px-3.5 py-2.5 shadow-md flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-white/15 border border-[#D4AF37] text-[#FDE68A] flex items-center justify-center shrink-0">
+      {/* Compact Top Summary & Refresh Bar (zero clipping on narrow mobile screens) */}
+      <div className="rounded-2xl bg-gradient-to-l from-[#0F2147] via-[#163269] to-[#1D4ED8] border-[1.5px] border-[#2563EB]/70 px-3.5 py-3 shadow-md flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <div className="w-9 h-9 rounded-xl bg-white/15 border border-blue-300/50 text-blue-100 flex items-center justify-center shrink-0">
             <Package className="w-5 h-5" />
           </div>
-          <div className="min-w-0">
-            <div className="text-xs sm:text-sm font-extrabold text-white truncate">
-              إجمالي المخزون المتوفر: {formatCount(grandTotal, hideNumbers)} كرت
+          <div className="min-w-0 flex-1">
+            <div className="text-xs sm:text-sm font-extrabold text-white leading-snug break-words">
+              إجمالي المخزون المتوفر: <span className="tabular-nums whitespace-nowrap">{formatCount(grandTotal, hideNumbers)} كرت</span>
             </div>
-            <div className="text-[10.5px] font-bold text-[#FDE68A] truncate">
+            <div className="text-[10.5px] font-bold text-blue-100 leading-snug">
               {isOnline ? 'تحديث لحظي متزامن مع حسابك' : 'عرض فوري من الذاكرة المحلية (أوفلاين)'}
             </div>
           </div>
@@ -147,9 +147,9 @@ export const StockCountScreen: React.FC<StockCountScreenProps> = ({ hideNumbers 
           type="button"
           disabled={isRefreshingInventory}
           onClick={() => void refreshMyInventory(true)}
-          className="shrink-0 min-h-[36px] px-3 rounded-xl gold-btn-3d border border-[#92400E] text-[#0F172A] text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition-transform disabled:opacity-65"
+          className="shrink-0 min-h-[36px] px-3.5 rounded-xl bg-white text-[#0F2147] border border-blue-200 text-xs font-extrabold flex items-center gap-1.5 shadow-xs active:scale-95 transition-transform disabled:opacity-65 whitespace-nowrap"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingInventory ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`w-3.5 h-3.5 text-[#1D4ED8] ${isRefreshingInventory ? 'animate-spin' : ''}`} />
           <span>{isRefreshingInventory ? 'تحديث...' : 'تحديث'}</span>
         </button>
       </div>
@@ -157,18 +157,18 @@ export const StockCountScreen: React.FC<StockCountScreenProps> = ({ hideNumbers 
       {/* Frame 1 (Top): Electronic Cards */}
       <section
         aria-label="الكروت الإلكترونية"
-        className="rounded-2xl border-2 border-blue-500/80 dark:border-blue-400/70 bg-white dark:bg-slate-900 p-3 shadow-sm space-y-2.5"
+        className="rounded-2xl border-[1.5px] border-[#163269] dark:border-blue-500/45 bg-white dark:bg-slate-900 p-3 shadow-sm space-y-2.5"
       >
         <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="w-8 h-8 rounded-xl bg-blue-100 dark:bg-blue-950/60 border border-blue-400/70 text-blue-700 dark:text-blue-300 flex items-center justify-center shrink-0">
+            <span className="w-8 h-8 rounded-xl bg-blue-100 dark:bg-blue-950/60 border border-blue-400/70 text-[#1D4ED8] dark:text-blue-300 flex items-center justify-center shrink-0">
               <CreditCard className="w-4 h-4" />
             </span>
             <h2 className="text-[15px] font-extrabold text-slate-900 dark:text-white truncate">
               الكروت الإلكترونية
             </h2>
           </div>
-          <span className="shrink-0 px-2.5 py-1 rounded-xl bg-blue-600 text-white text-xs font-extrabold tabular-nums shadow-xs">
+          <span className="shrink-0 px-2.5 py-1 rounded-xl bg-[#1D4ED8] text-white text-xs font-extrabold tabular-nums shadow-xs whitespace-nowrap">
             {formatCount(personalStockSplit.totalElectronic, hideNumbers)} كرت
           </span>
         </div>
@@ -179,18 +179,18 @@ export const StockCountScreen: React.FC<StockCountScreenProps> = ({ hideNumbers 
       {/* Frame 2 (Bottom): Paper Cards */}
       <section
         aria-label="الكروت الورقية"
-        className="rounded-2xl border-2 border-[#D4AF37] dark:border-[#D4AF37]/80 bg-white dark:bg-slate-900 p-3 shadow-sm space-y-2.5"
+        className="rounded-2xl border-[1.5px] border-[#1E3A8A] dark:border-blue-500/45 bg-white dark:bg-slate-900 p-3 shadow-sm space-y-2.5"
       >
         <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="w-8 h-8 rounded-xl bg-amber-100 dark:bg-amber-950/60 border border-[#D4AF37] text-amber-800 dark:text-[#FDE68A] flex items-center justify-center shrink-0">
+            <span className="w-8 h-8 rounded-xl bg-indigo-100 dark:bg-indigo-950/60 border border-[#1E3A8A]/40 text-[#0F2147] dark:text-blue-200 flex items-center justify-center shrink-0">
               <FileText className="w-4 h-4" />
             </span>
             <h2 className="text-[15px] font-extrabold text-slate-900 dark:text-white truncate">
               الكروت الورقية
             </h2>
           </div>
-          <span className="shrink-0 px-2.5 py-1 rounded-xl bg-[#1A365D] border border-[#D4AF37] text-[#FDE68A] text-xs font-extrabold tabular-nums shadow-xs">
+          <span className="shrink-0 px-2.5 py-1 rounded-xl bg-[#0F2147] border border-[#2563EB] text-white text-xs font-extrabold tabular-nums shadow-xs whitespace-nowrap">
             {formatCount(personalStockSplit.totalPaper, hideNumbers)} كرت
           </span>
         </div>

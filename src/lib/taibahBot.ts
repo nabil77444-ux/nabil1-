@@ -14,22 +14,18 @@ export const BOT_ACTOR_ID = 'taibah_bot';
 export const BOT_DISPLAY_NAME = 'روبوت شبكة طيبة نت';
 
 /**
- * Generates an official temporary password in the format `TN-XXXXXX` (6 random digits).
+ * Generates an official temporary password as a pure 6-digit number (100000–999999, e.g., 461699).
+ * Easy to tap-copy on mobile WhatsApp / SMS without any prefixes or dashes.
  */
 export function generateBotTempPassword(): string {
-  const digits: number[] = [];
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    const buf = new Uint32Array(6);
+    const buf = new Uint32Array(1);
     crypto.getRandomValues(buf);
-    for (let i = 0; i < 6; i++) {
-      digits.push(buf[i] % 10);
-    }
-  } else {
-    for (let i = 0; i < 6; i++) {
-      digits.push(Math.floor(Math.random() * 10));
-    }
+    const num = 100000 + (buf[0] % 900000);
+    return String(num);
   }
-  return `TN-${digits.join('')}`;
+  const num = 100000 + Math.floor(Math.random() * 900000);
+  return String(num);
 }
 
 /**
@@ -55,6 +51,8 @@ export function computeResetTokenDocId(rawIdentifier: string): string {
 
 /**
  * Official Arabic message for temporary password recovery.
+ * Places the pure 6-digit numeric code completely ALONE on its own blank-bordered line
+ * so the user can tap-copy the digits directly from WhatsApp or SMS without extra text.
  */
 export function buildPasswordResetBotMessage(
   userName: string,
@@ -62,12 +60,15 @@ export function buildPasswordResetBotMessage(
   validityMinutes = 30
 ): string {
   const cleanName = (userName || 'العميل الكريم').trim();
+  const cleanCode = normalizeDigits(tempCode || '').trim();
   return [
     'شبكة طيبة نت اللاسلكية 🌐',
-    `مرحباً ${cleanName}، تم تجهيز رمز استعادة كلمة المرور لحسابك بنجاح:`,
-    `كلمة المرور المؤقتة: ${tempCode}`,
-    `صالحة لمدة ${validityMinutes} دقيقة فقط.`,
-    'سجّل الدخول الآن برقم هاتفك وهذا الرمز، وسيطلب منك التطبيق تعيين كلمة مرور جديدة فوراً.',
+    `مرحباً ${cleanName}، رمز استعادة كلمة المرور المؤقتة لحسابك:`,
+    '',
+    cleanCode,
+    '',
+    `صالح لمدة ${validityMinutes} دقيقة فقط.`,
+    'انسخ الرقم أعلاه وسجّل الدخول برقم هاتفك، ثم عيّن كلمة مرورك الجديدة فوراً.',
   ].join('\n');
 }
 

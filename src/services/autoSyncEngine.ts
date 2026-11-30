@@ -320,18 +320,54 @@ class TaibahAutoSyncEngine {
     }
   }
 
+  private postOpDebounceTimer: number | null = null;
+  private pendingPostOpReason = 'operation';
+
   /**
-   * Call immediately after ANY local sale, topup, customer, or ledger mutation.
-   * Updates the quiet badge instantaneously and fires background sync if online.
+   * Unified Post-Operation Auto-Sync (`triggerPostOperationSync`).
+   * Coalesces rapid consecutive mutations within 150ms so UI stays 60fps
+   * and zero duplicate network bursts occur:
+   * - Online: immediately flushes any queued writes & triggers light consistency sync.
+   * - Offline: updates pending badge cleanly and waits for reconnect/watchdog.
    */
-  public notifyLocalMutation(): void {
+  public triggerPostOperationSync(reason = 'operation'): void {
+    this.pendingPostOpReason = reason || 'operation';
     const pending = this.callbacks ? this.callbacks.getPendingCount() : this.snapshot.pendingCount;
     const online = typeof navigator === 'undefined' ? this.snapshot.isOnline : navigator.onLine;
     this.emit({ isOnline: online, pendingCount: pending });
-    if (online && this.started) {
-      // Short 120ms delay ensures current UI frame / modal renders instantaneously at 60fps
-      this.scheduleSync('mutation', 120);
+
+    if (!this.started || !this.callbacks) return;
+
+    if (this.postOpDebounceTimer !== null) {
+      window.clearTimeout(this.postOpDebounceTimer);
+      this.postOpDebounceTimer = null;
     }
+
+    if (!online) {
+      // Safely stored locally; pendingWatchdog & online listener will flush automatically
+      return;
+    }
+
+    this.postOpDebounceTimer = window.setTimeout(() => {
+      this.postOpDebounceTimer = null;
+      if (!this.started || !this.callbacks) return;
+      const nowOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+      const currentPending = this.callbacks.getPendingCount();
+      if (!nowOnline) {
+        this.emit({ isOnline: false, pendingCount: currentPending });
+        return;
+      }
+      // Run single-flight flush + lightweight verify (marks lastSyncedAt cleanly)
+      this.scheduleSync(`post_op:${this.pendingPostOpReason}`, 0, currentPending === 0);
+    }, 150);
+  }
+
+  /**
+   * Call immediately after ANY local sale, topup, customer, or ledger mutation.
+   * Delegates to triggerPostOperationSync so all mutations share the 150ms coalescing pipeline.
+   */
+  public notifyLocalMutation(reason = 'mutation'): void {
+    this.triggerPostOperationSync(reason);
   }
 
   public scheduleSync(reason: string, delayMs = 0, includeLightVerify = false): void {
@@ -347,7 +383,7 @@ class TaibahAutoSyncEngine {
       if (!this.started || !this.callbacks) return;
 
       // Typing-Idle Guard: never start a sync cycle while user is actively typing
-      if (isUserActivelyTyping() && reason !== 'mutation') {
+      if (isUserActivelyTyping() && !reason.startsWith('post_op') && reason !== 'mutation') {
         this.deferredTimer = window.setTimeout(run, TYPING_DEFER_MS);
         return;
       }

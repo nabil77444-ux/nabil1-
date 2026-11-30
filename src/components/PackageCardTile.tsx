@@ -79,16 +79,16 @@ export const PackageCardTile: React.FC<PackageCardTileProps> = React.memo(
         className={`royal-card-frame rounded-2xl border-2 ${theme.border} ${theme.cardBg} ${
           compact ? 'p-1.5 gap-1' : 'p-1.5 sm:p-2 gap-1.5'
         } flex flex-col justify-between transition-transform ${
-          safeQty > 0 ? 'ring-2 ring-[#D4AF37]' : ''
+          safeQty > 0 ? 'ring-2 ring-[#2563EB]' : ''
         }`}
       >
         {/* Top Row: Compact 3D Colored Price Pill Capsule + Gift Corner Icon */}
         <div className="flex items-center justify-between gap-1">
           <div className="flex-1 flex justify-center min-w-0">
             <div
-              className={`w-full ${compact ? 'max-w-[106px] py-0.5 px-1.5' : 'max-w-[120px] py-0.5 px-2'} rounded-full ${theme.capsuleBg} border border-[#D4AF37]/85 text-white shadow-sm flex items-center justify-center gap-1`}
+              className={`w-full ${compact ? 'max-w-[106px] py-0.5 px-1.5' : 'max-w-[120px] py-0.5 px-2'} rounded-full ${theme.capsuleBg} border border-white/35 text-white shadow-sm flex items-center justify-center gap-1`}
             >
-              <Coins className={`${compact ? 'w-2.5 h-2.5' : 'w-3 h-3'} text-[#FDE68A] shrink-0`} />
+              <Coins className={`${compact ? 'w-2.5 h-2.5' : 'w-3 h-3'} text-blue-100 shrink-0`} />
               <span
                 className={`${
                   compact ? 'text-[10.5px] sm:text-[11.5px]' : 'text-[11px] sm:text-[12.5px]'
@@ -150,7 +150,7 @@ export const PackageCardTile: React.FC<PackageCardTileProps> = React.memo(
         <div
           className={`rounded-xl bg-white dark:bg-slate-900/95 ${
             compact ? 'p-0.5' : 'p-1'
-          } shadow-inner border-2 border-[#1A365D]/45 dark:border-[#D4AF37]/55`}
+          } shadow-inner border-[1.5px] border-[#163269]/45 dark:border-blue-500/45`}
         >
           <div className={`grid grid-cols-2 ${compact ? 'gap-0.5' : 'gap-1'} text-center`}>
             <div className="rounded-lg border-[1.5px] border-[#1A365D]/30 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/90 py-0.5 px-1">
@@ -209,7 +209,7 @@ export const PackageCardTile: React.FC<PackageCardTileProps> = React.memo(
 
         {/* Crisp Rounded-Full Quantity Stepper (Instant Keyboard Focus + Auto-hidden 0) */}
         <div
-          className={`rounded-full bg-white dark:bg-slate-900 border-2 border-[#1A365D]/65 dark:border-[#D4AF37]/75 ${
+          className={`rounded-full bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/65 dark:border-blue-500/55 ${
             compact ? 'px-1 py-0.5' : 'px-1 py-0.5'
           } flex items-center justify-between shadow-xs`}
         >
@@ -269,7 +269,7 @@ export const PackageCardTile: React.FC<PackageCardTileProps> = React.memo(
           </button>
         </div>
 
-        {/* Confirm Button: ALWAYS VIVID TRUE ROYAL NAVY + GOLD BORDER (ZERO FADED GRAY WASHOUT!) */}
+        {/* Confirm Button: Vivid Royal Navy + Modern Blue Border */}
         <button
           type="button"
           disabled={disabledConfirm}
@@ -278,14 +278,14 @@ export const PackageCardTile: React.FC<PackageCardTileProps> = React.memo(
             confirmVariant === 'royal'
               ? `w-full ${
                   compact ? 'min-h-[30px] text-[10.5px]' : 'min-h-[34px] text-[11px] sm:text-xs'
-                } rounded-full bg-gradient-to-b from-[#1E3A8A] via-[#1A365D] to-[#0F172A] hover:from-[#2547A6] hover:to-[#0B1220] border-2 border-[#D4AF37] text-white font-extrabold shadow-md active:scale-[0.98] transition-transform disabled:opacity-80 flex items-center justify-center gap-1 px-2`
+                } rounded-full bg-gradient-to-b from-[#1D4ED8] via-[#163269] to-[#0F2147] hover:from-[#2563EB] hover:to-[#0F2147] border-[1.5px] border-[#2563EB] text-white font-extrabold shadow-md active:scale-[0.98] transition-transform disabled:opacity-80 flex items-center justify-center gap-1 px-2`
               : `w-full ${
                   compact ? 'min-h-[30px] text-[10.5px]' : 'min-h-[34px] text-[11px] sm:text-xs'
-                } rounded-full bg-gradient-to-b from-emerald-600 to-emerald-800 hover:from-emerald-700 hover:to-emerald-900 border-2 border-[#D4AF37] text-white font-extrabold shadow-md active:scale-[0.98] transition-transform disabled:opacity-80 flex items-center justify-center gap-1 px-2`
+                } rounded-full bg-gradient-to-b from-emerald-600 to-emerald-800 hover:from-emerald-700 hover:to-emerald-900 border-[1.5px] border-emerald-400/70 text-white font-extrabold shadow-md active:scale-[0.98] transition-transform disabled:opacity-80 flex items-center justify-center gap-1 px-2`
           }
         >
           <ShoppingCart
-            className={`${compact ? 'w-2.5 h-2.5' : 'w-3 h-3'} shrink-0 text-[#FDE68A]`}
+            className={`${compact ? 'w-2.5 h-2.5' : 'w-3 h-3'} shrink-0 text-blue-100`}
           />
           <span className="whitespace-nowrap">{confirmLabel}</span>
         </button>

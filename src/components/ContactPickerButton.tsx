@@ -250,7 +250,7 @@ export const ContactPickerButton: React.FC<ContactPickerButtonProps> = ({
         aria-label={title}
         className={
           className ||
-          'min-h-[42px] min-w-[42px] rounded-xl bg-[#1A365D] hover:bg-[#142a4a] text-[#FDE68A] border-2 border-[#D4AF37] flex items-center justify-center shrink-0 active:scale-95 transition-transform shadow-sm'
+          'min-h-[42px] min-w-[42px] rounded-xl bg-[#1A365D] hover:bg-[#142a4a] text-[#FDE68A] border-2 border-[#163269] flex items-center justify-center shrink-0 active:scale-95 transition-transform shadow-sm'
         }
       >
         <Contact className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -262,7 +262,7 @@ export const ContactPickerButton: React.FC<ContactPickerButtonProps> = ({
           dir="rtl"
           className="fixed inset-0 z-[85] flex items-center justify-center bg-black/65 p-3 safe-top safe-bottom overflow-y-auto"
         >
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] shadow-2xl overflow-hidden my-auto max-h-[86dvh] flex flex-col">
+          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] shadow-2xl overflow-hidden my-auto max-h-[86dvh] flex flex-col">
             <div className="royal-header-3d px-4 py-3 flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2 text-white min-w-0">
                 <Phone className="w-5 h-5 text-[#FDE68A] shrink-0" />
@@ -290,7 +290,7 @@ export const ContactPickerButton: React.FC<ContactPickerButtonProps> = ({
                   value={nativeSearch}
                   onChange={(e) => setNativeSearch(e.target.value)}
                   placeholder="ابحث بالاسم أو رقم الهاتف..."
-                  className="w-full min-h-[42px] rounded-xl border-2 border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 pr-9 pl-3 text-xs font-bold text-slate-900 dark:text-white focus:border-[#D4AF37] focus:outline-none"
+                  className="w-full min-h-[42px] rounded-xl border-2 border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 pr-9 pl-3 text-xs font-bold text-slate-900 dark:text-white focus:border-[#2563EB] focus:outline-none"
                 />
               </div>
 
@@ -311,10 +311,10 @@ export const ContactPickerButton: React.FC<ContactPickerButtonProps> = ({
                         setNativeListOpen(false);
                         notifySuccess(`تم جلب ${c.name || c.phone} من سجل الهاتف ✅`);
                       }}
-                      className="w-full rounded-xl border-2 border-slate-300 dark:border-slate-600 hover:border-[#D4AF37] bg-slate-50 dark:bg-slate-800 p-2.5 flex items-center justify-between gap-2 text-right active:scale-[0.99] transition-transform"
+                      className="w-full rounded-xl border-2 border-slate-300 dark:border-slate-600 hover:border-[#2563EB] bg-slate-50 dark:bg-slate-800 p-2.5 flex items-center justify-between gap-2 text-right active:scale-[0.99] transition-transform"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="w-8 h-8 rounded-full bg-[#1A365D] text-[#FDE68A] border border-[#D4AF37] flex items-center justify-center shrink-0">
+                        <span className="w-8 h-8 rounded-full bg-[#1A365D] text-[#FDE68A] border border-[#163269] flex items-center justify-center shrink-0">
                           <User className="w-4 h-4" />
                         </span>
                         <div className="min-w-0">

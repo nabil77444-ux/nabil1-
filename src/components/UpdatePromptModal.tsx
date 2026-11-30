@@ -28,7 +28,7 @@ const CHANGE_DOT_CLASS: Record<ReleaseChangeType, string> = {
   add: 'bg-emerald-500 ring-emerald-500/25',
   improve: 'bg-blue-500 ring-blue-500/25',
   fix: 'bg-orange-500 ring-orange-500/25',
-  security: 'bg-[#D4AF37] ring-[#D4AF37]/30',
+  security: 'bg-[#D4AF37] ring-[#2563EB]/40',
   remove: 'bg-slate-400 ring-slate-400/25',
 };
 
@@ -173,11 +173,11 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
       dir="rtl"
       className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 safe-top safe-bottom"
     >
-      <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] shadow-xl overflow-hidden">
-        {/* Royal Navy + Gold Header */}
-        <div className="royal-header-3d px-4 py-3.5 border-b-2 border-[#D4AF37] flex items-center justify-between gap-2">
+      <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] dark:border-blue-500/45 shadow-xl overflow-hidden">
+        {/* Royal Navy + Modern Blue Header */}
+        <div className="royal-header-3d px-4 py-3.5 border-b-2 border-[#2563EB]/70 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-10 rounded-full p-0.5 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shrink-0 shadow">
+            <div className="w-10 h-10 rounded-full p-0.5 bg-gradient-to-tr from-[#0F2147] via-[#60A5FA] to-[#1D4ED8] shrink-0 shadow">
               <div className="w-full h-full rounded-full bg-[#061124] p-0.5 flex items-center justify-center overflow-hidden">
                 <img
                   src={TAIBAH_ASSETS.logo}
@@ -188,10 +188,10 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
             </div>
             <div className="min-w-0">
               <h3 className="text-[13px] sm:text-sm font-extrabold text-white flex items-center gap-1.5 leading-snug">
-                <Sparkles className="w-4 h-4 text-[#FDE68A] shrink-0" />
+                <Sparkles className="w-4 h-4 text-blue-200 shrink-0" />
                 <span className="truncate">{headerTitle}</span>
               </h3>
-              <p className="text-[11px] font-bold text-[#FDE68A] tabular-nums">
+              <p className="text-[11px] font-bold text-blue-200 tabular-nums">
                 الإصدار: v{manifest.version}
                 {manifest.buildNumber ? ` (#${manifest.buildNumber})` : ''}
               </p>
@@ -228,12 +228,12 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
           </div>
 
           {/* Clean Non-Repetitive Release Notes Card */}
-          <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/90 border border-[#D4AF37]/60 p-3 space-y-2">
-            <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-[#1A365D] dark:text-[#FDE68A]">
+          <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/90 border border-[#163269]/40 dark:border-blue-500/40 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-[#0F2147] dark:text-blue-200">
               <span>
                 {requiresNativeApk ? 'ما الجديد في هذا الإصدار (APK)' : 'ما الجديد في هذا التحديث'}
               </span>
-              <span className="tabular-nums text-[10.5px] px-2 py-0.5 rounded-lg bg-[#1A365D] text-[#FDE68A] border border-[#D4AF37]">
+              <span className="tabular-nums text-[10.5px] px-2 py-0.5 rounded-lg bg-[#0F2147] text-white border border-[#2563EB]">
                 {sizeText}
               </span>
             </div>
@@ -274,8 +274,8 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
 
           {/* Real Live Native Streaming Progress Bar (Starts strictly at 0% / 0 KB) */}
           {downloading && (
-            <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/75 border border-[#D4AF37]/70 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold text-[#1A365D] dark:text-[#FDE68A] tabular-nums">
+            <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/75 border border-[#1D4ED8]/50 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold text-[#0F2147] dark:text-blue-200 tabular-nums">
                 <span className="flex items-center gap-1.5 min-w-0 truncate">
                   <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                   <span className="truncate">{statusText}</span>
@@ -283,9 +283,9 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
                 <span className="shrink-0">{percent}%</span>
               </div>
 
-              <div className="w-full h-3 rounded-full bg-slate-200 dark:bg-slate-700 border border-[#D4AF37] overflow-hidden">
+              <div className="w-full h-3 rounded-full bg-slate-200 dark:bg-slate-700 border border-[#1D4ED8]/50 overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-gradient-to-l from-[#D4AF37] via-[#F59E0B] to-[#1A365D] transition-all duration-150"
+                  className="h-full rounded-full bg-gradient-to-l from-[#2563EB] via-[#1D4ED8] to-[#0F2147] transition-all duration-150"
                   style={{ width: `${percent > 0 ? Math.min(100, percent) : 0}%` }}
                 />
               </div>
@@ -332,7 +332,7 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
                   <button
                     type="button"
                     onClick={handleFallbackApk}
-                    className="w-full min-h-[38px] rounded-lg bg-[#1A365D] text-[#FDE68A] border border-[#D4AF37] text-[11.5px] font-extrabold flex items-center justify-center gap-1.5"
+                    className="w-full min-h-[38px] rounded-lg bg-[#1A365D] text-[#FDE68A] border border-[#163269] text-[11.5px] font-extrabold flex items-center justify-center gap-1.5"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                     <span>تحميل النسخة الكاملة (APK)</span>
@@ -359,7 +359,7 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
                   type="button"
                   disabled={stageStatus === 'extracting' || stageStatus === 'applying'}
                   onClick={() => void handleSnooze()}
-                  className="min-h-[44px] rounded-xl bg-amber-50 dark:bg-slate-800 border-2 border-[#1A365D]/60 dark:border-[#D4AF37]/70 text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold flex items-center justify-center gap-1 disabled:opacity-55"
+                  className="min-h-[44px] rounded-xl bg-amber-50 dark:bg-slate-800 border-2 border-[#1A365D]/60 dark:border-blue-500/40 text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold flex items-center justify-center gap-1 disabled:opacity-55"
                 >
                   <BellRing className="w-3.5 h-3.5 shrink-0" />
                   <span>لاحقاً</span>
@@ -370,12 +370,12 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleStartUpdate()}
-                  className="min-h-[44px] rounded-xl bg-gradient-to-b from-[#1E3A8A] via-[#1A365D] to-[#0F172A] border-2 border-[#D4AF37] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm"
+                  className="min-h-[44px] rounded-xl bg-gradient-to-b from-[#1D4ED8] via-[#163269] to-[#0F2147] border-[1.5px] border-[#2563EB] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm"
                 >
                   {errorText ? (
-                    <RotateCcw className="w-4 h-4 text-[#FDE68A]" />
+                    <RotateCcw className="w-4 h-4 text-blue-200" />
                   ) : (
-                    <DownloadCloud className="w-4 h-4 text-[#FDE68A]" />
+                    <DownloadCloud className="w-4 h-4 text-blue-200" />
                   )}
                   <span>{errorText ? 'إعادة المحاولة' : 'تحميل التحديث الآن'}</span>
                 </button>
@@ -383,7 +383,7 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleSnooze()}
-                  className="min-h-[44px] rounded-xl bg-amber-50 dark:bg-slate-800 border-2 border-[#1A365D]/60 dark:border-[#D4AF37]/70 text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold flex items-center justify-center gap-1"
+                  className="min-h-[44px] rounded-xl bg-blue-50 dark:bg-slate-800 border-[1.5px] border-[#163269]/60 dark:border-blue-500/45 text-[#0F2147] dark:text-blue-200 text-xs font-extrabold flex items-center justify-center gap-1"
                 >
                   <BellRing className="w-3.5 h-3.5 shrink-0" />
                   <span>لاحقاً</span>

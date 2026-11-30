@@ -25,6 +25,7 @@ import {
   ShieldCheck,
   Sliders,
   Smartphone,
+  Sparkles,
   Sun,
   Trash2,
   X,
@@ -46,6 +47,7 @@ import {
 } from '../lib/localAuthVault';
 import { useDebounce } from '../hooks/useDebounce';
 import { getInstalledAppVersion } from '../services/updaterService';
+import { runSafeStorageCleanup } from '../services/storageCleanupService';
 import { DirectSaleScreen } from './DirectSaleScreen';
 import { ErrorBoundary } from './ErrorBoundary';
 import {
@@ -148,6 +150,7 @@ interface SubScreenShellProps {
   subtitle?: string;
   onBack: () => void;
   fixedViewport?: boolean;
+  headerAction?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -156,6 +159,7 @@ const SubScreenShell: React.FC<SubScreenShellProps> = ({
   subtitle,
   onBack,
   fixedViewport = false,
+  headerAction,
   children,
 }) => (
   <div
@@ -164,32 +168,35 @@ const SubScreenShell: React.FC<SubScreenShellProps> = ({
       fixedViewport ? 'h-[100dvh] overflow-hidden' : 'min-h-[100dvh]'
     } w-full flex flex-col bg-slate-100 dark:bg-[#0B1220] text-slate-900 dark:text-slate-100`}
   >
-    <header className="sticky top-0 z-30 royal-header-3d safe-top px-3 border-b-2 border-[#D4AF37] shrink-0">
+    <header className="sticky top-0 z-30 royal-header-3d safe-top px-3 border-b-2 border-[#2563EB]/70 shrink-0">
       <div className="py-2 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={onBack}
           aria-label="رجوع للشاشة الرئيسية"
-          className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/15 border border-[#D4AF37]/80 text-white flex items-center justify-center active:scale-95 transition-transform shrink-0"
+          className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/15 border border-blue-300/70 text-white flex items-center justify-center active:scale-95 transition-transform shrink-0"
         >
           <ArrowRight className="w-5 h-5" />
         </button>
         <div className="flex-1 min-w-0 text-center">
           <h1 className="text-sm sm:text-base font-extrabold text-white truncate">{title}</h1>
           {subtitle && (
-            <p className="text-[10.5px] sm:text-[11px] font-semibold text-[#FDE68A] truncate">
+            <p className="text-[10.5px] sm:text-[11px] font-semibold text-blue-200 truncate">
               {subtitle}
             </p>
           )}
         </div>
-        <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full p-0.5 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shrink-0 shadow">
-          <div className="w-full h-full rounded-full bg-[#061124] flex items-center justify-center overflow-hidden p-0.5">
-            <img
-              src={TAIBAH_ASSETS.logo}
-              alt="شعار طيبة نت"
-              referrerPolicy="no-referrer"
-              className="w-full h-full rounded-full object-contain"
-            />
+        <div className="flex items-center gap-1.5 shrink-0">
+          {headerAction}
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full p-0.5 bg-gradient-to-tr from-[#0F2147] via-[#60A5FA] to-[#1D4ED8] shrink-0 shadow">
+            <div className="w-full h-full rounded-full bg-[#061124] flex items-center justify-center overflow-hidden p-0.5">
+              <img
+                src={TAIBAH_ASSETS.logo}
+                alt="شعار طيبة نت"
+                referrerPolicy="no-referrer"
+                className="w-full h-full rounded-full object-contain"
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -207,8 +214,8 @@ const SubScreenShell: React.FC<SubScreenShellProps> = ({
       </ErrorBoundary>
     </main>
 
-    <footer className="shrink-0 bg-[#0F172A] border-t-2 border-[#D4AF37]/80 pt-1.5 pb-[calc(env(safe-area-inset-bottom,0px)+8px)] text-center">
-      <span className="text-[11px] font-extrabold text-[#FDE68A]">
+    <footer className="shrink-0 bg-[#0F2147] border-t-2 border-[#2563EB]/70 pt-1.5 pb-[calc(env(safe-area-inset-bottom,0px)+8px)] text-center">
+      <span className="text-[11px] font-extrabold text-blue-100">
         {SUPER_ADMIN_CONFIG.developerCredit}
       </span>
     </footer>
@@ -312,6 +319,12 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
   const [settingsBioPass, setSettingsBioPass] = useState('');
   const [enrollingSettingsBio, setEnrollingSettingsBio] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [cleaningStorage, setCleaningStorage] = useState(false);
+  const [showSyncStatusTooltip, setShowSyncStatusTooltip] = useState(false);
+
+  useEffect(() => {
+    setShowSyncStatusTooltip(false);
+  }, [route]);
 
   // Super Admin Only: App Data Reset & Account Recovery States
   const [resetScope, setResetScope] = useState<'sales_only' | 'full_reset' | null>(null);
@@ -593,8 +606,8 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
         </div>
 
         {notifications.length === 0 ? (
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/50 p-8 text-center">
-            <Bell className="w-10 h-10 mx-auto text-[#D4AF37] mb-3" />
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/60 dark:border-blue-500/40 p-8 text-center">
+            <Bell className="w-10 h-10 mx-auto text-[#1D4ED8] mb-3" />
             <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
               لا توجد إشعارات حالياً (0)
             </h2>
@@ -614,10 +627,10 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                     onNavigate(notif.targetRoute);
                   }
                 }}
-                className={`w-full text-right rounded-2xl border-2 p-4 transition-all shadow-sm ${
+                className={`w-full text-right rounded-2xl border-[1.5px] p-4 transition-all shadow-sm ${
                   notif.isRead
                     ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 opacity-80'
-                    : 'bg-white dark:bg-slate-900 border-[#D4AF37] shadow-md'
+                    : 'bg-white dark:bg-slate-900 border-[#1D4ED8] shadow-md'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -714,17 +727,98 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
       }
     };
 
+    const checkedAt = lastUpdateCheckInfo?.checkedAt ?? 0;
+    const isUpdateCheckRecent = Boolean(
+      checkedAt && !lastUpdateCheckInfo?.error && Date.now() - checkedAt <= 24 * 60 * 60 * 1000
+    );
+    const syncStatusLabel = isUpdateCheckRecent
+      ? 'حالة المزامنة والفحص: حديثة'
+      : 'حالة المزامنة والفحص: متأخرة';
+    const syncStatusDescription = isUpdateCheckRecent
+      ? `تم فحص التحديثات مؤخراً خلال آخر 24 ساعة (${formatDateTimeAr(checkedAt)}).`
+      : lastUpdateCheckInfo?.error
+        ? `تعذّر إتمام آخر فحص (${checkedAt ? formatDateTimeAr(checkedAt) : 'غير متوفر'}): ${lastUpdateCheckInfo.error}`
+        : checkedAt
+          ? `تأخر فحص التحديثات لأكثر من 24 ساعة. آخر فحص: ${formatDateTimeAr(checkedAt)}.`
+          : 'لم يتم إجراء فحص للتحديثات خلال آخر 24 ساعة. اضغط على زر التحقق من التحديثات بالأسفل.';
+
+    const settingsHeaderSyncIndicator = (
+      <div className="relative flex items-center">
+        <button
+          type="button"
+          onClick={() => setShowSyncStatusTooltip((prev) => !prev)}
+          aria-label={syncStatusLabel}
+          aria-expanded={showSyncStatusTooltip}
+          title={syncStatusLabel}
+          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/12 hover:bg-white/20 border border-blue-200/45 flex items-center justify-center active:scale-95 transition-all shrink-0"
+        >
+          <span
+            className={`w-3 h-3 rounded-full block transition-colors ${
+              isUpdateCheckRecent
+                ? 'bg-emerald-400 ring-2 ring-emerald-300/50 shadow-[0_0_8px_rgba(52,211,153,0.9)]'
+                : 'bg-orange-400 ring-2 ring-orange-300/50 shadow-[0_0_8px_rgba(251,146,60,0.9)]'
+            }`}
+          />
+        </button>
+
+        {showSyncStatusTooltip && (
+          <>
+            <div
+              className="fixed inset-0 z-40"
+              onClick={() => setShowSyncStatusTooltip(false)}
+              aria-hidden="true"
+            />
+            <div
+              role="tooltip"
+              className="absolute left-0 top-full mt-2 z-50 w-64 max-w-[calc(100vw-2rem)] rounded-2xl bg-[#0F2147] dark:bg-slate-900 text-white border border-blue-300/45 shadow-2xl p-3 text-right space-y-1.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                      isUpdateCheckRecent ? 'bg-emerald-400' : 'bg-orange-400'
+                    }`}
+                  />
+                  <span className="text-[11.5px] font-extrabold text-white truncate">
+                    {syncStatusLabel}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSyncStatusTooltip(false)}
+                  aria-label="إغلاق التلميح"
+                  className="w-5 h-5 rounded-full bg-white/10 hover:bg-white/20 text-blue-100 flex items-center justify-center text-xs font-bold shrink-0"
+                >
+                  ×
+                </button>
+              </div>
+              <p className="text-[11px] leading-relaxed font-semibold text-blue-100/95">
+                {syncStatusDescription}
+              </p>
+              {lastUpdateCheckInfo && !lastUpdateCheckInfo.error && lastUpdateCheckInfo.version && (
+                <p className="text-[10.5px] font-bold text-blue-200/90 pt-1 border-t border-white/15 tabular-nums">
+                  آخر إصدار تم فحصه: v{lastUpdateCheckInfo.version}
+                  {lastUpdateCheckInfo.buildNumber ? ` (#${lastUpdateCheckInfo.buildNumber})` : ''}
+                </p>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    );
+
     return (
       <SubScreenShell
         title="الإعدادات وحول التطبيق"
         subtitle={SUPER_ADMIN_CONFIG.developerCredit}
         onBack={onBack}
+        headerAction={settingsHeaderSyncIndicator}
       >
         <div className="space-y-3.5 pb-28 [padding-bottom:calc(7rem+env(safe-area-inset-bottom,0px))]">
           {/* Device & Security Preferences */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/70 p-3.5 shadow-md space-y-2.5">
-            <h2 className="text-sm font-extrabold text-[#1A365D] dark:text-[#FDE68A] flex items-center gap-2">
-              <span className="w-6 h-6 rounded-lg bg-[#1A365D] text-[#FDE68A] flex items-center justify-center shrink-0">
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] dark:border-blue-500/45 p-3.5 shadow-md space-y-2.5">
+            <h2 className="text-sm font-extrabold text-[#0F2147] dark:text-blue-200 flex items-center gap-2">
+              <span className="w-6 h-6 rounded-lg bg-[#0F2147] text-white flex items-center justify-center shrink-0">
                 <Settings className="w-3.5 h-3.5" />
               </span>
               تفضيلات الجهاز والأمان
@@ -734,10 +828,10 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
               <button
                 type="button"
                 onClick={onToggleTheme}
-                className="min-h-[46px] rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 px-3.5 flex items-center justify-between text-xs font-extrabold shadow-xs"
+                className="min-h-[46px] rounded-xl border-[1.5px] border-[#163269]/60 dark:border-blue-500/45 bg-slate-50 dark:bg-slate-800 px-3.5 flex items-center justify-between text-xs font-extrabold shadow-xs"
               >
                 <span>مظهر التطبيق الحالي</span>
-                <span className="flex items-center gap-1.5 text-[#1A365D] dark:text-[#FDE68A]">
+                <span className="flex items-center gap-1.5 text-[#0F2147] dark:text-blue-200">
                   {isDark ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
                   {isDark ? 'الوضع الليلي' : 'الوضع النهاري'}
                 </span>
@@ -806,7 +900,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                 }`}
               >
                 <span className="flex items-center gap-2 min-w-0 flex-1 text-right">
-                  <Fingerprint className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                  <Fingerprint className="w-4 h-4 text-[#1D4ED8] dark:text-blue-400 shrink-0" />
                   <span className="leading-snug break-words">
                     الدخول الحيوي الموحد (البصمة / الوجه / رمز الجهاز)
                   </span>
@@ -815,7 +909,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                   className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-extrabold whitespace-nowrap ${
                     bioStatus.hasAnyEnabled
                       ? 'bg-emerald-600 text-white'
-                      : 'bg-[#1A365D] text-[#FDE68A] border border-[#D4AF37]'
+                      : 'bg-[#0F2147] text-white border border-[#2563EB]'
                   }`}
                 >
                   {enrollingSettingsBio
@@ -823,6 +917,49 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                     : bioStatus.hasAnyEnabled
                       ? 'مُفعّل ✅'
                       : 'تفعيل'}
+                </span>
+              </button>
+
+              {/* Safe Storage Cleanup & Performance Boost Button */}
+              <button
+                type="button"
+                disabled={cleaningStorage}
+                onClick={async () => {
+                  if (cleaningStorage) return;
+                  setCleaningStorage(true);
+                  try {
+                    const report = await runSafeStorageCleanup(true);
+                    const totalCleaned =
+                      report.removedLocalKeys +
+                      report.removedSessionKeys +
+                      report.clearedBrowserCaches;
+                    notifySuccess(
+                      totalCleaned > 0
+                        ? `تم تنظيف ${totalCleaned} ملف مؤقت وتسريع التطبيق بنجاح (مع حماية كاملة لبياناتك وكروتك)`
+                        : 'التطبيق نظيف وسريع بالفعل — جميع بياناتك وكروتك محفوظة بأمان ✅'
+                    );
+                  } catch {
+                    notifyError('تعذر إتمام التنظيف المؤقت');
+                  } finally {
+                    setCleaningStorage(false);
+                  }
+                }}
+                className="min-h-[48px] rounded-xl border-[1.5px] border-[#1D4ED8]/70 bg-blue-50/70 dark:bg-blue-950/40 hover:bg-blue-100/80 dark:hover:bg-blue-950/60 px-3.5 py-2 flex items-center justify-between gap-2 text-xs font-extrabold text-[#0F2147] dark:text-blue-200 transition-colors disabled:opacity-65"
+              >
+                <span className="flex items-center gap-2 min-w-0 flex-1 text-right">
+                  {cleaningStorage ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-[#1D4ED8] shrink-0" />
+                  ) : (
+                    <Sparkles className="w-4 h-4 text-[#1D4ED8] dark:text-blue-400 shrink-0" />
+                  )}
+                  <span className="leading-snug">
+                    {cleaningStorage
+                      ? 'جاري تنظيف الملفات المؤقتة...'
+                      : 'تنظيف الملفات المؤقتة وتسريع التطبيق'}
+                  </span>
+                </span>
+                <span className="shrink-0 px-2.5 py-1 rounded-lg bg-[#0F2147] text-white text-[10.5px] font-extrabold whitespace-nowrap">
+                  آمن 100%
                 </span>
               </button>
             </div>
@@ -836,10 +973,10 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
           )}
 
           {/* App Updates Section (Visible to ALL users: Admin, Agent, Client) */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-3.5 shadow-md space-y-2.5">
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] dark:border-blue-500/45 p-3.5 shadow-md space-y-2.5">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <h2 className="text-sm font-extrabold text-[#1A365D] dark:text-[#FDE68A] flex items-center gap-2">
-                <span className="w-7 h-7 rounded-lg bg-[#1A365D] text-[#FDE68A] border border-[#D4AF37] flex items-center justify-center shrink-0">
+              <h2 className="text-sm font-extrabold text-[#0F2147] dark:text-blue-200 flex items-center gap-2">
+                <span className="w-7 h-7 rounded-lg bg-[#0F2147] text-white border border-[#2563EB] flex items-center justify-center shrink-0">
                   <DownloadCloud className="w-4 h-4" />
                 </span>
                 تحديثات التطبيق
@@ -849,7 +986,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                   </span>
                 )}
               </h2>
-              <span className="px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 border border-[#D4AF37] text-[11px] font-extrabold text-[#1A365D] dark:text-[#FDE68A] tabular-nums">
+              <span className="px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-slate-800 border border-[#1D4ED8]/50 text-[11px] font-extrabold text-[#0F2147] dark:text-blue-200 tabular-nums">
                 الإصدار الحالي: v{getInstalledAppVersion()}
               </span>
             </div>
@@ -870,12 +1007,12 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                   setCheckingUpdate(false);
                 }
               }}
-              className="w-full min-h-[44px] rounded-xl bg-gradient-to-b from-[#1E3A8A] via-[#1A365D] to-[#0F172A] border-2 border-[#D4AF37] text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow active:scale-[0.99] transition-transform disabled:opacity-70 disabled:pointer-events-none"
+              className="w-full min-h-[44px] rounded-xl bg-gradient-to-b from-[#1D4ED8] via-[#163269] to-[#0F2147] border-[1.5px] border-[#2563EB] text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow active:scale-[0.99] transition-transform disabled:opacity-70 disabled:pointer-events-none"
             >
               {checkingUpdate || isCheckingUpdate ? (
-                <Loader2 className="w-4 h-4 animate-spin text-[#FDE68A]" />
+                <Loader2 className="w-4 h-4 animate-spin text-blue-200" />
               ) : (
-                <DownloadCloud className="w-4 h-4 text-[#FDE68A]" />
+                <DownloadCloud className="w-4 h-4 text-blue-200" />
               )}
               <span>
                 {checkingUpdate || isCheckingUpdate
@@ -886,10 +1023,10 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
             <div className="rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 px-3 py-2.5 space-y-2 text-[11px] font-bold text-slate-600 dark:text-slate-300">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-extrabold">
-                  <Clock className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                  <Clock className="w-3.5 h-3.5 text-[#1D4ED8] shrink-0" />
                   <span>تاريخ آخر تحديث:</span>
                 </span>
-                <span className="tabular-nums font-extrabold text-[#1A365D] dark:text-[#FDE68A]">
+                <span className="tabular-nums font-extrabold text-[#0F2147] dark:text-blue-200">
                   {lastUpdateCheckInfo?.checkedAt
                     ? formatDateTimeAr(lastUpdateCheckInfo.checkedAt)
                     : 'لم يتم الفحص بعد'}
@@ -984,7 +1121,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                     setEnrollingSettingsBio(false);
                   }
                 }}
-                className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-5 shadow-2xl space-y-3"
+                className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-5 shadow-2xl space-y-3"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-[#1A365D] dark:text-[#FDE68A]">
@@ -1017,13 +1154,13 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                   value={settingsBioPass}
                   onChange={(e) => setSettingsBioPass(e.target.value)}
                   placeholder="كلمة مرور الحساب..."
-                  className="w-full min-h-[44px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-sm font-bold text-slate-900 dark:text-white focus:border-[#D4AF37] focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-sm font-bold text-slate-900 dark:text-white focus:border-[#2563EB] focus:outline-none"
                   autoFocus
                 />
                 <button
                   type="submit"
                   disabled={enrollingSettingsBio}
-                  className="w-full min-h-[44px] royal-btn-3d border-2 border-[#D4AF37] text-white font-extrabold text-xs rounded-xl"
+                  className="w-full min-h-[44px] royal-btn-3d border-2 border-[#163269] text-white font-extrabold text-xs rounded-xl"
                 >
                   {enrollingSettingsBio ? 'جاري التحقق والتشفير...' : 'التحقق وتفعيل الدخول الحيوي'}
                 </button>
@@ -1032,7 +1169,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
           )}
 
           {/* About App Card */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-4 shadow-md">
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-4 shadow-md">
             <div className="flex items-start gap-3">
               <div className="w-14 h-14 rounded-full p-0.5 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shrink-0 shadow">
                 <div className="w-full h-full rounded-full bg-[#061124] p-1 flex items-center justify-center overflow-hidden">
@@ -1059,7 +1196,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
           {isAdmin && (
             <form onSubmit={handleSaveSettings} className="space-y-4">
               {/* 1. News Ticker Controls */}
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/70 p-4 shadow-md space-y-3">
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#163269]/70 p-4 shadow-md space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm font-extrabold text-[#1A365D] dark:text-[#FDE68A] flex items-center gap-2">
                     <span className="w-7 h-7 rounded-lg bg-amber-500 text-[#0F172A] flex items-center justify-center">
@@ -1084,7 +1221,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                     rows={2}
                     value={newsTicker}
                     onChange={(e) => setNewsTicker(e.target.value)}
-                    className="w-full rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 p-3 text-xs font-bold shadow-xs focus:border-[#D4AF37] focus:outline-none"
+                    className="w-full rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 p-3 text-xs font-bold shadow-xs focus:border-[#2563EB] focus:outline-none"
                   />
                 </div>
 
@@ -1104,7 +1241,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
               </div>
 
               {/* 2. Hero Slider Controls */}
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/70 p-4 shadow-md space-y-3">
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#163269]/70 p-4 shadow-md space-y-3">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <h2 className="text-sm font-extrabold text-[#1A365D] dark:text-[#FDE68A] flex items-center gap-2">
                     <span className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center">
@@ -1136,7 +1273,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                     placeholder="5"
                     onFocus={(e) => e.currentTarget.select()}
                     onChange={(e) => setSliderSpeed(normalizeDigits(e.target.value).replace(/[^\d]/g, ''))}
-                    className="w-full sm:w-44 min-h-[42px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-sm font-bold tabular-nums text-right focus:border-[#D4AF37] focus:outline-none"
+                    className="w-full sm:w-44 min-h-[42px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-sm font-bold tabular-nums text-right focus:border-[#2563EB] focus:outline-none"
                   />
                 </div>
 
@@ -1144,7 +1281,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                   {sliderSlides.map((slide, idx) => (
                     <div
                       key={slide.id || idx}
-                      className="rounded-xl border-2 border-[#D4AF37]/65 dark:border-[#D4AF37]/50 bg-slate-50 dark:bg-slate-800/60 p-3 space-y-2 shadow-sm"
+                      className="rounded-xl border-2 border-[#163269]/65 dark:border-blue-500/40 bg-slate-50 dark:bg-slate-800/60 p-3 space-y-2 shadow-sm"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-extrabold text-[#1A365D] dark:text-[#FDE68A]">
@@ -1168,7 +1305,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                           value={slide.title}
                           onChange={(e) => handleSlideChange(idx, 'title', e.target.value)}
                           placeholder="عنوان الشريحة"
-                          className="min-h-[38px] rounded-lg border-2 border-[#1A365D]/60 dark:border-[#60A5FA]/60 bg-white dark:bg-slate-900 px-2.5 text-xs font-bold focus:border-[#D4AF37] focus:outline-none"
+                          className="min-h-[38px] rounded-lg border-2 border-[#1A365D]/60 dark:border-[#60A5FA]/60 bg-white dark:bg-slate-900 px-2.5 text-xs font-bold focus:border-[#2563EB] focus:outline-none"
                         />
                         <input
                           type="text"
@@ -1176,7 +1313,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                           value={slide.subtitle}
                           onChange={(e) => handleSlideChange(idx, 'subtitle', e.target.value)}
                           placeholder="النص الفرعي"
-                          className="min-h-[38px] rounded-lg border-2 border-[#1A365D]/60 dark:border-[#60A5FA]/60 bg-white dark:bg-slate-900 px-2.5 text-xs font-bold focus:border-[#D4AF37] focus:outline-none"
+                          className="min-h-[38px] rounded-lg border-2 border-[#1A365D]/60 dark:border-[#60A5FA]/60 bg-white dark:bg-slate-900 px-2.5 text-xs font-bold focus:border-[#2563EB] focus:outline-none"
                         />
                       </div>
 
@@ -1187,7 +1324,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                           value={slide.image.startsWith('data:') ? 'صورة مرفوعة من الجهاز ✅' : slide.image}
                           onChange={(e) => handleSlideChange(idx, 'image', e.target.value)}
                           placeholder="رابط الصورة أو ارفع صورة..."
-                          className="flex-1 min-h-[38px] rounded-lg border-2 border-[#1A365D]/60 dark:border-[#60A5FA]/60 bg-white dark:bg-slate-900 px-2.5 text-xs font-bold focus:border-[#D4AF37] focus:outline-none"
+                          className="flex-1 min-h-[38px] rounded-lg border-2 border-[#1A365D]/60 dark:border-[#60A5FA]/60 bg-white dark:bg-slate-900 px-2.5 text-xs font-bold focus:border-[#2563EB] focus:outline-none"
                         />
                         <label className="min-h-[38px] px-3 rounded-lg bg-[#1A365D] text-[#FDE68A] text-[11px] font-extrabold flex items-center gap-1 cursor-pointer shrink-0">
                           <ImagePlus className="w-3.5 h-3.5" />
@@ -1210,7 +1347,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                     <button
                       type="button"
                       onClick={handleAddSlide}
-                      className="w-full min-h-[40px] rounded-xl border-2 border-dashed border-[#D4AF37] text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold flex items-center justify-center gap-1.5"
+                      className="w-full min-h-[40px] rounded-xl border-2 border-dashed border-[#163269] text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold flex items-center justify-center gap-1.5"
                     >
                       <Plus className="w-4 h-4" />
                       <span>إضافة شريحة إعلانية جديدة</span>
@@ -1220,7 +1357,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
               </div>
 
               {/* 3. Custom SMS, WhatsApp & PDF Branding Templates */}
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/70 p-4 shadow-md space-y-3">
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#163269]/70 p-4 shadow-md space-y-3">
                 <h2 className="text-sm font-extrabold text-[#1A365D] dark:text-[#FDE68A] flex items-center gap-2">
                   <span className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
                     <MessageSquare className="w-4 h-4" />
@@ -1238,7 +1375,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                     rows={3}
                     value={smsTemplate}
                     onChange={(e) => setSmsTemplate(e.target.value)}
-                    className="w-full rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 p-3 text-xs font-bold shadow-sm focus:border-[#D4AF37] focus:outline-none"
+                    className="w-full rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 p-3 text-xs font-bold shadow-sm focus:border-[#2563EB] focus:outline-none"
                   />
                 </div>
 
@@ -1248,11 +1385,11 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                     rows={3}
                     value={whatsappTemplate}
                     onChange={(e) => setWhatsappTemplate(e.target.value)}
-                    className="w-full rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 p-3 text-xs font-bold shadow-sm focus:border-[#D4AF37] focus:outline-none"
+                    className="w-full rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 p-3 text-xs font-bold shadow-sm focus:border-[#2563EB] focus:outline-none"
                   />
                 </div>
 
-                <div className="pt-2 border-t-2 border-[#D4AF37]/40 space-y-2.5">
+                <div className="pt-2 border-t-2 border-[#163269]/40 space-y-2.5">
                   <div className="text-xs font-extrabold text-[#1A365D] dark:text-[#FDE68A] flex items-center gap-1.5">
                     <FileText className="w-4 h-4" />
                     تخصيص ترويسة وتذييل ملفات PDF والصور HD
@@ -1265,7 +1402,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                         inputMode="text"
                         value={pdfHeaderTitle}
                         onChange={(e) => setPdfHeaderTitle(e.target.value)}
-                        className="w-full min-h-[40px] rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold shadow-sm focus:border-[#D4AF37] focus:outline-none"
+                        className="w-full min-h-[40px] rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold shadow-sm focus:border-[#2563EB] focus:outline-none"
                       />
                     </div>
                     <div>
@@ -1275,7 +1412,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                         inputMode="text"
                         value={pdfHeaderSubtitle}
                         onChange={(e) => setPdfHeaderSubtitle(e.target.value)}
-                        className="w-full min-h-[40px] rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold shadow-sm focus:border-[#D4AF37] focus:outline-none"
+                        className="w-full min-h-[40px] rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold shadow-sm focus:border-[#2563EB] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -1286,14 +1423,14 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                       inputMode="text"
                       value={pdfFooterText}
                       onChange={(e) => setPdfFooterText(e.target.value)}
-                      className="w-full min-h-[40px] rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold shadow-sm focus:border-[#D4AF37] focus:outline-none"
+                      className="w-full min-h-[40px] rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold shadow-sm focus:border-[#2563EB] focus:outline-none"
                     />
                   </div>
                 </div>
               </div>
 
               {/* 4. Pricing, Threshold & General Admin Config */}
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/70 p-4 shadow-md space-y-3.5">
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#163269]/70 p-4 shadow-md space-y-3.5">
                 <h2 className="text-sm font-extrabold text-[#1A365D] dark:text-[#FDE68A] flex items-center gap-2">
                   <span className="w-7 h-7 rounded-lg bg-[#1A365D] text-[#FDE68A] flex items-center justify-center">
                     <ShieldCheck className="w-4 h-4" />
@@ -1313,7 +1450,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                       placeholder="0"
                       onFocus={(e) => e.currentTarget.select()}
                       onChange={(e) => setLowStockThreshold(normalizeDigits(e.target.value).replace(/[^\d]/g, ''))}
-                      className="w-full min-h-[44px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-sm font-bold tabular-nums text-right focus:border-[#D4AF37] focus:outline-none"
+                      className="w-full min-h-[44px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-sm font-bold tabular-nums text-right focus:border-[#2563EB] focus:outline-none"
                     />
                   </div>
                   <div>
@@ -1327,7 +1464,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                       placeholder="70"
                       onFocus={(e) => e.currentTarget.select()}
                       onChange={(e) => setAgentDiscount(normalizeDigits(e.target.value).replace(/[^\d]/g, ''))}
-                      className="w-full min-h-[44px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-sm font-bold tabular-nums text-right focus:border-[#D4AF37] focus:outline-none"
+                      className="w-full min-h-[44px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-sm font-bold tabular-nums text-right focus:border-[#2563EB] focus:outline-none"
                     />
                   </div>
                   <div>
@@ -1341,7 +1478,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                       placeholder="80"
                       onFocus={(e) => e.currentTarget.select()}
                       onChange={(e) => setClientDiscount(normalizeDigits(e.target.value).replace(/[^\d]/g, ''))}
-                      className="w-full min-h-[44px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-sm font-bold tabular-nums text-right focus:border-[#D4AF37] focus:outline-none"
+                      className="w-full min-h-[44px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-sm font-bold tabular-nums text-right focus:border-[#2563EB] focus:outline-none"
                     />
                   </div>
                 </div>
@@ -1354,7 +1491,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                     rows={2}
                     value={appDescription}
                     onChange={(e) => setAppDescription(e.target.value)}
-                    className="w-full rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 p-3 text-xs font-bold shadow-sm focus:border-[#D4AF37] focus:outline-none"
+                    className="w-full rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 p-3 text-xs font-bold shadow-sm focus:border-[#2563EB] focus:outline-none"
                   />
                 </div>
 
@@ -1701,13 +1838,13 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
             value={auditSearch}
             onChange={(e) => setAuditSearch(e.target.value)}
             placeholder="بحث في سجل العمليات..."
-            className="w-full min-h-[44px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-white dark:bg-slate-900 pr-10 pl-3 text-sm font-bold shadow-sm focus:border-[#D4AF37] focus:outline-none"
+            className="w-full min-h-[44px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-white dark:bg-slate-900 pr-10 pl-3 text-sm font-bold shadow-sm focus:border-[#2563EB] focus:outline-none"
           />
         </div>
 
         {filteredLogs.length === 0 ? (
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/75 p-8 text-center shadow-sm">
-            <FileClock className="w-10 h-10 mx-auto text-[#D4AF37] mb-2" />
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/60 dark:border-blue-500/40 p-8 text-center shadow-sm">
+            <FileClock className="w-10 h-10 mx-auto text-[#1D4ED8] mb-2" />
             <p className="text-sm font-extrabold">سجل العمليات فارغ حالياً (0)</p>
           </div>
         ) : (
@@ -1715,10 +1852,10 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
             {visibleLogs.map((log) => (
               <div
                 key={log.id}
-                className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/60 dark:border-[#D4AF37]/50 hover:border-[#D4AF37] p-3.5 shadow-sm transition-colors"
+                className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/55 dark:border-blue-500/40 hover:border-[#2563EB] p-3.5 shadow-sm transition-colors"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-extrabold text-[#1A365D] dark:text-[#FDE68A]">
+                  <span className="text-sm font-extrabold text-[#0F2147] dark:text-blue-200">
                     {log.action}
                   </span>
                   <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
@@ -1733,7 +1870,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
               <button
                 type="button"
                 onClick={() => setAuditVisibleCount((c) => c + 50)}
-                className="w-full min-h-[44px] rounded-2xl bg-slate-100 dark:bg-slate-800 border-2 border-[#D4AF37]/60 text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold shadow-sm"
+                className="w-full min-h-[44px] rounded-2xl bg-slate-100 dark:bg-slate-800 border-[1.5px] border-[#163269]/60 text-[#0F2147] dark:text-blue-200 text-xs font-extrabold shadow-sm"
               >
                 عرض المزيد (50 سجل إضافي من أصل {formatCount(filteredLogs.length)})
               </button>
@@ -1743,7 +1880,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
               <button
                 type="button"
                 onClick={loadMoreAuditLogs}
-                className="w-full min-h-[44px] rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold shadow-sm hover:bg-amber-50 dark:hover:bg-slate-800 transition-colors"
+                className="w-full min-h-[44px] rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] text-[#0F2147] dark:text-blue-200 text-xs font-extrabold shadow-sm hover:bg-blue-50 dark:hover:bg-slate-800 transition-colors"
               >
                 تحميل المزيد من السحابة...
               </button>
@@ -1763,8 +1900,8 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
       subtitle="تصدير فوري لبيانات حسابك بصيغة JSON"
       onBack={onBack}
     >
-      <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-6 text-center shadow-lg">
-        <div className="w-14 h-14 rounded-2xl bg-[#1A365D] text-[#FDE68A] flex items-center justify-center mx-auto mb-3 shadow-md">
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] dark:border-blue-500/45 p-6 text-center shadow-lg">
+        <div className="w-14 h-14 rounded-2xl bg-[#0F2147] text-white flex items-center justify-center mx-auto mb-3 shadow-md">
           <DatabaseBackup className="w-7 h-7" />
         </div>
         <h2 className="text-base font-extrabold">النسخة الاحتياطية السحابية الفورية</h2>
@@ -1773,8 +1910,8 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
         </p>
 
         <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-          <div className="rounded-xl bg-slate-50 dark:bg-slate-800 p-2.5 border-2 border-[#D4AF37]/70 shadow-sm">
-            <div className="text-lg font-extrabold text-[#1A365D] dark:text-[#FDE68A] tabular-nums">
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-800 p-2.5 border-[1.5px] border-[#163269]/60 shadow-sm">
+            <div className="text-lg font-extrabold text-[#0F2147] dark:text-blue-200 tabular-nums">
               {formatCount((packages || []).length || EXCLUSIVE_PACKAGES.length, hideNumbers)}
             </div>
             <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">الباقات</div>

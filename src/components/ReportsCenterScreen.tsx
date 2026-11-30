@@ -1,30 +1,35 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowRight,
+  Award,
   Calendar,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   CreditCard,
   FileDown,
-  Filter,
+  FileText,
   Layers,
   Package,
   RefreshCw,
   Scale,
   Search,
   Send,
-  ShieldCheck,
   TrendingUp,
   UserCheck,
-  Users,
   Wallet,
   X,
 } from 'lucide-react';
+import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { useFirebase } from '../contexts/FirebaseContext';
 import { useFeedback } from '../lib/feedback';
 import { useDebounce } from '../hooks/useDebounce';
-import { normalizeDigits } from '../lib/firebase';
+import { db, normalizeDigits } from '../lib/firebase';
+import {
+  canonicalPackageId,
+  getLocallyLockedCards,
+  getPendingSoldCardIds,
+  resolveCardKind,
+} from '../lib/offlineCards';
 import {
   exportAsArabicPDF,
   openWhatsAppShare,
@@ -41,91 +46,109 @@ import {
   formatYER,
   getRoleArabicLabel,
   SUPER_ADMIN_CONFIG,
-  type PackageDoc,
+  type CardDoc,
   type SaleDoc,
+  type TopupRequest,
   type UserProfile,
 } from '../types/taibah';
-import {
-  buildSalesListDenominationBreakdown,
-  formatNumEn,
-  getBuyerRoleArabicLabel,
-  toPrintableBreakdownItems,
-} from '../utils/salesBreakdown';
+import { formatNumEn } from '../utils/salesBreakdown';
 
 interface ReportsCenterScreenProps {
   hideNumbers: boolean;
 }
 
-type ReportId =
-  | 'daily_monthly_inventory'
-  | 'period_sales'
-  | 'entity_cards_detail'
-  | 'accounting_full_inventory';
-
-type InventoryGranularity = 'all' | 'daily' | 'monthly';
-type SalesPeriodTab = 'all' | 'today' | 'week' | 'month';
-type ActivityFilterType = 'all' | 'receive' | 'sale' | 'payment' | 'return';
-
-interface ReportCardMeta {
-  id: ReportId;
-  num: number;
-  title: string;
-  hubTitle: string;
-  shortTitle: string;
-  subtitle: string;
-  badge: string;
-  accent: string;
-  icon: React.FC<{ className?: string }>;
-}
-
-const FOUR_CORE_REPORTS: ReportCardMeta[] = [
-  {
-    id: 'daily_monthly_inventory',
-    num: 1,
-    title: 'الجرد اليومي والشهري',
-    hubTitle: 'الجرد اليومي والشهري',
-    shortTitle: 'الجرد',
-    subtitle: 'تفصيل الباقات الثماني لكل وكيل وعميل باليوم والشهر',
-    badge: 'يومي • شهري',
-    accent: 'from-[#1A365D] via-blue-800 to-[#1E3A8A]',
-    icon: Calendar,
-  },
-  {
-    id: 'period_sales',
-    num: 2,
-    title: 'مبيعات اليوم والأسبوع والشهر',
-    hubTitle: 'مبيعات اليوم والشهر',
-    shortTitle: 'المبيعات',
-    subtitle: 'مبيعات كل وكيل وعميل وفواتيره والعمولة والصافي',
-    badge: 'يوم • أسبوع • شهر',
-    accent: 'from-emerald-600 via-emerald-700 to-teal-800',
-    icon: TrendingUp,
-  },
-  {
-    id: 'entity_cards_detail',
-    num: 3,
-    title: 'بيانات وكروت الوكيل والعميل',
-    hubTitle: 'كشف الوكيل والعميل',
-    shortTitle: 'الوكيل',
-    subtitle: 'استلم/باع/متبقي وسجل لمن باع وكامل الحركات',
-    badge: 'تفصيل ممل',
-    accent: 'from-purple-700 via-indigo-800 to-slate-900',
-    icon: UserCheck,
-  },
-  {
-    id: 'accounting_full_inventory',
-    num: 4,
-    title: 'التقارير المحاسبية وجرد الكروت',
-    hubTitle: 'التقارير المحاسبية',
-    shortTitle: 'المحاسبة',
-    subtitle: 'معادلة المطابقة وحق الإدارة وحق الوكيل وحق العميل',
-    badge: 'محاسبة شاملة',
-    accent: 'from-[#B4860B] via-[#8B6508] to-[#1A365D]',
-    icon: Scale,
-  },
-];
+type ReportTabId = 'customer_sales' | 'available_stock' | 'topup_history' | 'accounting_debts';
+type PeriodFilter = 'today' | 'week' | 'month' | 'all' | 'date';
+type StockRoleScope = 'all' | 'agents' | 'clients';
+type TopupSourceFilter = 'all' | 'admin' | 'agent';
 
 const PAGE_SIZE = 45;
+
+const EXCLUDED_UNSOLD_STATUSES = new Set([
+  'sold',
+  'used',
+  'consumed',
+  'returned',
+  'recalled',
+  'injected',
+  'cancelled',
+  'deleted',
+]);
+
+interface DenominationSpec {
+  packageId: string;
+  price: number;
+  label: string;
+  gridSpanClass: string;
+  tileClasses: string;
+}
+
+const STOCK_DENOMINATIONS: DenominationSpec[] = [
+  {
+    packageId: 'pkg_100',
+    price: 100,
+    label: 'فئة 100',
+    gridSpanClass: 'col-span-2',
+    tileClasses:
+      'border-sky-500 bg-sky-50 text-sky-900 dark:border-sky-400 dark:bg-sky-950/45 dark:text-sky-100',
+  },
+  {
+    packageId: 'pkg_200',
+    price: 200,
+    label: 'فئة 200',
+    gridSpanClass: 'col-span-2',
+    tileClasses:
+      'border-emerald-500 bg-emerald-50 text-emerald-900 dark:border-emerald-400 dark:bg-emerald-950/45 dark:text-emerald-100',
+  },
+  {
+    packageId: 'pkg_250',
+    price: 250,
+    label: 'فئة 250',
+    gridSpanClass: 'col-span-2',
+    tileClasses:
+      'border-violet-500 bg-violet-50 text-violet-900 dark:border-violet-400 dark:bg-violet-950/45 dark:text-violet-100',
+  },
+  {
+    packageId: 'pkg_500',
+    price: 500,
+    label: 'فئة 500',
+    gridSpanClass: 'col-span-2',
+    tileClasses:
+      'border-amber-500 bg-amber-50 text-amber-900 dark:border-amber-400 dark:bg-amber-950/45 dark:text-amber-100',
+  },
+  {
+    packageId: 'pkg_1000',
+    price: 1000,
+    label: 'فئة 1000',
+    gridSpanClass: 'col-span-2',
+    tileClasses:
+      'border-rose-500 bg-rose-50 text-rose-900 dark:border-rose-400 dark:bg-rose-950/45 dark:text-rose-100',
+  },
+  {
+    packageId: 'pkg_2000',
+    price: 2000,
+    label: 'فئة 2000',
+    gridSpanClass: 'col-span-2',
+    tileClasses:
+      'border-teal-500 bg-teal-50 text-teal-900 dark:border-teal-400 dark:bg-teal-950/45 dark:text-teal-100',
+  },
+  {
+    packageId: 'pkg_2500',
+    price: 2500,
+    label: 'فئة 2500',
+    gridSpanClass: 'col-start-2 col-span-2',
+    tileClasses:
+      'border-orange-500 bg-orange-50 text-orange-900 dark:border-orange-400 dark:bg-orange-950/45 dark:text-orange-100',
+  },
+  {
+    packageId: 'pkg_3000',
+    price: 3000,
+    label: 'فئة 3000',
+    gridSpanClass: 'col-start-4 col-span-2',
+    tileClasses:
+      'border-indigo-500 bg-indigo-50 text-indigo-900 dark:border-indigo-400 dark:bg-indigo-950/45 dark:text-indigo-100',
+  },
+];
 
 function toLocalIsoDate(date: Date): string {
   const yyyy = date.getFullYear();
@@ -134,24 +157,9 @@ function toLocalIsoDate(date: Date): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-function toLocalIsoMonth(date: Date): string {
-  const yyyy = date.getFullYear();
-  const mm = String(date.getMonth() + 1).padStart(2, '0');
-  return `${yyyy}-${mm}`;
-}
-
-function getSaleTimestampMs(sale: SaleDoc): number {
-  const ts = sale.createdAt;
+function getTsMs(ts: unknown): number {
   if (!ts) return 0;
-  if (typeof ts.toMillis === 'function') return ts.toMillis();
-  if (typeof (ts as unknown as { seconds?: number }).seconds === 'number') {
-    return (ts as unknown as { seconds: number }).seconds * 1000;
-  }
-  return 0;
-}
-
-function getAnyTimestampMs(ts: unknown): number {
-  if (!ts) return 0;
+  if (typeof ts === 'number') return ts;
   if (typeof (ts as { toMillis?: () => number }).toMillis === 'function') {
     return (ts as { toMillis: () => number }).toMillis();
   }
@@ -161,22 +169,54 @@ function getAnyTimestampMs(ts: unknown): number {
   return 0;
 }
 
-function saleTypeLabelAr(type: SaleDoc['saleType']): string {
-  if (type === 'direct') return 'بيع مباشر';
-  if (type === 'electronic_wholesale') return 'جملة إلكترونية';
-  return 'فاتورة ورقية';
+function matchesPeriod(tsMs: number, period: PeriodFilter, specificDate: string): boolean {
+  if (period === 'all') return true;
+  if (tsMs <= 0) return false;
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (period === 'today') return tsMs >= startOfToday;
+  if (period === 'week') return tsMs >= startOfToday - 6 * 24 * 60 * 60 * 1000;
+  if (period === 'month') {
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    return tsMs >= startOfMonth;
+  }
+  if (period === 'date' && specificDate) {
+    return toLocalIsoDate(new Date(tsMs)) === specificDate;
+  }
+  return true;
 }
 
-function paymentMethodLabelAr(method: SaleDoc['paymentMethod']): string {
-  if (method === 'cash') return 'نقدي';
-  if (method === 'credit') return 'آجل';
-  return 'جزئي';
+function periodArabicLabel(period: PeriodFilter, specificDate: string): string {
+  if (period === 'today') return 'اليوم';
+  if (period === 'week') return 'آخر أسبوع';
+  if (period === 'month') return 'هذا الشهر';
+  if (period === 'date') return specificDate ? formatDateDDMMYYYY(new Date(`${specificDate}T12:00:00`)) : 'تاريخ محدد';
+  return 'كل الفترات';
 }
 
-function computeSaleNominalFaceValue(sale: SaleDoc): number {
+function resolveCardPkgId(card: Partial<CardDoc>): string {
+  const byId = canonicalPackageId(card.packageId || card.denomination || card.price);
+  return byId || 'pkg_100';
+}
+
+function isCardUnsoldAvailable(
+  card: Partial<CardDoc>,
+  pendingSoldIds: Set<string>,
+  lockedNumbers: Set<string>
+): boolean {
+  if (!card?.id) return false;
+  if (pendingSoldIds.has(card.id)) return false;
+  if (card.cardNumber && lockedNumbers.has(card.cardNumber)) return false;
+  const statusNorm = String(card.status ?? 'available').trim().toLowerCase();
+  if (EXCLUDED_UNSOLD_STATUSES.has(statusNorm)) return false;
+  return true;
+}
+
+function computeSaleNominalValue(sale: SaleDoc): number {
   if (sale.items && sale.items.length > 0) {
     const face = sale.items.reduce(
-      (sum, item) => sum + Number(item.price || 0) * Math.max(0, Number(item.quantity || 0) - Number(item.returned || 0)),
+      (sum, item) =>
+        sum + Number(item.price || 0) * Math.max(0, Number(item.quantity || 0) - Number(item.returned || 0)),
       0
     );
     if (face > 0) return face;
@@ -188,2806 +228,2162 @@ function computeSaleNominalFaceValue(sale: SaleDoc): number {
   return Number(sale.totalAmount || 0);
 }
 
-interface PersonPkgBreakdown {
-  pkgId: string;
-  price: number;
-  dataLabel: string;
-  received: number;
-  sold: number;
-  remaining: number;
-  returned: number;
-  value: number;
-}
-
-interface PersonInventoryEntry {
-  key: string;
-  uid?: string;
-  name: string;
-  phone: string;
+interface SellerCustomerSalesRow {
+  sellerId: string;
+  sellerName: string;
+  sellerPhone: string;
   roleLabel: string;
-  discountRate: number;
-  salesCount: number;
-  receivedCards: number;
-  soldCards: number;
-  remainingCards: number;
-  returnedCards: number;
-  totalAmount: number;
-  paidAmount: number;
-  remainingAmount: number;
-  byPackage: PersonPkgBreakdown[];
-}
-
-interface PersonSalesSummary {
-  key: string;
-  uid?: string;
-  name: string;
-  phone: string;
-  roleLabel: string;
-  discountRate: number;
-  commissionPercent: number;
   salesCount: number;
   cardsCount: number;
-  nominalTotal: number;
-  grossTotal: number;
-  commissionValue: number;
-  netTotal: number;
-  cashTotal: number;
-  creditTotal: number;
-  remainingTotal: number;
-  byPkgCounts: Array<{ pkgId: string; price: number; count: number }>;
-  salesList: SaleDoc[];
+  totalValue: number;
+  byDenom: Array<{ packageId: string; price: number; count: number; subtotal: number }>;
+  invoices: SaleDoc[];
 }
 
-interface AccountingRightsRow {
+interface TopupBatchRow {
+  id: string;
+  sourceKind: 'admin' | 'agent';
+  sourceLabel: string;
+  recipientId: string;
+  recipientName: string;
+  recipientPhone: string;
+  recipientRoleLabel: string;
+  cardKindLabel: string;
+  timestampMs: number;
+  totalCards: number;
+  totalAmount: number;
+  items: Array<{ packageId: string; price: number; quantity: number; subtotal: number }>;
+  notes?: string;
+}
+
+interface AccountingPersonRow {
   uid: string;
   name: string;
   phone: string;
-  role: 'agent' | 'client' | 'super_admin' | 'consumer';
   roleLabel: string;
-  status: string;
+  role: 'agent' | 'client' | 'super_admin';
   discountRate: number;
-  salesCount: number;
-  cardsCount: number;
-  returnedCards: number;
-  returnedValue: number;
-  nominalFaceValue: number;
-  totalBilled: number;
-  adminShare: number;
-  agentShare: number;
-  clientShare: number;
+  adminRight: number;
+  agentRight: number;
+  clientRight: number;
   paidAmount: number;
-  remainingDebt: number;
-  currentBalance: number;
+  debtAmount: number;
+  returnedAmount: number;
+  returnedCards: number;
+  totalCards: number;
+  profileRef?: UserProfile;
 }
 
+// ============================================================================
+// MEMOIZED ROW COMPONENTS (smooth scrolling on long lists)
+// ============================================================================
+const SellerSalesCard = React.memo<{
+  row: SellerCustomerSalesRow;
+  rank: number;
+  expanded: boolean;
+  hideNumbers: boolean;
+  onToggle: () => void;
+  onExportPdf: () => void;
+  onExportWa: () => void;
+}>(({ row, rank, expanded, hideNumbers, onToggle, onExportPdf, onExportWa }) => (
+  <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/65 dark:border-blue-500/40 shadow-sm overflow-hidden">
+    <div className="p-3.5 space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <div
+            className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-extrabold shrink-0 shadow-xs tabular-nums ${
+              rank === 1
+                ? 'bg-[#0F2147] text-white border-2 border-[#2563EB]'
+                : 'bg-blue-50 dark:bg-blue-950/60 text-[#0F2147] dark:text-blue-200 border border-blue-200 dark:border-blue-700'
+            }`}
+          >
+            {rank}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <h4 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                {row.sellerName}
+              </h4>
+              {rank === 1 && (
+                <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-extrabold">
+                  الأكثر مبيعاً
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400 truncate">
+              {row.roleLabel}
+              {row.sellerPhone ? ` • ${row.sellerPhone}` : ''} • {formatNumEn(row.salesCount)} عملية
+            </p>
+          </div>
+        </div>
+
+        <div className="text-left shrink-0 tabular-nums">
+          <div className="text-sm font-extrabold text-[#0F2147] dark:text-blue-300 whitespace-nowrap">
+            {formatCount(row.cardsCount, hideNumbers)} كرت
+          </div>
+          <div className="text-[11px] font-extrabold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+            {formatYER(row.totalValue, hideNumbers)}
+          </div>
+        </div>
+      </div>
+
+      {/* Western 0-9 Denomination Equations */}
+      {row.byDenom.length > 0 && (
+        <div className="rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 px-3 py-2 space-y-1">
+          {row.byDenom.map((d) => (
+            <div
+              key={d.packageId}
+              className="flex items-center justify-between gap-2 text-[11px] font-extrabold tabular-nums"
+            >
+              <span className="text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                فئة {formatNumEn(d.price)}
+              </span>
+              <span className="text-[#0F2147] dark:text-blue-200 whitespace-nowrap" dir="rtl">
+                {hideNumbers
+                  ? '••••'
+                  : `${formatNumEn(d.count)} كرت × ${formatNumEn(d.price)} = ${formatNumEn(d.subtotal)} ر.ي`}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Per-seller actions */}
+      <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+        <button
+          type="button"
+          onClick={onToggle}
+          className="h-9 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-[11px] font-extrabold flex items-center justify-center gap-1 whitespace-nowrap"
+        >
+          {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          <span>الفواتير ({formatNumEn(row.invoices.length)})</span>
+        </button>
+        <button
+          type="button"
+          onClick={onExportPdf}
+          className="h-9 rounded-xl bg-[#0F2147] hover:bg-[#163269] text-white text-[11px] font-extrabold flex items-center justify-center gap-1 whitespace-nowrap"
+        >
+          <FileDown className="w-3.5 h-3.5" />
+          <span>PDF</span>
+        </button>
+        <button
+          type="button"
+          onClick={onExportWa}
+          className="h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold flex items-center justify-center gap-1 whitespace-nowrap"
+        >
+          <Send className="w-3.5 h-3.5" />
+          <span>واتساب</span>
+        </button>
+      </div>
+    </div>
+
+    {expanded && (
+      <div className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/60 p-3 space-y-1.5 max-h-64 overflow-y-auto">
+        {row.invoices.slice(0, 40).map((inv) => (
+          <div
+            key={inv.id}
+            className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-2 flex items-center justify-between gap-2 text-[11px]"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="font-extrabold text-slate-900 dark:text-white truncate">
+                {inv.buyerName || 'زبون مباشر'}
+                {inv.buyerPhone ? ` (${inv.buyerPhone})` : ''}
+              </div>
+              <div className="text-[10px] font-bold text-slate-500 tabular-nums">
+                {formatDateTimeAr(inv.createdAt)} • {formatNumEn(inv.totalCards)} كرت
+              </div>
+            </div>
+            <div className="font-extrabold text-emerald-700 dark:text-emerald-400 shrink-0 whitespace-nowrap tabular-nums">
+              {formatYER(inv.totalAmount, hideNumbers)}
+            </div>
+          </div>
+        ))}
+      </div>
+    )}
+  </div>
+));
+SellerSalesCard.displayName = 'SellerSalesCard';
+
+const TopupBatchCard = React.memo<{
+  batch: TopupBatchRow;
+  hideNumbers: boolean;
+}>(({ batch, hideNumbers }) => (
+  <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/60 dark:border-blue-500/40 p-3.5 shadow-sm space-y-2.5">
+    <div className="flex items-start justify-between gap-2">
+      <div className="min-w-0 flex-1">
+        <h4 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+          {batch.recipientName}
+        </h4>
+        <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400 truncate mt-0.5">
+          {batch.recipientRoleLabel}
+          {batch.recipientPhone ? ` • ${batch.recipientPhone}` : ''}
+        </p>
+      </div>
+      <span
+        className={`shrink-0 px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold whitespace-nowrap ${
+          batch.sourceKind === 'admin'
+            ? 'bg-blue-50 text-[#0F2147] border border-blue-200 dark:bg-blue-950/60 dark:text-blue-200 dark:border-blue-700'
+            : 'bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-700'
+        }`}
+      >
+        {batch.sourceLabel}
+      </span>
+    </div>
+
+    <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 p-2 text-center">
+      <div>
+        <div className="text-[10px] font-bold text-slate-500">عدد الكروت</div>
+        <div className="text-xs font-extrabold text-[#0F2147] dark:text-blue-300 tabular-nums whitespace-nowrap">
+          {formatCount(batch.totalCards, hideNumbers)} كرت
+        </div>
+      </div>
+      <div>
+        <div className="text-[10px] font-bold text-slate-500">النوع</div>
+        <div className="text-xs font-extrabold text-slate-800 dark:text-slate-100 whitespace-nowrap">
+          {batch.cardKindLabel}
+        </div>
+      </div>
+      <div>
+        <div className="text-[10px] font-bold text-slate-500">الإجمالي</div>
+        <div className="text-xs font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+          {formatYER(batch.totalAmount, hideNumbers)}
+        </div>
+      </div>
+    </div>
+
+    {batch.items.length > 0 && (
+      <div className="flex flex-wrap gap-1.5">
+        {batch.items.map((it) => (
+          <span
+            key={`${batch.id}_${it.packageId}`}
+            className="px-2 py-0.5 rounded-lg bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-[11px] font-extrabold text-[#0F2147] dark:text-blue-200 tabular-nums whitespace-nowrap"
+          >
+            فئة {formatNumEn(it.price)}: {formatNumEn(it.quantity)} كرت
+          </span>
+        ))}
+      </div>
+    )}
+
+    <div className="flex items-center justify-between gap-2 text-[10.5px] font-bold text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-100 dark:border-slate-800 tabular-nums">
+      <span>{formatDateTimeAr(batch.timestampMs)}</span>
+      {batch.notes && <span className="truncate max-w-[55%]">{batch.notes}</span>}
+    </div>
+  </div>
+));
+TopupBatchCard.displayName = 'TopupBatchCard';
+
+const AccountingPersonCard = React.memo<{
+  row: AccountingPersonRow;
+  hideNumbers: boolean;
+  onExportPdf: () => void;
+  onExportWa: () => void;
+  onOpenAudit?: () => void;
+}>(({ row, hideNumbers, onExportPdf, onExportWa, onOpenAudit }) => (
+  <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/65 dark:border-blue-500/40 p-3.5 shadow-sm space-y-2.5 overflow-hidden">
+    <div className="flex items-center justify-between gap-2">
+      <div className="min-w-0 flex-1">
+        <h4 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+          {row.name}
+        </h4>
+        <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400 truncate">
+          {row.roleLabel} • نسبة {formatNumEn(row.discountRate)}%
+          {row.phone ? ` • ${row.phone}` : ''}
+        </p>
+      </div>
+      <span className="shrink-0 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-700 text-[11px] font-extrabold text-[#0F2147] dark:text-blue-200 tabular-nums whitespace-nowrap">
+        {formatCount(row.totalCards, hideNumbers)} كرت
+      </span>
+    </div>
+
+    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-center">
+      <div className="rounded-xl bg-blue-50/70 dark:bg-blue-950/35 border border-blue-200/80 dark:border-blue-800 p-2">
+        <div className="text-[10px] font-bold text-slate-600 dark:text-slate-300">حق الإدارة</div>
+        <div className="text-xs font-extrabold text-[#0F2147] dark:text-blue-200 tabular-nums whitespace-nowrap mt-0.5">
+          {formatYER(row.adminRight, hideNumbers)}
+        </div>
+      </div>
+      <div className="rounded-xl bg-indigo-50/70 dark:bg-indigo-950/35 border border-indigo-200/80 dark:border-indigo-800 p-2">
+        <div className="text-[10px] font-bold text-slate-600 dark:text-slate-300">حق الوكيل</div>
+        <div className="text-xs font-extrabold text-indigo-800 dark:text-indigo-200 tabular-nums whitespace-nowrap mt-0.5">
+          {formatYER(row.agentRight, hideNumbers)}
+        </div>
+      </div>
+      <div className="rounded-xl bg-sky-50/70 dark:bg-sky-950/35 border border-sky-200/80 dark:border-sky-800 p-2">
+        <div className="text-[10px] font-bold text-slate-600 dark:text-slate-300">حق العميل</div>
+        <div className="text-xs font-extrabold text-sky-800 dark:text-sky-200 tabular-nums whitespace-nowrap mt-0.5">
+          {formatYER(row.clientRight, hideNumbers)}
+        </div>
+      </div>
+      <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/35 border border-emerald-200/80 dark:border-emerald-800 p-2">
+        <div className="text-[10px] font-bold text-slate-600 dark:text-slate-300">المدفوع</div>
+        <div className="text-xs font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums whitespace-nowrap mt-0.5">
+          {formatYER(row.paidAmount, hideNumbers)}
+        </div>
+      </div>
+      <div className="rounded-xl bg-red-50/70 dark:bg-red-950/35 border border-red-200/80 dark:border-red-800 p-2">
+        <div className="text-[10px] font-bold text-slate-600 dark:text-slate-300">المتبقي / الديون</div>
+        <div className="text-xs font-extrabold text-red-700 dark:text-red-300 tabular-nums whitespace-nowrap mt-0.5">
+          {formatYER(row.debtAmount, hideNumbers)}
+        </div>
+      </div>
+      <div className="rounded-xl bg-slate-100/90 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-2">
+        <div className="text-[10px] font-bold text-slate-600 dark:text-slate-300">المرتجع</div>
+        <div className="text-xs font-extrabold text-slate-800 dark:text-slate-200 tabular-nums whitespace-nowrap mt-0.5">
+          {formatYER(row.returnedAmount, hideNumbers)}
+        </div>
+      </div>
+    </div>
+
+    <div className={`grid gap-1.5 pt-0.5 ${onOpenAudit ? 'grid-cols-3' : 'grid-cols-2'}`}>
+      <button
+        type="button"
+        onClick={onExportPdf}
+        className="h-9 rounded-xl bg-[#0F2147] hover:bg-[#163269] text-white text-[11px] font-extrabold flex items-center justify-center gap-1 whitespace-nowrap"
+      >
+        <FileDown className="w-3.5 h-3.5" />
+        <span>كشف PDF</span>
+      </button>
+      <button
+        type="button"
+        onClick={onExportWa}
+        className="h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold flex items-center justify-center gap-1 whitespace-nowrap"
+      >
+        <Send className="w-3.5 h-3.5" />
+        <span>واتساب</span>
+      </button>
+      {onOpenAudit && (
+        <button
+          type="button"
+          onClick={onOpenAudit}
+          className="h-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-[#1D4ED8]/60 text-[#0F2147] dark:text-blue-200 text-[11px] font-extrabold flex items-center justify-center gap-1 whitespace-nowrap"
+        >
+          <UserCheck className="w-3.5 h-3.5" />
+          <span>جرد الكروت</span>
+        </button>
+      )}
+    </div>
+  </div>
+));
+AccountingPersonCard.displayName = 'AccountingPersonCard';
+
+// ============================================================================
+// MAIN REPORTS CENTER SCREEN (4 Completely Independent Tabs, Zero Duplication)
+// ============================================================================
 export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({ hideNumbers }) => {
   const {
     profile,
-    packages,
     sales,
-    customers,
-    ledgerEntries,
     topupRequests,
     managedUsers,
-    appSettings,
+    personalStockSplit,
+    isOnline,
     isRefreshingInventory,
     refreshMyInventory,
+    appSettings,
   } = useFirebase();
   const { notifySuccess, notifyError } = useFeedback();
 
   const isAdmin = profile?.role === 'super_admin';
   const isAgent = profile?.role === 'agent';
-  const displayPackages = packages.length > 0 ? packages : (EXCLUSIVE_PACKAGES as PackageDoc[]);
+  const isClient = profile?.role === 'client';
 
-  const [activeReportId, setActiveReportId] = useState<ReportId | null>(null);
+  // Active tab state
+  const [activeTab, setActiveTab] = useState<ReportTabId>('customer_sales');
+
+  // Shared export / modal state
   const [exportPreview, setExportPreview] = useState<ExportShareResult | null>(null);
-  const [exportingKind, setExportingKind] = useState<string | null>(null);
+  const [auditModalUser, setAuditModalUser] = useState<UserProfile | null>(null);
 
-  // Unified persistent Agent/Client selector across all 4 reports
-  const [selectedEntityUid, setSelectedEntityUid] = useState<string>('all');
-  const [search, setSearch] = useState('');
-  const debouncedSearch = useDebounce(search, 180);
-  const [visibleRowsCount, setVisibleRowsCount] = useState(PAGE_SIZE);
+  // Tab 1: Customer Sales state (defaults to 'today'!)
+  const [salesPeriod, setSalesPeriod] = useState<PeriodFilter>('today');
+  const [salesSpecificDate, setSalesSpecificDate] = useState<string>(() => toLocalIsoDate(new Date()));
+  const [salesSearch, setSalesSearch] = useState('');
+  const debouncedSalesSearch = useDebounce(salesSearch, 180);
+  const [salesSelectedPerson, setSalesSelectedPerson] = useState<string>('all');
+  const [expandedSellerId, setExpandedSellerId] = useState<string | null>(null);
+  const [salesVisibleLimit, setSalesVisibleLimit] = useState(PAGE_SIZE);
 
-  // Report 1 state (All / Daily / Monthly Inventory — default 'all' for instant real data)
-  const [invGranularity, setInvGranularity] = useState<InventoryGranularity>('all');
-  const [selectedDayIso, setSelectedDayIso] = useState<string>(() => toLocalIsoDate(new Date()));
-  const [selectedMonthIso, setSelectedMonthIso] = useState<string>(() => toLocalIsoMonth(new Date()));
-  const [expandedInvPersonKey, setExpandedInvPersonKey] = useState<string | null>(null);
+  // Tab 2: Live Available Stock state
+  const [stockRoleScope, setStockRoleScope] = useState<StockRoleScope>('all');
+  const [stockSelectedPerson, setStockSelectedPerson] = useState<string>('all');
+  const [stockSearch, setStockSearch] = useState('');
+  const debouncedStockSearch = useDebounce(stockSearch, 180);
+  const [reconciliationOpen, setReconciliationOpen] = useState(false);
+  const [liveCards, setLiveCards] = useState<CardDoc[]>([]);
+  const [liveCardsReady, setLiveCardsReady] = useState(false);
+  const [stockRefreshNonce, setStockRefreshNonce] = useState(0);
 
-  // Report 2 state (All / Today / Week / Month Sales — default 'all' for instant real data)
-  const [salesPeriod, setSalesPeriod] = useState<SalesPeriodTab>('all');
-  const [customFromDate, setCustomFromDate] = useState('');
-  const [customToDate, setCustomToDate] = useState('');
-  const [focusedSalesPersonKey, setFocusedSalesPersonKey] = useState<string | null>(null);
+  // Tab 3: Topup History state
+  const [topupPeriod, setTopupPeriod] = useState<PeriodFilter>('all');
+  const [topupSpecificDate, setTopupSpecificDate] = useState<string>(() => toLocalIsoDate(new Date()));
+  const [topupSourceFilter, setTopupSourceFilter] = useState<TopupSourceFilter>('all');
+  const [topupSearch, setTopupSearch] = useState('');
+  const debouncedTopupSearch = useDebounce(topupSearch, 180);
+  const [topupVisibleLimit, setTopupVisibleLimit] = useState(PAGE_SIZE);
 
-  // On-demand toggles for compact calendar & search controls (hidden until tapped)
-  const [showDatePicker, setShowDatePicker] = useState(false);
-  const [showSearchInput, setShowSearchInput] = useState(false);
+  // Tab 4: Accounting & Debts state
+  const [accPeriod, setAccPeriod] = useState<PeriodFilter>('all');
+  const [accSpecificDate, setAccSpecificDate] = useState<string>(() => toLocalIsoDate(new Date()));
+  const [accSearch, setAccSearch] = useState('');
+  const debouncedAccSearch = useDebounce(accSearch, 180);
+  const [accVisibleLimit, setAccVisibleLimit] = useState(PAGE_SIZE);
 
-  // Report 3 state (Entity Detail)
-  const [activityFilter, setActivityFilter] = useState<ActivityFilterType>('all');
-  const [detailActivityVisible, setDetailActivityVisible] = useState(PAGE_SIZE);
+  // Reset pagination when filters change
+  useEffect(() => {
+    setSalesVisibleLimit(PAGE_SIZE);
+  }, [salesPeriod, salesSpecificDate, debouncedSalesSearch, salesSelectedPerson]);
 
-  // All selectable accounts (agents & clients)
-  const selectableAccounts = useMemo(() => {
-    if (!isAdmin && !isAgent) return [] as UserProfile[];
-    return (managedUsers || [])
-      .filter((u) => u.role === 'agent' || u.role === 'client')
-      .sort((a, b) => {
-        if (a.role !== b.role) return a.role === 'agent' ? -1 : 1;
-        return a.name.localeCompare(b.name, 'ar');
-      });
-  }, [isAdmin, isAgent, managedUsers]);
+  useEffect(() => {
+    setTopupVisibleLimit(PAGE_SIZE);
+  }, [topupPeriod, topupSpecificDate, topupSourceFilter, debouncedTopupSearch]);
+
+  useEffect(() => {
+    setAccVisibleLimit(PAGE_SIZE);
+  }, [accPeriod, accSpecificDate, debouncedAccSearch]);
+
+  // Role-scoped directory of visible users
+  const scopedUsers = useMemo<UserProfile[]>(() => {
+    if (!profile) return [];
+    if (isAdmin) return managedUsers;
+    if (isAgent) {
+      return managedUsers.filter(
+        (u) =>
+          u.uid === profile.uid ||
+          u.parentAgentId === profile.uid ||
+          u.agentId === profile.uid
+      );
+    }
+    return [profile];
+  }, [isAdmin, isAgent, managedUsers, profile]);
 
   const usersByUid = useMemo(() => {
     const map = new Map<string, UserProfile>();
     if (profile) map.set(profile.uid, profile);
-    (managedUsers || []).forEach((u) => {
+    for (const u of scopedUsers) {
       map.set(u.uid, u);
       if (u.linkedSourceId) map.set(u.linkedSourceId, u);
-    });
+    }
     return map;
-  }, [managedUsers, profile]);
+  }, [profile, scopedUsers]);
 
-  const selectedAccount = useMemo<UserProfile | null>(
-    () =>
-      selectedEntityUid !== 'all'
-        ? selectableAccounts.find((u) => u.uid === selectedEntityUid) || null
-        : null,
-    [selectableAccounts, selectedEntityUid]
-  );
+  const agentLinkedClientIds = useMemo(() => {
+    if (!isAgent || !profile) return new Set<string>();
+    const ids = new Set<string>();
+    for (const u of scopedUsers) {
+      if (u.uid !== profile.uid && (u.parentAgentId === profile.uid || u.agentId === profile.uid)) {
+        ids.add(u.uid);
+        if (u.linkedSourceId) ids.add(u.linkedSourceId);
+      }
+    }
+    return ids;
+  }, [isAgent, profile, scopedUsers]);
 
-  // Reset pagination & person drilldown whenever filters change
+  // ===========================================================================
+  // LIVE FIRESTORE onSnapshot SUBSCRIPTION FOR TAB 2 («المخزون المتوفر»)
+  // ===========================================================================
   useEffect(() => {
-    setVisibleRowsCount(PAGE_SIZE);
-    setDetailActivityVisible(PAGE_SIZE);
-    setFocusedSalesPersonKey(null);
+    if (activeTab !== 'available_stock' || !profile) return;
+    if (!isOnline) {
+      setLiveCardsReady(true);
+      return;
+    }
+
+    const unsubs: Array<() => void> = [];
+    const buckets = new Map<string, Map<string, CardDoc>>();
+
+    const flushBuckets = () => {
+      const merged = new Map<string, CardDoc>();
+      for (const b of buckets.values()) {
+        for (const [id, docData] of b.entries()) {
+          merged.set(id, docData);
+        }
+      }
+      setLiveCards(Array.from(merged.values()));
+      setLiveCardsReady(true);
+    };
+
+    const subscribeQuery = (bucketKey: string, qRef: ReturnType<typeof query>) => {
+      const unsub = onSnapshot(
+        qRef,
+        (snap) => {
+          const map = new Map<string, CardDoc>();
+          snap.forEach((docSnap) => {
+            map.set(docSnap.id, { ...(docSnap.data() as CardDoc), id: docSnap.id });
+          });
+          buckets.set(bucketKey, map);
+          flushBuckets();
+        },
+        () => {
+          setLiveCardsReady(true);
+        }
+      );
+      unsubs.push(unsub);
+    };
+
+    if (isAdmin) {
+      subscribeQuery('admin_all', query(collection(db, 'cards'), limit(5000)));
+    } else if (isAgent) {
+      subscribeQuery(
+        'agent_own',
+        query(collection(db, 'cards'), where('ownerId', '==', profile.uid), limit(3000))
+      );
+      subscribeQuery(
+        'agent_prev',
+        query(collection(db, 'cards'), where('previousOwnerId', '==', profile.uid), limit(3000))
+      );
+      subscribeQuery(
+        'agent_linked',
+        query(collection(db, 'cards'), where('agentId', '==', profile.uid), limit(3000))
+      );
+    } else {
+      subscribeQuery(
+        'client_own',
+        query(collection(db, 'cards'), where('ownerId', '==', profile.uid), limit(2500))
+      );
+    }
+
+    return () => {
+      unsubs.forEach((u) => {
+        try {
+          u();
+        } catch {
+          // ignore
+        }
+      });
+    };
+  }, [activeTab, isAdmin, isAgent, isOnline, profile, stockRefreshNonce]);
+
+  // ===========================================================================
+  // TAB 1 DATA: «مبيعات الزبائن» (Consumer Sales Only — excludes wholesale!)
+  // ===========================================================================
+  const customerSalesData = useMemo(() => {
+    const qNorm = normalizeDigits(debouncedSalesSearch).trim().toLowerCase();
+
+    // Consumer direct sales strictly scoped by role
+    const directSales = sales.filter((s) => {
+      if (s.saleType !== 'direct') return false;
+      if (s.status === 'cancelled' || s.status === 'returned') return false;
+      const ts = getTsMs(s.createdAt);
+      if (!matchesPeriod(ts, salesPeriod, salesSpecificDate)) return false;
+
+      if (isClient && profile && s.sellerId !== profile.uid) return false;
+      if (isAgent && profile) {
+        if (s.sellerId !== profile.uid && !agentLinkedClientIds.has(s.sellerId)) {
+          return false;
+        }
+      }
+      if (salesSelectedPerson !== 'all' && s.sellerId !== salesSelectedPerson) return false;
+
+      if (qNorm) {
+        const sellerUser = usersByUid.get(s.sellerId);
+        const hay = `${sellerUser?.name || ''} ${sellerUser?.phone || ''} ${s.buyerName || ''} ${s.buyerPhone || ''} ${s.invoiceNumber || ''}`.toLowerCase();
+        if (!hay.includes(qNorm)) return false;
+      }
+      return true;
+    });
+
+    const sellerMap = new Map<string, SellerCustomerSalesRow>();
+
+    for (const sale of directSales) {
+      const sid = sale.sellerId || 'unknown';
+      const sellerUser = usersByUid.get(sid);
+      const isSelfAdmin = sid === profile?.uid && isAdmin;
+      const sellerName =
+        sellerUser?.name ||
+        (isSelfAdmin ? SUPER_ADMIN_CONFIG.name : sid === 'super_admin' ? SUPER_ADMIN_CONFIG.name : 'بائع');
+      const sellerPhone = sellerUser?.phone || '';
+      const roleLabel = sellerUser
+        ? getRoleArabicLabel(sellerUser.role)
+        : isSelfAdmin
+          ? 'المدير العام'
+          : 'بائع';
+
+      let row = sellerMap.get(sid);
+      if (!row) {
+        row = {
+          sellerId: sid,
+          sellerName,
+          sellerPhone,
+          roleLabel,
+          salesCount: 0,
+          cardsCount: 0,
+          totalValue: 0,
+          byDenom: [],
+          invoices: [],
+        };
+        sellerMap.set(sid, row);
+      }
+
+      const returnedCards = Number(sale.returnedCards || 0);
+      const netCards = Math.max(0, Number(sale.totalCards || 0) - returnedCards);
+      row.salesCount += 1;
+      row.cardsCount += netCards;
+      row.totalValue += Number(sale.totalAmount || 0);
+      row.invoices.push(sale);
+
+      if (sale.items && sale.items.length > 0) {
+        for (const item of sale.items) {
+          const pkgId = canonicalPackageId(item.packageId || item.price);
+          const qty = Math.max(0, Number(item.quantity || 0) - Number(item.returned || 0));
+          if (qty <= 0) continue;
+          const unitPrice = Number(item.price || item.unitPrice || 0);
+          let denom = row.byDenom.find((d) => d.packageId === pkgId);
+          if (!denom) {
+            denom = { packageId: pkgId, price: unitPrice, count: 0, subtotal: 0 };
+            row.byDenom.push(denom);
+          }
+          denom.count += qty;
+          denom.subtotal += qty * unitPrice;
+        }
+      } else if (netCards > 0) {
+        const unit = netCards > 0 ? Math.round(Number(sale.totalAmount || 0) / netCards) : 0;
+        const pkgId = canonicalPackageId(unit) || `pkg_${unit}`;
+        let denom = row.byDenom.find((d) => d.packageId === pkgId);
+        if (!denom) {
+          denom = { packageId: pkgId, price: unit, count: 0, subtotal: 0 };
+          row.byDenom.push(denom);
+        }
+        denom.count += netCards;
+        denom.subtotal += Number(sale.totalAmount || 0);
+      }
+    }
+
+    const ranked = Array.from(sellerMap.values())
+      .map((r) => ({
+        ...r,
+        byDenom: r.byDenom.sort((a, b) => a.price - b.price),
+        invoices: r.invoices.sort((a, b) => getTsMs(b.createdAt) - getTsMs(a.createdAt)),
+      }))
+      .sort((a, b) => b.cardsCount - a.cardsCount || b.totalValue - a.totalValue);
+
+    const totalCards = ranked.reduce((s, r) => s + r.cardsCount, 0);
+    const totalValue = ranked.reduce((s, r) => s + r.totalValue, 0);
+    const totalInvoices = ranked.reduce((s, r) => s + r.salesCount, 0);
+    const topSeller = ranked.length > 0 ? ranked[0] : null;
+
+    return { ranked, totalCards, totalValue, totalInvoices, topSeller };
   }, [
-    activeReportId,
-    selectedEntityUid,
-    debouncedSearch,
-    invGranularity,
-    selectedDayIso,
-    selectedMonthIso,
+    agentLinkedClientIds,
+    debouncedSalesSearch,
+    isAdmin,
+    isAgent,
+    isClient,
+    profile,
+    sales,
     salesPeriod,
-    customFromDate,
-    customToDate,
+    salesSelectedPerson,
+    salesSpecificDate,
+    usersByUid,
   ]);
 
-  const matchesSelectedEntity = (sale: SaleDoc, account: UserProfile | null): boolean => {
-    if (!account) return true;
-    const ids = new Set<string>([account.uid]);
-    if (account.linkedSourceId) ids.add(account.linkedSourceId);
-    if (sale.sellerId && ids.has(sale.sellerId)) return true;
-    if (sale.buyerId && ids.has(sale.buyerId)) return true;
-    const accPhone = normalizeDigits(account.phone || '').replace(/\D/g, '');
-    const salePhone = normalizeDigits(sale.buyerPhone || '').replace(/\D/g, '');
-    if (accPhone && salePhone && salePhone.includes(accPhone)) return true;
-    if (
-      account.name &&
-      sale.buyerName &&
-      sale.buyerName.trim().toLowerCase() === account.name.trim().toLowerCase()
-    ) {
+  // ===========================================================================
+  // TAB 2 DATA: «المخزون المتوفر» (Live onSnapshot + 3+3+2 + Reconciliation)
+  // ===========================================================================
+  const stockPersonOptions = useMemo(() => {
+    if (isClient || !profile) return [];
+    const q = normalizeDigits(debouncedStockSearch).trim().toLowerCase();
+    return scopedUsers.filter((u) => {
+      if (isAdmin) {
+        if (stockRoleScope === 'agents' && u.role !== 'agent') return false;
+        if (stockRoleScope === 'clients' && u.role !== 'client') return false;
+      } else if (isAgent) {
+        if (u.uid === profile.uid) return false;
+        if (u.parentAgentId !== profile.uid && u.agentId !== profile.uid) return false;
+      }
+      if (q) {
+        const hay = `${u.name || ''} ${u.phone || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
+    });
+  }, [debouncedStockSearch, isAdmin, isAgent, isClient, profile, scopedUsers, stockRoleScope]);
+
+  const availableStockData = useMemo(() => {
+    const electronicByPkg: Record<string, number> = {};
+    const paperByPkg: Record<string, number> = {};
+    for (const p of EXCLUSIVE_PACKAGES) {
+      electronicByPkg[p.id] = 0;
+      paperByPkg[p.id] = 0;
     }
-    return false;
-  };
 
-  const validSales = useMemo(() => {
-    return (sales || []).filter((s) => s.status !== 'cancelled');
-  }, [sales]);
+    // Client or offline self-view: direct ultra-accurate fallback from personalStockSplit
+    const useSelfPersonalSplit =
+      (isClient || (!isOnline && (!isAdmin || stockSelectedPerson === 'all'))) &&
+      stockSelectedPerson === 'all' &&
+      !isAdmin;
 
-  const entityScopedSales = useMemo(() => {
-    return validSales.filter((s) => matchesSelectedEntity(s, selectedAccount));
-  }, [validSales, selectedAccount]);
-
-  const formatMoney = (amount: number) => (hideNumbers ? '••••' : formatYER(amount));
-  const formatNum = (n: number) => (hideNumbers ? '••' : formatCount(n));
-
-  // =========================================================================
-  // REPORT 1 DATA: الجرد اليومي والشهري (الباقات الثماني + كل شخص على حدة)
-  // =========================================================================
-  const inventoryData = useMemo(() => {
-    const startMs =
-      invGranularity === 'all'
-        ? 0
-        : invGranularity === 'daily'
-          ? new Date(`${selectedDayIso}T00:00:00`).getTime()
-          : new Date(`${selectedMonthIso}-01T00:00:00`).getTime();
-
-    const endMs = (() => {
-      if (invGranularity === 'all') return Infinity;
-      if (invGranularity === 'daily') {
-        return new Date(`${selectedDayIso}T23:59:59.999`).getTime();
+    if (isClient || (useSelfPersonalSplit && liveCards.length === 0)) {
+      let totalElectronic = 0;
+      let totalPaper = 0;
+      for (const p of EXCLUSIVE_PACKAGES) {
+        const eCount = Math.max(0, Number(personalStockSplit.electronicByPkg[p.id] ?? 0));
+        const pCount = Math.max(0, Number(personalStockSplit.paperByPkg[p.id] ?? 0));
+        electronicByPkg[p.id] = eCount;
+        paperByPkg[p.id] = pCount;
+        totalElectronic += eCount;
+        totalPaper += pCount;
       }
-      const [yStr, mStr] = selectedMonthIso.split('-');
-      const year = Number(yStr) || new Date().getFullYear();
-      const month = Number(mStr) || new Date().getMonth() + 1;
-      return new Date(year, month, 0, 23, 59, 59, 999).getTime();
-    })();
+      const grandTotal = totalElectronic + totalPaper;
+      const mySold = sales
+        .filter((s) => s.sellerId === profile?.uid && s.status !== 'cancelled')
+        .reduce((acc, s) => acc + Math.max(0, Number(s.totalCards || 0) - Number(s.returnedCards || 0)), 0);
+      const myReturned = sales
+        .filter((s) => s.sellerId === profile?.uid)
+        .reduce((acc, s) => acc + Number(s.returnedCards || 0), 0);
+      const totalReceived = grandTotal + mySold + myReturned;
+      return {
+        electronicByPkg,
+        paperByPkg,
+        totalElectronic,
+        totalPaper,
+        grandTotal,
+        reconciliation: {
+          received: totalReceived,
+          sold: mySold,
+          remaining: grandTotal,
+          recalledOrReturned: myReturned,
+          isBalanced: totalReceived === mySold + grandTotal + myReturned,
+        },
+      };
+    }
 
-    const q = debouncedSearch.trim().toLowerCase();
-    const periodSales = entityScopedSales.filter((sale) => {
-      const ms = getSaleTimestampMs(sale);
-      if (invGranularity !== 'all' && (ms < startMs || ms > endMs)) return false;
-      if (!q) return true;
-      return (
-        (sale.buyerName || '').toLowerCase().includes(q) ||
-        (sale.buyerPhone || '').includes(q) ||
-        (sale.invoiceNumber || '').toLowerCase().includes(q)
-      );
+    const pendingSoldIds = getPendingSoldCardIds();
+    const lockedNumbers = getLocallyLockedCards();
+    const qNorm = normalizeDigits(debouncedStockSearch).trim().toLowerCase();
+
+    const matchesSelectedOwner = (card: CardDoc): boolean => {
+      const ownerId = card.ownerId || '';
+      const ownerProfile = usersByUid.get(ownerId);
+
+      if (isAdmin) {
+        if (stockSelectedPerson !== 'all') {
+          if (stockSelectedPerson === 'admin_vault') {
+            return ownerId === profile?.uid || ownerId === 'super_admin' || ownerId === 'admin' || !ownerId;
+          }
+          return ownerId === stockSelectedPerson || (ownerProfile?.uid === stockSelectedPerson);
+        }
+        if (stockRoleScope === 'agents') {
+          return ownerProfile?.role === 'agent' || card.ownerRole === 'agent';
+        }
+        if (stockRoleScope === 'clients') {
+          return ownerProfile?.role === 'client' || card.ownerRole === 'client';
+        }
+        if (qNorm) {
+          const hay = `${ownerProfile?.name || card.ownerName || ''} ${ownerProfile?.phone || card.ownerPhone || ''}`.toLowerCase();
+          return hay.includes(qNorm);
+        }
+        return true;
+      }
+
+      if (isAgent && profile) {
+        if (stockSelectedPerson === 'my_stock') {
+          return ownerId === profile.uid;
+        }
+        if (stockSelectedPerson === 'all_clients') {
+          return agentLinkedClientIds.has(ownerId) || card.agentId === profile.uid || card.previousOwnerId === profile.uid
+            ? ownerId !== profile.uid
+            : false;
+        }
+        if (stockSelectedPerson !== 'all') {
+          return ownerId === stockSelectedPerson || ownerProfile?.uid === stockSelectedPerson;
+        }
+        // Default 'all' for agent: own stock + all linked clients' stock
+        return (
+          ownerId === profile.uid ||
+          agentLinkedClientIds.has(ownerId) ||
+          card.agentId === profile.uid ||
+          card.previousOwnerId === profile.uid
+        );
+      }
+
+      return ownerId === profile?.uid;
+    };
+
+    let totalElectronic = 0;
+    let totalPaper = 0;
+    let soldCount = 0;
+    let recalledCount = 0;
+
+    for (const card of liveCards) {
+      if (!matchesSelectedOwner(card)) continue;
+      const st = String(card.status || 'available').trim().toLowerCase();
+      if (st === 'sold' || pendingSoldIds.has(card.id) || (card.cardNumber && lockedNumbers.has(card.cardNumber))) {
+        soldCount += 1;
+        continue;
+      }
+      if (st === 'returned' || st === 'recalled') {
+        recalledCount += 1;
+        continue;
+      }
+      if (!isCardUnsoldAvailable(card, pendingSoldIds, lockedNumbers)) continue;
+
+      const pkgId = resolveCardPkgId(card);
+      const kind = resolveCardKind(card);
+      if (kind === 'paper') {
+        paperByPkg[pkgId] = (paperByPkg[pkgId] || 0) + 1;
+        totalPaper += 1;
+      } else {
+        electronicByPkg[pkgId] = (electronicByPkg[pkgId] || 0) + 1;
+        totalElectronic += 1;
+      }
+    }
+
+    const grandTotal = totalElectronic + totalPaper;
+    const totalReceived = grandTotal + soldCount + recalledCount;
+
+    return {
+      electronicByPkg,
+      paperByPkg,
+      totalElectronic,
+      totalPaper,
+      grandTotal,
+      reconciliation: {
+        received: totalReceived,
+        sold: soldCount,
+        remaining: grandTotal,
+        recalledOrReturned: recalledCount,
+        isBalanced: totalReceived === soldCount + grandTotal + recalledCount,
+      },
+    };
+  }, [
+    agentLinkedClientIds,
+    debouncedStockSearch,
+    isAdmin,
+    isAgent,
+    isClient,
+    isOnline,
+    liveCards,
+    personalStockSplit,
+    profile,
+    sales,
+    stockRoleScope,
+    stockSelectedPerson,
+    usersByUid,
+  ]);
+
+  // ===========================================================================
+  // TAB 3 DATA: «سجل التغذيات» (Approved Topups + Wholesale Batches)
+  // ===========================================================================
+  const topupHistoryData = useMemo(() => {
+    const batches: TopupBatchRow[] = [];
+    const seenSignatures = new Set<string>();
+
+    // 1. Approved topup requests (authoritative source of feeding batches)
+    for (const req of topupRequests) {
+      if (req.status !== 'approved') continue;
+      if (isClient && profile && req.requesterId !== profile.uid) continue;
+      if (isAgent && profile) {
+        const belongsToAgent =
+          req.requesterId === profile.uid ||
+          req.targetId === profile.uid ||
+          req.targetAgentId === profile.uid ||
+          req.processedBy === profile.uid ||
+          agentLinkedClientIds.has(req.requesterId);
+        if (!belongsToAgent) continue;
+      }
+
+      const tsMs = getTsMs(req.processedAt) || getTsMs(req.updatedAt) || getTsMs(req.createdAt);
+      const isFromAgent =
+        req.processedByRole === 'agent' ||
+        (req.targetRole === 'agent' && req.processedByRole !== 'super_admin');
+      const sourceKind: 'admin' | 'agent' = isFromAgent ? 'agent' : 'admin';
+      const sourceLabel = isFromAgent
+        ? `من الوكيل: ${req.processedByName || req.targetName || 'الوكيل'}`
+        : 'من الإدارة العامة';
+
+      const items = (req.items || []).map((it) => ({
+        packageId: canonicalPackageId(it.packageId || it.price),
+        price: Number(it.price || 0),
+        quantity: Number(it.quantity || 0),
+        subtotal: Number(it.unitPrice || it.price || 0) * Number(it.quantity || 0),
+      }));
+
+      const minuteBucket = Math.floor(tsMs / 60000);
+      seenSignatures.add(`${req.requesterId}_${req.totalCards}_${minuteBucket}`);
+
+      batches.push({
+        id: `topup_${req.id}`,
+        sourceKind,
+        sourceLabel,
+        recipientId: req.requesterId,
+        recipientName: req.requesterName || 'مستفيد',
+        recipientPhone: req.requesterPhone || '',
+        recipientRoleLabel: getRoleArabicLabel(req.requesterRole),
+        cardKindLabel: 'إلكتروني',
+        timestampMs: tsMs,
+        totalCards: Number(req.transferredCount || req.totalCards || 0),
+        totalAmount: Number(req.totalAmount || 0),
+        items,
+        notes: req.notes,
+      });
+    }
+
+    // 2. Wholesale electronic & paper invoices (feeding deliveries outside topupRequests)
+    for (const sale of sales) {
+      if (sale.saleType !== 'electronic_wholesale' && sale.saleType !== 'paper_invoice') continue;
+      if (sale.status === 'cancelled') continue;
+      if (isClient && profile && sale.buyerId !== profile.uid) continue;
+      if (isAgent && profile) {
+        const belongsToAgent =
+          sale.sellerId === profile.uid ||
+          sale.buyerId === profile.uid ||
+          (sale.buyerId ? agentLinkedClientIds.has(sale.buyerId) : false);
+        if (!belongsToAgent) continue;
+      }
+
+      const tsMs = getTsMs(sale.createdAt);
+      const minuteBucket = Math.floor(tsMs / 60000);
+      const sig = `${sale.buyerId || sale.buyerName}_${sale.totalCards}_${minuteBucket}`;
+      if (seenSignatures.has(sig)) continue;
+
+      const sellerUser = usersByUid.get(sale.sellerId);
+      const isFromAgent = sellerUser?.role === 'agent';
+      const sourceKind: 'admin' | 'agent' = isFromAgent ? 'agent' : 'admin';
+      const sourceLabel = isFromAgent
+        ? `من الوكيل: ${sellerUser?.name || 'الوكيل'}`
+        : 'من الإدارة العامة';
+
+      const items = (sale.items || []).map((it) => ({
+        packageId: canonicalPackageId(it.packageId || it.price),
+        price: Number(it.price || 0),
+        quantity: Number(it.quantity || 0),
+        subtotal: Number(it.unitPrice || it.price || 0) * Number(it.quantity || 0),
+      }));
+
+      batches.push({
+        id: `wholesale_${sale.id}`,
+        sourceKind,
+        sourceLabel,
+        recipientId: sale.buyerId || sale.buyerName,
+        recipientName: sale.buyerName || 'مستفيد',
+        recipientPhone: sale.buyerPhone || '',
+        recipientRoleLabel:
+          sale.buyerRole === 'agent'
+            ? 'وكيل'
+            : sale.buyerRole === 'client'
+              ? 'عميل'
+              : 'مشتري جملة',
+        cardKindLabel: sale.saleType === 'paper_invoice' ? 'ورقي' : 'إلكتروني',
+        timestampMs: tsMs,
+        totalCards: Number(sale.deliveredCards || sale.totalCards || 0),
+        totalAmount: Number(sale.totalAmount || 0),
+        items,
+        notes: sale.notes,
+      });
+    }
+
+    const qNorm = normalizeDigits(debouncedTopupSearch).trim().toLowerCase();
+    const filtered = batches
+      .filter((b) => {
+        if (!matchesPeriod(b.timestampMs, topupPeriod, topupSpecificDate)) return false;
+        if (topupSourceFilter !== 'all' && b.sourceKind !== topupSourceFilter) return false;
+        if (qNorm) {
+          const hay = `${b.recipientName} ${b.recipientPhone} ${b.sourceLabel} ${b.notes || ''}`.toLowerCase();
+          if (!hay.includes(qNorm)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => b.timestampMs - a.timestampMs);
+
+    const totalCards = filtered.reduce((s, b) => s + b.totalCards, 0);
+    const totalAmount = filtered.reduce((s, b) => s + b.totalAmount, 0);
+
+    return {
+      batches: filtered,
+      totalBatches: filtered.length,
+      totalCards,
+      totalAmount,
+      focusedQuery: qNorm,
+    };
+  }, [
+    agentLinkedClientIds,
+    debouncedTopupSearch,
+    isAgent,
+    isClient,
+    profile,
+    sales,
+    topupPeriod,
+    topupRequests,
+    topupSourceFilter,
+    topupSpecificDate,
+    usersByUid,
+  ]);
+
+  // ===========================================================================
+  // TAB 4 DATA: «المحاسبة والديون» (Non-clipping Financial Rights & Statements)
+  // ===========================================================================
+  const accountingData = useMemo(() => {
+    const adminRateDefault = Number(appSettings.agentDiscountPercent || 70);
+    const clientRateDefault = Number(appSettings.clientDiscountPercent || 80);
+    const qNorm = normalizeDigits(debouncedAccSearch).trim().toLowerCase();
+
+    const filteredSales = sales.filter((s) => {
+      if (s.status === 'cancelled') return false;
+      if (!matchesPeriod(getTsMs(s.createdAt), accPeriod, accSpecificDate)) return false;
+      if (isClient && profile) {
+        return s.sellerId === profile.uid || s.buyerId === profile.uid;
+      }
+      if (isAgent && profile) {
+        return (
+          s.sellerId === profile.uid ||
+          s.buyerId === profile.uid ||
+          agentLinkedClientIds.has(s.sellerId) ||
+          (s.buyerId ? agentLinkedClientIds.has(s.buyerId) : false)
+        );
+      }
+      return true;
     });
 
-    // Global 8-package breakdown for period
-    const pkgStatsMap = new Map<
-      string,
-      { receivedQty: number; soldQty: number; returnedQty: number; revenue: number }
-    >();
-    displayPackages.forEach((p) => {
-      pkgStatsMap.set(p.id, { receivedQty: 0, soldQty: 0, returnedQty: 0, revenue: 0 });
-    });
-
-    // Per-person map (Admin + every Agent + every Client)
-    const personAccumulator = new Map<
-      string,
-      {
-        key: string;
-        uid?: string;
-        name: string;
-        phone: string;
-        roleLabel: string;
-        discountRate: number;
-        salesCount: number;
-        totalAmount: number;
-        paidAmount: number;
-        remainingAmount: number;
-        pkgMap: Map<string, { received: number; sold: number; returned: number; value: number }>;
-      }
-    >();
-
-    const ensurePerson = (
-      key: string,
-      info: { uid?: string; name: string; phone: string; roleLabel: string; discountRate: number }
-    ) => {
-      let entry = personAccumulator.get(key);
-      if (!entry) {
-        const pkgMap = new Map<string, { received: number; sold: number; returned: number; value: number }>();
-        displayPackages.forEach((p) => pkgMap.set(p.id, { received: 0, sold: 0, returned: 0, value: 0 }));
-        entry = {
-          key,
-          ...info,
-          salesCount: 0,
-          totalAmount: 0,
-          paidAmount: 0,
-          remainingAmount: 0,
-          pkgMap,
-        };
-        personAccumulator.set(key, entry);
-      }
+    const personMap = new Map<string, AccountingPersonRow>();
+    const ensurePerson = (uid: string, fallbackName: string, fallbackPhone?: string, fallbackRole?: 'agent' | 'client' | 'super_admin') => {
+      let entry = personMap.get(uid);
+      if (entry) return entry;
+      const u = usersByUid.get(uid);
+      const role = (u?.role || fallbackRole || 'client') as 'agent' | 'client' | 'super_admin';
+      const discountRate =
+        u?.discountRate ??
+        (role === 'agent' ? adminRateDefault : role === 'client' ? clientRateDefault : 100);
+      entry = {
+        uid,
+        name: u?.name || fallbackName || 'حساب',
+        phone: u?.phone || fallbackPhone || '',
+        roleLabel: getRoleArabicLabel(role),
+        role,
+        discountRate,
+        adminRight: 0,
+        agentRight: 0,
+        clientRight: 0,
+        paidAmount: 0,
+        debtAmount: 0,
+        returnedAmount: 0,
+        returnedCards: 0,
+        totalCards: 0,
+        profileRef: u,
+      };
+      personMap.set(uid, entry);
       return entry;
     };
 
-    // Seed Admin + managed accounts so every person appears cleanly (or just selectedAccount)
-    if (!selectedAccount && isAdmin && profile) {
-      ensurePerson(profile.uid, {
-        uid: profile.uid,
-        name: `${profile.name} (الإدارة العامة)`,
-        phone: profile.phone || SUPER_ADMIN_CONFIG.phone,
-        roleLabel: 'المدير العام',
-        discountRate: 100,
-      });
+    // Seed visible managed accounts so accounts with balance/debts always show
+    for (const u of scopedUsers) {
+      if (u.role === 'super_admin' && !isAdmin) continue;
+      ensurePerson(u.uid, u.name, u.phone, u.role);
     }
-    selectableAccounts.forEach((acc) => {
-      if (selectedAccount && acc.uid !== selectedAccount.uid) return;
-      ensurePerson(acc.uid, {
-        uid: acc.uid,
-        name: acc.name,
-        phone: acc.phone || '—',
-        roleLabel: getRoleArabicLabel(acc.role),
-        discountRate: Number(acc.discountRate || (acc.role === 'agent' ? 70 : 80)),
-      });
-    });
 
-    let totalCards = 0;
-    let totalReturned = 0;
-    let totalRevenue = 0;
-    let totalPaid = 0;
-    let totalRemaining = 0;
+    for (const sale of filteredSales) {
+      const targetId =
+        sale.saleType === 'direct'
+          ? sale.sellerId
+          : sale.buyerId || sale.sellerId;
+      const fallbackRole =
+        sale.saleType === 'direct'
+          ? usersByUid.get(sale.sellerId)?.role || 'client'
+          : sale.buyerRole === 'agent'
+            ? 'agent'
+            : 'client';
+      const person = ensurePerson(targetId, sale.buyerName, sale.buyerPhone, fallbackRole);
 
-    periodSales.forEach((sale) => {
-      const qty = Math.max(0, Number(sale.totalCards || 0) - Number(sale.returnedCards || 0));
-      const ret = Number(sale.returnedCards || 0);
-      totalCards += qty;
-      totalReturned += ret;
-      totalRevenue += Number(sale.totalAmount || 0);
-      totalPaid += Number(sale.paidAmount || 0);
-      totalRemaining += Number(sale.remainingAmount || 0);
-
-      // Update global 8-package stats
-      (sale.items || []).forEach((item) => {
-        const stat = pkgStatsMap.get(item.packageId) || {
-          receivedQty: 0,
-          soldQty: 0,
-          returnedQty: 0,
-          revenue: 0,
-        };
-        const itemQty = Number(item.quantity || 0);
-        const itemRet = Number(item.returned || 0);
-        const net = Math.max(0, itemQty - itemRet);
-        if (sale.saleType === 'electronic_wholesale' || sale.saleType === 'paper_invoice') {
-          stat.receivedQty += net;
-        }
-        stat.soldQty += net;
-        stat.returnedQty += itemRet;
-        stat.revenue += Number(item.unitPrice || item.price || 0) * net;
-        pkgStatsMap.set(item.packageId, stat);
-      });
-
-      // Attribute received cards to Buyer (if Agent/Client) and sold cards to Seller
-      const buyerUser =
-        (sale.buyerId ? usersByUid.get(sale.buyerId) : undefined) ||
-        selectableAccounts.find(
-          (a) =>
-            a.phone &&
-            sale.buyerPhone &&
-            normalizeDigits(a.phone).replace(/\D/g, '') ===
-              normalizeDigits(sale.buyerPhone).replace(/\D/g, '')
-        );
-      const sellerUser = sale.sellerId ? usersByUid.get(sale.sellerId) : undefined;
-
-      if (buyerUser && (!selectedAccount || buyerUser.uid === selectedAccount.uid)) {
-        const pEntry = ensurePerson(buyerUser.uid, {
-          uid: buyerUser.uid,
-          name: buyerUser.name,
-          phone: buyerUser.phone || '—',
-          roleLabel: getRoleArabicLabel(buyerUser.role),
-          discountRate: Number(buyerUser.discountRate || (buyerUser.role === 'agent' ? 70 : 80)),
-        });
-        pEntry.salesCount += 1;
-        pEntry.totalAmount += Number(sale.totalAmount || 0);
-        pEntry.paidAmount += Number(sale.paidAmount || 0);
-        pEntry.remainingAmount += Number(sale.remainingAmount || 0);
-        (sale.items || []).forEach((item) => {
-          const pk = pEntry.pkgMap.get(item.packageId);
-          if (!pk) return;
-          const net = Math.max(0, Number(item.quantity || 0) - Number(item.returned || 0));
-          pk.received += net;
-          pk.returned += Number(item.returned || 0);
-          pk.value += Number(item.unitPrice || item.price || 0) * net;
-        });
-      }
-
-      if (sellerUser && (!selectedAccount || sellerUser.uid === selectedAccount.uid)) {
-        const sEntry = ensurePerson(sellerUser.uid, {
-          uid: sellerUser.uid,
-          name:
-            sellerUser.role === 'super_admin'
-              ? `${sellerUser.name} (الإدارة العامة)`
-              : sellerUser.name,
-          phone: sellerUser.phone || '—',
-          roleLabel: getRoleArabicLabel(sellerUser.role),
-          discountRate: Number(sellerUser.discountRate || 100),
-        });
-        sEntry.salesCount += 1;
-        if (!buyerUser || buyerUser.uid !== sellerUser.uid) {
-          sEntry.totalAmount += Number(sale.totalAmount || 0);
-          sEntry.paidAmount += Number(sale.paidAmount || 0);
-          sEntry.remainingAmount += Number(sale.remainingAmount || 0);
-        }
-        (sale.items || []).forEach((item) => {
-          const pk = sEntry.pkgMap.get(item.packageId);
-          if (!pk) return;
-          const net = Math.max(0, Number(item.quantity || 0) - Number(item.returned || 0));
-          pk.sold += net;
-          pk.returned += Number(item.returned || 0);
-          pk.value += Number(item.unitPrice || item.price || 0) * net;
-        });
-      }
-    });
-
-    const packageRows = displayPackages.map((pkg) => {
-      const stat = pkgStatsMap.get(pkg.id) || {
-        receivedQty: 0,
-        soldQty: 0,
-        returnedQty: 0,
-        revenue: 0,
-      };
-      return {
-        pkg,
-        receivedQty: Math.max(stat.receivedQty, Number(pkg.uploadedCount || 0) > 0 ? stat.soldQty : 0),
-        soldQty: stat.soldQty,
-        remainingQty: Number(pkg.availableCount || 0),
-        returnedQty: stat.returnedQty,
-        revenue: stat.revenue,
-      };
-    });
-
-    const personRows: PersonInventoryEntry[] = Array.from(personAccumulator.values())
-      .map((entry) => {
-        const byPackage: PersonPkgBreakdown[] = displayPackages.map((pkg) => {
-          const st = entry.pkgMap.get(pkg.id) || { received: 0, sold: 0, returned: 0, value: 0 };
-          const rem =
-            entry.uid === profile?.uid && isAdmin
-              ? Number(pkg.availableCount || 0)
-              : Math.max(0, st.received - st.sold - st.returned);
-          return {
-            pkgId: pkg.id,
-            price: pkg.price,
-            dataLabel: pkg.dataLabel,
-            received: st.received,
-            sold: st.sold,
-            remaining: rem,
-            returned: st.returned,
-            value: st.value,
-          };
-        });
-        return {
-          key: entry.key,
-          uid: entry.uid,
-          name: entry.name,
-          phone: entry.phone,
-          roleLabel: entry.roleLabel,
-          discountRate: entry.discountRate,
-          salesCount: entry.salesCount,
-          receivedCards: byPackage.reduce((s, b) => s + b.received, 0),
-          soldCards: byPackage.reduce((s, b) => s + b.sold, 0),
-          remainingCards: byPackage.reduce((s, b) => s + b.remaining, 0),
-          returnedCards: byPackage.reduce((s, b) => s + b.returned, 0),
-          totalAmount: entry.totalAmount,
-          paidAmount: entry.paidAmount,
-          remainingAmount: entry.remainingAmount,
-          byPackage,
-        };
-      })
-      .filter((p) => {
-        if (!q) return true;
-        return p.name.toLowerCase().includes(q) || normalizeDigits(p.phone).includes(normalizeDigits(q));
-      })
-      .sort((a, b) => b.totalAmount + b.soldCards * 10 - (a.totalAmount + a.soldCards * 10));
-
-    const periodLabel =
-      invGranularity === 'all'
-        ? 'الجرد الشامل (الكل)'
-        : invGranularity === 'daily'
-          ? `جرد يوم ${selectedDayIso.split('-').reverse().join('/')}`
-          : `جرد شهر ${selectedMonthIso.split('-').reverse().join('/')}`;
-
-    return {
-      periodLabel,
-      periodSales,
-      packageRows,
-      personRows,
-      totalCards,
-      totalReturned,
-      totalRevenue,
-      totalPaid,
-      totalRemaining,
-      totalAvailableStock: displayPackages.reduce((s, p) => s + Number(p.availableCount || 0), 0),
-    };
-  }, [
-    invGranularity,
-    selectedDayIso,
-    selectedMonthIso,
-    entityScopedSales,
-    debouncedSearch,
-    displayPackages,
-    usersByUid,
-    selectableAccounts,
-    selectedAccount,
-    isAdmin,
-    profile,
-  ]);
-
-  // =========================================================================
-  // REPORT 2 DATA: مبيعات اليوم والأسبوع والشهر (لكل شخص + الفئات الثماني + فواتيره)
-  // =========================================================================
-  const periodSalesData = useMemo(() => {
-    const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
-    const startOfWeek = startOfToday - 6 * 24 * 60 * 60 * 1000;
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0).getTime();
-
-    const customStartMs = customFromDate ? new Date(`${customFromDate}T00:00:00`).getTime() : 0;
-    const customEndMs = customToDate ? new Date(`${customToDate}T23:59:59.999`).getTime() : Infinity;
-
-    const q = debouncedSearch.trim().toLowerCase();
-
-    const filtered = entityScopedSales.filter((sale) => {
-      const ms = getSaleTimestampMs(sale);
-      if (customFromDate || customToDate) {
-        if (ms < customStartMs || ms > customEndMs) return false;
-      } else if (salesPeriod === 'today') {
-        if (ms < startOfToday) return false;
-      } else if (salesPeriod === 'week') {
-        if (ms < startOfWeek) return false;
-      } else if (salesPeriod === 'month') {
-        if (ms < startOfMonth) return false;
-      }
-
-      if (!q) return true;
-      return (
-        (sale.buyerName || '').toLowerCase().includes(q) ||
-        (sale.buyerPhone || '').includes(q) ||
-        (sale.invoiceNumber || '').toLowerCase().includes(q) ||
-        (sale.notes || '').toLowerCase().includes(q)
-      );
-    });
-
-    let totalCards = 0;
-    let totalAmount = 0;
-    let cashTotal = 0;
-    let creditTotal = 0;
-    let paidTotal = 0;
-    let remainingTotal = 0;
-
-    const byPersonMap = new Map<
-      string,
-      {
-        key: string;
-        uid?: string;
-        name: string;
-        phone: string;
-        roleLabel: string;
-        discountRate: number;
-        salesCount: number;
-        cardsCount: number;
-        nominalTotal: number;
-        grossTotal: number;
-        cashTotal: number;
-        creditTotal: number;
-        remainingTotal: number;
-        pkgCounts: Map<string, number>;
-        salesList: SaleDoc[];
-      }
-    >();
-
-    filtered.forEach((sale) => {
-      const amt = Number(sale.totalAmount || 0);
-      const paid = Number(sale.paidAmount || 0);
-      const rem = Number(sale.remainingAmount || 0);
-      const cards = Math.max(0, Number(sale.totalCards || 0) - Number(sale.returnedCards || 0));
-      const nominal = computeSaleNominalFaceValue(sale);
-
-      totalCards += cards;
-      totalAmount += amt;
-      paidTotal += paid;
-      remainingTotal += rem;
-      if (sale.paymentMethod === 'cash') cashTotal += amt;
-      else if (sale.paymentMethod === 'credit') creditTotal += amt;
-      else {
-        cashTotal += paid;
-        creditTotal += rem;
-      }
-
-      const matched =
-        (sale.buyerId ? usersByUid.get(sale.buyerId) : undefined) ||
-        selectableAccounts.find(
-          (a) =>
-            a.phone &&
-            sale.buyerPhone &&
-            normalizeDigits(a.phone).replace(/\D/g, '') ===
-              normalizeDigits(sale.buyerPhone).replace(/\D/g, '')
-        );
-      const key = matched?.uid || sale.buyerId || sale.buyerPhone || sale.buyerName || 'consumer';
-      let entry = byPersonMap.get(key);
-      if (!entry) {
-        entry = {
-          key,
-          uid: matched?.uid,
-          name: matched?.name || sale.buyerName || 'مستهلك مباشر',
-          phone: matched?.phone || sale.buyerPhone || '—',
-          roleLabel: matched
-            ? getRoleArabicLabel(matched.role)
-            : getBuyerRoleArabicLabel(sale.buyerRole),
-          discountRate: Number(
-            matched?.discountRate ||
-              sale.discountRate ||
-              (matched?.role === 'agent' ? 70 : matched?.role === 'client' ? 80 : 100)
-          ),
-          salesCount: 0,
-          cardsCount: 0,
-          nominalTotal: 0,
-          grossTotal: 0,
-          cashTotal: 0,
-          creditTotal: 0,
-          remainingTotal: 0,
-          pkgCounts: new Map<string, number>(),
-          salesList: [],
-        };
-        byPersonMap.set(key, entry);
-      }
-
-      entry.salesCount += 1;
-      entry.cardsCount += cards;
-      entry.nominalTotal += nominal;
-      entry.grossTotal += amt;
-      entry.remainingTotal += rem;
-      if (sale.paymentMethod === 'cash') entry.cashTotal += amt;
-      else if (sale.paymentMethod === 'credit') entry.creditTotal += amt;
-      else {
-        entry.cashTotal += paid;
-        entry.creditTotal += rem;
-      }
-      (sale.items || []).forEach((it) => {
-        const netQty = Math.max(0, Number(it.quantity || 0) - Number(it.returned || 0));
-        if (netQty > 0) {
-          entry!.pkgCounts.set(it.packageId, (entry!.pkgCounts.get(it.packageId) || 0) + netQty);
-        }
-      });
-      entry.salesList.push(sale);
-    });
-
-    const byPerson: PersonSalesSummary[] = Array.from(byPersonMap.values())
-      .map((e) => {
-        const commissionPercent = Math.max(0, 100 - e.discountRate);
-        const commissionValue = Math.max(0, e.nominalTotal - e.grossTotal);
-        return {
-          key: e.key,
-          uid: e.uid,
-          name: e.name,
-          phone: e.phone,
-          roleLabel: e.roleLabel,
-          discountRate: e.discountRate,
-          commissionPercent,
-          salesCount: e.salesCount,
-          cardsCount: e.cardsCount,
-          nominalTotal: e.nominalTotal,
-          grossTotal: e.grossTotal,
-          commissionValue,
-          netTotal: e.grossTotal,
-          cashTotal: e.cashTotal,
-          creditTotal: e.creditTotal,
-          remainingTotal: e.remainingTotal,
-          byPkgCounts: displayPackages
-            .map((p) => ({ pkgId: p.id, price: p.price, count: e.pkgCounts.get(p.id) || 0 }))
-            .filter((x) => x.count > 0),
-          salesList: e.salesList,
-        };
-      })
-      .sort((a, b) => b.grossTotal - a.grossTotal);
-
-    const periodTitle =
-      customFromDate || customToDate
-        ? `مبيعات الفترة (${customFromDate || '...'} إلى ${customToDate || '...'})`
-        : salesPeriod === 'today'
-          ? 'مبيعات اليوم'
-          : salesPeriod === 'week'
-            ? 'مبيعات الأسبوع (آخر 7 أيام)'
-            : salesPeriod === 'month'
-              ? 'مبيعات الشهر الحالي'
-              : 'كافة المبيعات';
-
-    const denomBreakdown = buildSalesListDenominationBreakdown(filtered);
-
-    return {
-      periodTitle,
-      filtered,
-      totalCards,
-      totalAmount,
-      cashTotal,
-      creditTotal,
-      paidTotal,
-      remainingTotal,
-      byPerson,
-      denomBreakdown,
-    };
-  }, [
-    entityScopedSales,
-    salesPeriod,
-    customFromDate,
-    customToDate,
-    debouncedSearch,
-    usersByUid,
-    selectableAccounts,
-    displayPackages,
-  ]);
-
-  const displayedSalesList = useMemo(() => {
-    if (!focusedSalesPersonKey) return periodSalesData.filtered;
-    const found = periodSalesData.byPerson.find((p) => p.key === focusedSalesPersonKey);
-    return found ? found.salesList : periodSalesData.filtered;
-  }, [focusedSalesPersonKey, periodSalesData]);
-
-  // =========================================================================
-  // REPORT 3 DATA: بيانات وكروت الوكيل أو العميل بالتفصيل الممل
-  // =========================================================================
-  const effectiveDetailUser: UserProfile | null = useMemo(() => {
-    if (selectedAccount) return selectedAccount;
-    if (!isAdmin && !isAgent && profile) return profile;
-    if (selectableAccounts.length > 0) return selectableAccounts[0];
-    return profile || null;
-  }, [selectedAccount, isAdmin, isAgent, profile, selectableAccounts]);
-
-  const detailActivityLog = useMemo(() => {
-    if (!effectiveDetailUser) return [];
-    const uidSet = new Set<string>([effectiveDetailUser.uid]);
-    if (effectiveDetailUser.linkedSourceId) uidSet.add(effectiveDetailUser.linkedSourceId);
-    const normPhone = normalizeDigits(effectiveDetailUser.phone || '').replace(/\D/g, '');
-
-    const events: Array<{
-      id: string;
-      category: 'receive' | 'sale' | 'payment' | 'return';
-      badgeLabel: string;
-      title: string;
-      subtitle: string;
-      amount: number;
-      cardsCount?: number;
-      statusLabel: string;
-      timeMs: number;
-    }> = [];
-
-    validSales.forEach((sale) => {
-      if (!matchesSelectedEntity(sale, effectiveDetailUser)) return;
-      const isSeller = Boolean(sale.sellerId && uidSet.has(sale.sellerId));
-      const hasReturns = Number(sale.returnedCards || 0) > 0 || sale.status === 'returned';
-
-      events.push({
-        id: `sale_${sale.id}`,
-        category: hasReturns ? 'return' : isSeller ? 'sale' : 'receive',
-        badgeLabel: hasReturns
-          ? 'مرتجع كروت'
-          : isSeller
-            ? saleTypeLabelAr(sale.saleType)
-            : 'استلام كروت',
-        title: isSeller
-          ? `${saleTypeLabelAr(sale.saleType)} ← ${sale.buyerName}${sale.buyerPhone ? ` (${sale.buyerPhone})` : ''}`
-          : `استلام دفعة كروت (${saleTypeLabelAr(sale.saleType)})`,
-        subtitle: `فاتورة: ${sale.invoiceNumber || sale.id.slice(0, 8)} • ${paymentMethodLabelAr(sale.paymentMethod)} • ${formatNumEn(sale.totalCards)} كرت${
-          sale.items && sale.items.length > 0
-            ? ' • ' + sale.items.map((it) => `فئة ${it.price}×${it.quantity}`).join('، ')
-            : ''
-        }`,
-        amount: Number(sale.totalAmount || 0),
-        cardsCount: Number(sale.totalCards || 0),
-        statusLabel:
-          sale.remainingAmount > 0 ? `متبقي ${formatYER(sale.remainingAmount)}` : 'مدفوع بالكامل',
-        timeMs: getSaleTimestampMs(sale),
-      });
-    });
-
-    (topupRequests || []).forEach((req) => {
-      if (
-        !uidSet.has(req.requesterId) &&
-        !(normPhone && normalizeDigits(req.requesterPhone || '').includes(normPhone))
-      ) {
-        return;
-      }
-      events.push({
-        id: `topup_${req.id}`,
-        category: 'receive',
-        badgeLabel: 'طلب تغذية',
-        title: `طلب تغذية كروت (${formatNumEn(req.totalCards || 0)} كرت)`,
-        subtitle:
-          req.notes ||
-          (req.items && req.items.length > 0
-            ? req.items.map((it) => `${it.packageLabel} × ${it.quantity}`).join(' • ')
-            : 'طلب تغذية حساب'),
-        amount: Number(req.totalAmount || 0),
-        cardsCount: Number(req.totalCards || 0),
-        statusLabel:
-          req.status === 'approved' ? 'معتمد' : req.status === 'rejected' ? 'مرفوض' : 'معلق',
-        timeMs: getAnyTimestampMs(req.createdAt),
-      });
-    });
-
-    const relatedCustomerIds = new Set(
-      (customers || [])
-        .filter((c) => {
-          const cPhone = normalizeDigits(c.phone || '').replace(/\D/g, '');
-          return (
-            c.id === `acct_${effectiveDetailUser.uid}` ||
-            (normPhone && cPhone && cPhone.includes(normPhone)) ||
-            c.name.trim().toLowerCase() === effectiveDetailUser.name.trim().toLowerCase()
-          );
-        })
-        .map((c) => c.id)
-    );
-
-    (ledgerEntries || []).forEach((entry) => {
-      if (!relatedCustomerIds.has(entry.customerId)) return;
-      const isRecall =
-        (entry.description || '').includes('سحب') || (entry.description || '').includes('مرتجع');
-      events.push({
-        id: `ledger_${entry.id}`,
-        category: isRecall ? 'return' : 'payment',
-        badgeLabel: isRecall
-          ? 'سحب / مرتجع'
-          : entry.entryType === 'credit'
-            ? 'سداد / دفعة'
-            : 'قيد مالي',
-        title: isRecall
-          ? 'سحب / مرتجع كروت (خصم تلقائي من المديونية)'
-          : entry.entryType === 'credit'
-            ? 'تسديد دفعة مالية (له)'
-            : entry.entryType === 'debit'
-              ? 'قيد مديونية (عليه)'
-              : 'تسوية محاسبية',
-        subtitle: entry.description || 'قيد دفتري معتمد',
-        amount: Number(entry.amount || 0),
-        statusLabel: entry.entryType === 'credit' ? 'له (سداد)' : 'عليه (مدين)',
-        timeMs: getAnyTimestampMs(entry.createdAt),
-      });
-    });
-
-    return events.sort((a, b) => b.timeMs - a.timeMs);
-  }, [effectiveDetailUser, validSales, topupRequests, customers, ledgerEntries]);
-
-  const filteredDetailActivity = useMemo(() => {
-    if (activityFilter === 'all') return detailActivityLog;
-    return detailActivityLog.filter((ev) => ev.category === activityFilter);
-  }, [detailActivityLog, activityFilter]);
-
-  // =========================================================================
-  // REPORT 4 DATA: التقارير المحاسبية الشاملة وجرد الكروت (معادلة المطابقة + الحقوق)
-  // =========================================================================
-  const accountingData = useMemo(() => {
-    // Track per-package wholesale delivered, direct consumer sold, and returned/recalled cards
-    const wholesaleDeliveredByPkg = new Map<string, number>();
-    const consumerSoldByPkg = new Map<string, number>();
-    const returnedByPkg = new Map<string, number>();
-
-    validSales.forEach((sale) => {
-      const isWholesale =
-        sale.saleType === 'electronic_wholesale' || sale.saleType === 'paper_invoice';
-      (sale.items || []).forEach((it) => {
-        const net = Math.max(0, Number(it.quantity || 0) - Number(it.returned || 0));
-        const ret = Number(it.returned || 0);
-        if (ret > 0) {
-          returnedByPkg.set(it.packageId, (returnedByPkg.get(it.packageId) || 0) + ret);
-        }
-        if (isWholesale) {
-          wholesaleDeliveredByPkg.set(
-            it.packageId,
-            (wholesaleDeliveredByPkg.get(it.packageId) || 0) + net
-          );
-        } else {
-          consumerSoldByPkg.set(it.packageId, (consumerSoldByPkg.get(it.packageId) || 0) + net);
-        }
-      });
-    });
-
-    // 1. Card Inventory Reconciliation across all 8 exclusive packages
-    // Formula: إجمالي المستورد = المتاح بالمخزن + المسلّم المتبقي لدى الوكلاء والعملاء + المباع + المسحوب/المرتجع
-    const inventoryRows = displayPackages.map((pkg) => {
-      const availableVault = Number(pkg.availableCount || 0);
-      const wholesaleDelivered = wholesaleDeliveredByPkg.get(pkg.id) || 0;
-      const directSold = consumerSoldByPkg.get(pkg.id) || 0;
-      const totalSoldPkg = Math.max(Number(pkg.soldCount || 0), directSold);
-      const deliveredRemainingEstimate = Math.max(0, wholesaleDelivered - directSold);
-      const returnedOrRecalled = returnedByPkg.get(pkg.id) || 0;
-      const injected = Number(pkg.injectedCount || 0);
-      const computedSum =
-        availableVault + deliveredRemainingEstimate + totalSoldPkg + returnedOrRecalled + injected;
-      const uploaded = Math.max(Number(pkg.uploadedCount || 0), computedSum);
-      const nominalAvailableValue = availableVault * pkg.price;
-
-      return {
-        pkg,
-        uploaded,
-        availableVault,
-        deliveredRemaining: deliveredRemainingEstimate,
-        sold: totalSoldPkg,
-        returnedOrRecalled,
-        injected,
-        nominalAvailableValue,
-      };
-    });
-
-    const totalUploadedCards = inventoryRows.reduce((s, r) => s + r.uploaded, 0);
-    const totalAvailableCards = inventoryRows.reduce((s, r) => s + r.availableVault, 0);
-    const totalDeliveredRemaining = inventoryRows.reduce((s, r) => s + r.deliveredRemaining, 0);
-    const totalSoldCards = inventoryRows.reduce((s, r) => s + r.sold, 0);
-    const totalReturnedCards = inventoryRows.reduce((s, r) => s + r.returnedOrRecalled, 0);
-    const totalAvailableValue = inventoryRows.reduce((s, r) => s + r.nominalAvailableValue, 0);
-
-    // 2. Per-Person Financial Rights Split (كم حق الإدارة / كم حق الوكيل / كم حق العميل)
-    const rowsMap = new Map<string, AccountingRightsRow>();
-
-    // Map recalled/returned ledger entries per user UID so we include recalled card value accurately
-    const recalledValueByUid = new Map<string, number>();
-    (customers || []).forEach((cust) => {
-      const matchedUser = selectableAccounts.find(
-        (u) =>
-          cust.id === `acct_${u.uid}` ||
-          (u.phone &&
-            cust.phone &&
-            normalizeDigits(u.phone).replace(/\D/g, '') ===
-              normalizeDigits(cust.phone).replace(/\D/g, ''))
-      );
-      if (!matchedUser) return;
-      const sumRecalled = (ledgerEntries || [])
-        .filter(
-          (e) =>
-            e.customerId === cust.id &&
-            ((e.description || '').includes('سحب') || (e.description || '').includes('مرتجع'))
-        )
-        .reduce((s, e) => s + Number(e.amount || 0), 0);
-      if (sumRecalled > 0) {
-        recalledValueByUid.set(
-          matchedUser.uid,
-          (recalledValueByUid.get(matchedUser.uid) || 0) + sumRecalled
-        );
-      }
-    });
-
-    selectableAccounts.forEach((u) => {
-      if (selectedAccount && u.uid !== selectedAccount.uid) return;
-      rowsMap.set(u.uid, {
-        uid: u.uid,
-        name: u.name,
-        phone: u.phone || '—',
-        role: u.role,
-        roleLabel: getRoleArabicLabel(u.role),
-        status: u.status,
-        discountRate: Number(u.discountRate || (u.role === 'agent' ? 70 : 80)),
-        salesCount: 0,
-        cardsCount: 0,
-        returnedCards: 0,
-        returnedValue: recalledValueByUid.get(u.uid) || 0,
-        nominalFaceValue: 0,
-        totalBilled: 0,
-        adminShare: 0,
-        agentShare: 0,
-        clientShare: 0,
-        paidAmount: 0,
-        remainingDebt: 0,
-        currentBalance: Number(u.balance || 0),
-      });
-    });
-
-    entityScopedSales.forEach((sale) => {
-      const nominal = computeSaleNominalFaceValue(sale);
-      const billed = Number(sale.totalAmount || 0);
-      const paid = Number(sale.paidAmount || 0);
-      const rem = Number(sale.remainingAmount || 0);
-      const cards = Math.max(0, Number(sale.totalCards || 0) - Number(sale.returnedCards || 0));
+      const nominal = computeSaleNominalValue(sale);
       const retCards = Number(sale.returnedCards || 0);
-      const retValue = (sale.items || []).reduce(
-        (s, it) => s + Number(it.returned || 0) * Number(it.unitPrice || it.price || 0),
-        0
-      );
+      const netCards = Math.max(0, Number(sale.totalCards || 0) - retCards);
+      const retAmount =
+        sale.totalCards > 0 && retCards > 0
+          ? Math.round((Number(sale.totalAmount || 0) * retCards) / sale.totalCards)
+          : 0;
 
-      const buyerUser = sale.buyerId ? usersByUid.get(sale.buyerId) : undefined;
-      const sellerUser = sale.sellerId ? usersByUid.get(sale.sellerId) : undefined;
+      // Rights breakdown (Administration / Agent / Client)
+      const adminShare = Math.round((nominal * adminRateDefault) / 100);
+      const clientMargin =
+        person.role === 'client'
+          ? Math.max(0, Math.round((nominal * (100 - person.discountRate)) / 100))
+          : 0;
+      const agentShare =
+        person.role === 'agent'
+          ? Math.max(0, nominal - adminShare)
+          : person.role === 'client' && person.profileRef?.parentAgentId
+            ? Math.max(0, nominal - adminShare - clientMargin)
+            : 0;
 
-      let adminShare = 0;
-      let agentShare = 0;
-      let clientShare = 0;
+      person.adminRight += adminShare;
+      person.agentRight += agentShare;
+      person.clientRight += clientMargin;
+      person.paidAmount += Number(sale.paidAmount || 0);
+      person.debtAmount += Number(sale.remainingAmount || 0);
+      person.returnedAmount += retAmount;
+      person.returnedCards += retCards;
+      person.totalCards += netCards;
+    }
 
-      const buyerRole = buyerUser?.role || sale.buyerRole || 'consumer';
-      const sellerRole =
-        sellerUser?.role || (isAdmin ? 'super_admin' : profile?.role || 'super_admin');
-      const appliedRate = Number(
-        sale.discountRate ||
-          buyerUser?.discountRate ||
-          (buyerRole === 'agent' ? 70 : buyerRole === 'client' ? 80 : 100)
-      );
-
-      if (sellerRole === 'super_admin') {
-        if (buyerRole === 'agent') {
-          const adminPct = Math.min(100, Math.max(0, appliedRate));
-          adminShare = Math.round((nominal * adminPct) / 100);
-          agentShare = Math.max(0, nominal - adminShare);
-        } else if (buyerRole === 'client') {
-          const isSubClient =
-            Boolean(buyerUser?.parentAgentId) && buyerUser?.parentAgentId !== profile?.uid;
-          const clientCostPct = Math.min(100, Math.max(0, appliedRate));
-          if (isSubClient) {
-            adminShare = Math.round((nominal * 70) / 100);
-            agentShare = Math.max(0, Math.round((nominal * (clientCostPct - 70)) / 100));
-            clientShare = Math.max(0, nominal - adminShare - agentShare);
-          } else {
-            adminShare = Math.round((nominal * clientCostPct) / 100);
-            clientShare = Math.max(0, nominal - adminShare);
-          }
-        } else {
-          adminShare = billed;
-        }
-      } else if (sellerRole === 'agent') {
-        const agentCostPct = Number(sellerUser?.discountRate || 70);
-        adminShare = Math.round((nominal * agentCostPct) / 100);
-        if (buyerRole === 'client') {
-          const clientCostPct = Math.min(100, Math.max(agentCostPct, appliedRate));
-          agentShare = Math.max(0, Math.round((nominal * (clientCostPct - agentCostPct)) / 100));
-          clientShare = Math.max(0, nominal - adminShare - agentShare);
-        } else {
-          agentShare = Math.max(0, billed - adminShare);
-        }
-      } else {
-        const clientCostPct = Number(sellerUser?.discountRate || profile?.discountRate || 80);
-        const hasParentAgent = Boolean(
-          sellerUser?.parentAgentId && usersByUid.get(sellerUser.parentAgentId)?.role === 'agent'
-        );
-        if (hasParentAgent) {
-          adminShare = Math.round((nominal * 70) / 100);
-          agentShare = Math.max(0, Math.round((nominal * (clientCostPct - 70)) / 100));
-          clientShare = Math.max(0, billed - adminShare - agentShare);
-        } else {
-          adminShare = Math.round((nominal * clientCostPct) / 100);
-          clientShare = Math.max(0, billed - adminShare);
-        }
-      }
-
-      const targetKey =
-        buyerUser?.uid ||
-        (sellerUser && sellerUser.role !== 'super_admin' ? sellerUser.uid : undefined) ||
-        'direct_consumers';
-
-      const existing = rowsMap.get(targetKey) || {
-        uid: targetKey,
-        name:
-          buyerUser?.name ||
-          (sellerUser && sellerUser.role !== 'super_admin'
-            ? sellerUser.name
-            : 'مبيعات مباشرة للمستهلكين'),
-        phone:
-          buyerUser?.phone ||
-          (sellerUser && sellerUser.role !== 'super_admin' ? sellerUser.phone : '—'),
-        role:
-          buyerUser?.role ||
-          (sellerUser?.role === 'super_admin' ? 'consumer' : sellerUser?.role || 'consumer'),
-        roleLabel: buyerUser
-          ? getRoleArabicLabel(buyerUser.role)
-          : targetKey === 'direct_consumers'
-            ? 'مستهلك مباشر'
-            : getRoleArabicLabel(sellerUser?.role || 'client'),
-        status: buyerUser?.status || 'active',
-        discountRate: buyerUser?.discountRate || appliedRate,
-        salesCount: 0,
-        cardsCount: 0,
-        returnedCards: 0,
-        returnedValue: 0,
-        nominalFaceValue: 0,
-        totalBilled: 0,
-        adminShare: 0,
-        agentShare: 0,
-        clientShare: 0,
-        paidAmount: 0,
-        remainingDebt: 0,
-        currentBalance: Number(buyerUser?.balance || 0),
-      };
-
-      existing.salesCount += 1;
-      existing.cardsCount += cards;
-      existing.returnedCards += retCards;
-      existing.returnedValue += retValue;
-      existing.nominalFaceValue += nominal;
-      existing.totalBilled += billed;
-      existing.adminShare += adminShare;
-      existing.agentShare += agentShare;
-      existing.clientShare += clientShare;
-      existing.paidAmount += paid;
-      existing.remainingDebt += rem;
-      rowsMap.set(targetKey, existing);
-    });
-
-    const q = debouncedSearch.trim().toLowerCase();
-    const rightsRows = Array.from(rowsMap.values())
+    const rows = Array.from(personMap.values())
       .filter((r) => {
-        if (!q) return true;
-        return r.name.toLowerCase().includes(q) || normalizeDigits(r.phone).includes(normalizeDigits(q));
+        if (isClient && profile && r.uid !== profile.uid) return false;
+        if (r.totalCards === 0 && r.debtAmount === 0 && r.paidAmount === 0 && (r.profileRef?.balance || 0) === 0) {
+          return false;
+        }
+        if (qNorm) {
+          const hay = `${r.name} ${r.phone} ${r.roleLabel}`.toLowerCase();
+          if (!hay.includes(qNorm)) return false;
+        }
+        return true;
       })
-      .sort((a, b) => b.totalBilled - a.totalBilled);
+      .sort((a, b) => b.debtAmount - a.debtAmount || b.adminRight - a.adminRight);
 
-    const totals = rightsRows.reduce(
+    const totals = rows.reduce(
       (acc, r) => ({
-        salesCount: acc.salesCount + r.salesCount,
-        cardsCount: acc.cardsCount + r.cardsCount,
-        returnedCards: acc.returnedCards + r.returnedCards,
-        returnedValue: acc.returnedValue + r.returnedValue,
-        nominalFaceValue: acc.nominalFaceValue + r.nominalFaceValue,
-        totalBilled: acc.totalBilled + r.totalBilled,
-        adminShare: acc.adminShare + r.adminShare,
-        agentShare: acc.agentShare + r.agentShare,
-        clientShare: acc.clientShare + r.clientShare,
+        adminRight: acc.adminRight + r.adminRight,
+        agentRight: acc.agentRight + r.agentRight,
+        clientRight: acc.clientRight + r.clientRight,
         paidAmount: acc.paidAmount + r.paidAmount,
-        remainingDebt: acc.remainingDebt + r.remainingDebt,
-        totalBalances: acc.totalBalances + r.currentBalance,
+        debtAmount: acc.debtAmount + r.debtAmount,
+        returnedAmount: acc.returnedAmount + r.returnedAmount,
       }),
       {
-        salesCount: 0,
-        cardsCount: 0,
-        returnedCards: 0,
-        returnedValue: 0,
-        nominalFaceValue: 0,
-        totalBilled: 0,
-        adminShare: 0,
-        agentShare: 0,
-        clientShare: 0,
+        adminRight: 0,
+        agentRight: 0,
+        clientRight: 0,
         paidAmount: 0,
-        remainingDebt: 0,
-        totalBalances: 0,
+        debtAmount: 0,
+        returnedAmount: 0,
       }
     );
 
-    const ledgerTotalDebt = (customers || []).reduce(
-      (s, c) => s + (c.balance > 0 ? Number(c.balance) : 0),
-      0
-    );
-    const approvedTopupsTotal = (topupRequests || [])
-      .filter((t) => t.status === 'approved')
-      .reduce((s, t) => s + Number(t.totalAmount || 0), 0);
-    const pendingTopupsCount = (topupRequests || []).filter((t) => t.status === 'pending').length;
-
-    return {
-      inventoryRows,
-      totalUploadedCards,
-      totalAvailableCards,
-      totalDeliveredRemaining,
-      totalSoldCards,
-      totalReturnedCards,
-      totalAvailableValue,
-      rightsRows,
-      totals,
-      ledgerTotalDebt,
-      approvedTopupsTotal,
-      pendingTopupsCount,
-    };
+    return { rows, totals };
   }, [
-    displayPackages,
-    validSales,
-    selectableAccounts,
-    selectedAccount,
-    entityScopedSales,
-    usersByUid,
+    accPeriod,
+    accSpecificDate,
+    agentLinkedClientIds,
+    appSettings.agentDiscountPercent,
+    appSettings.clientDiscountPercent,
+    debouncedAccSearch,
     isAdmin,
+    isAgent,
+    isClient,
     profile,
-    debouncedSearch,
-    customers,
-    ledgerEntries,
-    topupRequests,
+    sales,
+    scopedUsers,
+    usersByUid,
   ]);
 
-  // =========================================================================
-  // BUILD PRINTABLE / EXPORTABLE PAYLOAD FOR ALL 4 REPORTS
-  // =========================================================================
-  const buildActiveExportPayload = (): PrintableDocumentPayload | null => {
-    if (!activeReportId) return null;
-    const scopeLabel = selectedAccount
-      ? `${selectedAccount.name} (${getRoleArabicLabel(selectedAccount.role)})`
-      : isAdmin
-        ? 'الكل (الإدارة وجميع الوكلاء والعملاء)'
-        : profile?.name || 'حسابي';
-
-    const commonBrand = {
-      pdfHeaderTitle: appSettings.pdfHeaderTitle || 'كروت طيبة نت – TAIBAH NET',
-      pdfHeaderSubtitle: appSettings.pdfHeaderSubtitle,
-      pdfFooterText: appSettings.pdfFooterText,
-      sharePhone: selectedAccount?.phone || undefined,
-    };
-
-    if (activeReportId === 'daily_monthly_inventory') {
-      return {
-        ...commonBrand,
-        title: `الجرد ${invGranularity === 'daily' ? 'اليومي' : 'الشهري'} الشامل`,
-        subtitle: `${inventoryData.periodLabel} • النطاق: ${scopeLabel}`,
-        fileName: `taibah-inventory-${invGranularity}-${invGranularity === 'daily' ? selectedDayIso : selectedMonthIso}`,
-        metaRows: [
-          { label: 'الفترة', value: inventoryData.periodLabel },
-          { label: 'النطاق', value: scopeLabel },
-          { label: 'تاريخ الإصدار', value: formatDateTimeAr(new Date()) },
-          { label: 'عدد العمليات', value: formatNumEn(inventoryData.periodSales.length) },
-        ],
-        tableHeaders: ['الباقة', 'السعر', 'المستلم', 'المباع/المسلّم', 'المتبقي بالمخزن', 'القيمة'],
-        tableRows: inventoryData.packageRows.map((row) => [
-          `باقة ${row.pkg.price} (${row.pkg.dataLabel})`,
-          formatYER(row.pkg.price),
-          formatNumEn(row.receivedQty),
-          formatNumEn(row.soldQty),
-          formatNumEn(row.remainingQty),
-          formatYER(row.revenue),
-        ]),
-        summaryRows: [
-          { label: 'إجمالي الكروت المباعة/المسلّمة', value: `${formatNumEn(inventoryData.totalCards)} كرت` },
-          { label: 'إجمالي المتاح في المخزون', value: `${formatNumEn(inventoryData.totalAvailableStock)} كرت` },
-          { label: 'إجمالي المحصّل نقداً', value: formatYER(inventoryData.totalPaid) },
-          { label: 'إجمالي المتبقي آجلاً', value: formatYER(inventoryData.totalRemaining) },
-          { label: 'الإجمالي العام للفترة', value: formatYER(inventoryData.totalRevenue), highlight: true },
-        ],
-        shareText: `*${inventoryData.periodLabel} — كروت طيبة نت*\nالنطاق: ${scopeLabel}\nالكروت المباعة: ${formatNumEn(inventoryData.totalCards)} كرت\nالمخزون المتاح: ${formatNumEn(inventoryData.totalAvailableStock)} كرت\nالإجمالي: ${formatYER(inventoryData.totalRevenue)}\nالمحصّل: ${formatYER(inventoryData.totalPaid)}\nالمتبقي: ${formatYER(inventoryData.totalRemaining)}`,
-      };
+  // ===========================================================================
+  // EXPORT BUILDERS (Per-Tab PDF & WhatsApp — strictly Western 0-9 digits)
+  // ===========================================================================
+  const runPdfExport = async (payload: PrintableDocumentPayload) => {
+    try {
+      const res = await exportAsArabicPDF(payload);
+      notifySuccess('تم تجهيز ملف PDF بنجاح ✅');
+      if (!res.sharedNatively) setExportPreview(res);
+    } catch {
+      notifyError('تعذر إنشاء ملف PDF');
     }
-
-    if (activeReportId === 'period_sales') {
-      return {
-        ...commonBrand,
-        title: periodSalesData.periodTitle,
-        subtitle: `تقرير المبيعات التفصيلي • النطاق: ${scopeLabel}`,
-        fileName: `taibah-sales-${salesPeriod}-${toLocalIsoDate(new Date())}`,
-        metaRows: [
-          { label: 'الفترة', value: periodSalesData.periodTitle },
-          { label: 'النطاق', value: scopeLabel },
-          { label: 'إجمالي العمليات', value: formatNumEn(periodSalesData.filtered.length) },
-          { label: 'تاريخ التقرير', value: formatDateTimeAr(new Date()) },
-        ],
-        tableHeaders: ['الشخص', 'الصفة', 'الكروت', 'إجمالي المبيعات', 'نسبة الخصم', 'صافي المبلغ', 'المتبقي'],
-        tableRows: periodSalesData.byPerson.map((p) => [
-          p.name,
-          p.roleLabel,
-          formatNumEn(p.cardsCount),
-          formatYER(p.nominalTotal),
-          `${p.commissionPercent}%`,
-          formatYER(p.netTotal),
-          formatYER(p.remainingTotal),
-        ]),
-        breakdownTitle: 'تفصيل الكروت حسب الفئة',
-        breakdownItems: toPrintableBreakdownItems(periodSalesData.denomBreakdown),
-        summaryRows: [
-          { label: 'إجمالي الكروت', value: `${formatNumEn(periodSalesData.totalCards)} كرت` },
-          { label: 'المبيعات النقدية', value: formatYER(periodSalesData.cashTotal) },
-          { label: 'المبيعات الآجلة', value: formatYER(periodSalesData.creditTotal) },
-          { label: 'المتبقي للتحصيل', value: formatYER(periodSalesData.remainingTotal) },
-          { label: 'إجمالي المبيعات', value: formatYER(periodSalesData.totalAmount), highlight: true },
-        ],
-        shareText: `*${periodSalesData.periodTitle} — كروت طيبة نت*\nالنطاق: ${scopeLabel}\nالعمليات: ${formatNumEn(periodSalesData.filtered.length)} | الكروت: ${formatNumEn(periodSalesData.totalCards)}\nالنقدي: ${formatYER(periodSalesData.cashTotal)} | الآجل: ${formatYER(periodSalesData.creditTotal)}\nالإجمالي: ${formatYER(periodSalesData.totalAmount)}`,
-      };
-    }
-
-    if (activeReportId === 'entity_cards_detail' && effectiveDetailUser) {
-      return {
-        ...commonBrand,
-        sharePhone: effectiveDetailUser.phone || undefined,
-        title: `سجل حركات الحساب — ${effectiveDetailUser.name}`,
-        subtitle: `${getRoleArabicLabel(effectiveDetailUser.role)} • الهاتف: ${effectiveDetailUser.phone || '—'}`,
-        fileName: `taibah-activity-${effectiveDetailUser.name}`,
-        metaRows: [
-          { label: 'الاسم', value: effectiveDetailUser.name },
-          { label: 'الصفة', value: getRoleArabicLabel(effectiveDetailUser.role) },
-          { label: 'الرصيد الحالي', value: formatYER(effectiveDetailUser.balance || 0) },
-          { label: 'عدد الحركات', value: formatNumEn(detailActivityLog.length) },
-        ],
-        tableHeaders: ['التاريخ والوقت', 'نوع الحركة', 'التفاصيل', 'المبلغ', 'الحالة'],
-        tableRows: detailActivityLog.slice(0, 200).map((ev) => [
-          ev.timeMs > 0 ? formatDateTimeAr(new Date(ev.timeMs)) : '—',
-          ev.badgeLabel,
-          `${ev.title} — ${ev.subtitle}`,
-          formatYER(ev.amount),
-          ev.statusLabel,
-        ]),
-        summaryRows: [
-          { label: 'الرصيد المالي الحالي', value: formatYER(effectiveDetailUser.balance || 0), highlight: true },
-          { label: 'نسبة التسعير', value: `${effectiveDetailUser.discountRate || 80}%` },
-        ],
-        shareText: `*كشف بيانات وحركات الحساب — كروت طيبة نت*\nالاسم: ${effectiveDetailUser.name} (${getRoleArabicLabel(effectiveDetailUser.role)})\nالهاتف: ${effectiveDetailUser.phone || '—'}\nالرصيد الحالي: ${formatYER(effectiveDetailUser.balance || 0)}\nإجمالي الحركات المسجلة: ${formatNumEn(detailActivityLog.length)}`,
-      };
-    }
-
-    if (activeReportId === 'accounting_full_inventory') {
-      return {
-        ...commonBrand,
-        title: 'التقرير المحاسبي الشامل وجرد الكروت',
-        subtitle: `توزيع الحقوق (الإدارة / الوكيل / العميل) ومعادلة الجرد • النطاق: ${scopeLabel}`,
-        fileName: `taibah-accounting-${toLocalIsoDate(new Date())}`,
-        metaRows: [
-          { label: 'النطاق', value: scopeLabel },
-          { label: 'إجمالي المستورد', value: `${formatNumEn(accountingData.totalUploadedCards)} كرت` },
-          { label: 'المتاح بالمخزن', value: `${formatNumEn(accountingData.totalAvailableCards)} كرت` },
-          { label: 'المباع والمرتجع', value: `${formatNumEn(accountingData.totalSoldCards)} مباع / ${formatNumEn(accountingData.totalReturnedCards)} مرتجع` },
-        ],
-        tableHeaders: [
-          'الحساب',
-          'الصفة',
-          'الكروت',
-          'حق الإدارة',
-          'حق الوكيل',
-          'حق العميل',
-          'المدفوع',
-          'المتبقي',
-          'المرتجع/المسحوب',
-        ],
-        tableRows: accountingData.rightsRows.map((r) => [
-          r.name,
-          r.roleLabel,
-          formatNumEn(r.cardsCount),
-          formatYER(r.adminShare),
-          formatYER(r.agentShare),
-          formatYER(r.clientShare),
-          formatYER(r.paidAmount),
-          formatYER(r.remainingDebt),
-          formatYER(r.returnedValue),
-        ]),
-        summaryRows: [
-          { label: 'إجمالي القيمة الاسمية (100%)', value: formatYER(accountingData.totals.nominalFaceValue) },
-          { label: 'إجمالي حق الإدارة', value: formatYER(accountingData.totals.adminShare), highlight: true },
-          { label: 'إجمالي حق الوكلاء', value: formatYER(accountingData.totals.agentShare) },
-          { label: 'إجمالي حق العملاء', value: formatYER(accountingData.totals.clientShare) },
-          { label: 'إجمالي المدفوع والمحصّل', value: formatYER(accountingData.totals.paidAmount) },
-          { label: 'إجمالي المتبقي والديون', value: formatYER(accountingData.totals.remainingDebt) },
-          { label: 'قيمة الكروت المسحوبة/المرتجعة', value: formatYER(accountingData.totals.returnedValue) },
-        ],
-        shareText: `*التقرير المحاسبي الشامل — كروت طيبة نت*\nالنطاق: ${scopeLabel}\nحق الإدارة: ${formatYER(accountingData.totals.adminShare)}\nحق الوكيل: ${formatYER(accountingData.totals.agentShare)}\nحق العميل: ${formatYER(accountingData.totals.clientShare)}\nالمدفوع: ${formatYER(accountingData.totals.paidAmount)}\nالمتبقي/الديون: ${formatYER(accountingData.totals.remainingDebt)}\nالمسحوب/المرتجع: ${formatYER(accountingData.totals.returnedValue)}\nالمتاح بالمخزن: ${formatNumEn(accountingData.totalAvailableCards)} كرت`,
-      };
-    }
-
-    return null;
   };
 
-  const handleExport = async (kind: 'pdf' | 'whatsapp') => {
-    const payload = buildActiveExportPayload();
-    if (!payload) {
-      notifyError('اختر حساباً أولاً', 'يرجى تحديد الوكيل أو العميل قبل التصدير.');
+  const handleExportCustomerSales = (mode: 'pdf' | 'wa', singleRow?: SellerCustomerSalesRow) => {
+    const periodText = periodArabicLabel(salesPeriod, salesSpecificDate);
+    const list = singleRow ? [singleRow] : customerSalesData.ranked;
+    const totalCards = list.reduce((s, r) => s + r.cardsCount, 0);
+    const totalValue = list.reduce((s, r) => s + r.totalValue, 0);
+    const topName = list[0] ? `${list[0].sellerName} — ${formatNumEn(list[0].cardsCount)} كرت` : '—';
+
+    const waLines = [
+      `📊 تقرير مبيعات الزبائن — شبكة طيبة نت`,
+      `📅 الفترة: ${periodText}`,
+      singleRow ? `👤 البائع: ${singleRow.sellerName}` : `🏆 الأكثر مبيعاً: ${topName}`,
+      `📦 إجمالي الكروت المباعة للزبائن: ${formatNumEn(totalCards)} كرت`,
+      `💰 إجمالي القيمة: ${formatNumEn(totalValue)} ر.ي`,
+      `────────────────────`,
+      ...list.slice(0, 25).flatMap((r, idx) => [
+        `${idx + 1}. ${r.sellerName} (${r.roleLabel}): ${formatNumEn(r.cardsCount)} كرت = ${formatNumEn(r.totalValue)} ر.ي`,
+        ...r.byDenom.map(
+          (d) => `   • ${formatNumEn(d.count)} كرت × ${formatNumEn(d.price)} = ${formatNumEn(d.subtotal)} ر.ي`
+        ),
+      ]),
+      `📞 ${SUPER_ADMIN_CONFIG.developerCredit}`,
+    ];
+    const shareText = waLines.join('\n');
+
+    if (mode === 'wa') {
+      openWhatsAppShare(singleRow?.sellerPhone || '', shareText);
+      notifySuccess('تم فتح واتساب لمشاركة تقرير مبيعات الزبائن');
       return;
     }
-    setExportingKind(kind);
-    try {
-      if (kind === 'pdf') {
-        const res = await exportAsArabicPDF(payload);
-        if (res && !res.sharedNatively) setExportPreview(res);
-        notifySuccess('تم إنشاء ملف PDF العربي بنجاح');
-      } else if (kind === 'whatsapp') {
-        openWhatsAppShare(payload.sharePhone, payload.shareText || payload.title);
-      }
-    } catch {
-      notifyError('تعذر إتمام التصدير', 'يرجى المحاولة مرة أخرى.');
-    } finally {
-      setExportingKind(null);
+
+    const tableRows = list.map((r, idx) => [
+      formatNumEn(idx + 1),
+      r.sellerName,
+      r.roleLabel,
+      `${formatNumEn(r.cardsCount)} كرت`,
+      r.byDenom.map((d) => `${formatNumEn(d.count)}×${formatNumEn(d.price)}`).join(' ، ') || '—',
+      `${formatNumEn(r.totalValue)} ر.ي`,
+    ]);
+
+    void runPdfExport({
+      title: singleRow ? `تقرير مبيعات الزبائن — ${singleRow.sellerName}` : 'تقرير مبيعات الزبائن',
+      subtitle: `الفترة: ${periodText}`,
+      metaRows: [
+        { label: 'الفترة الزمنية', value: periodText },
+        { label: 'الأكثر مبيعاً', value: topName },
+        { label: 'تاريخ الإصدار', value: formatDateTimeAr(Date.now()) },
+      ],
+      tableHeaders: ['#', 'البائع', 'الصفة', 'الكروت', 'تفصيل الفئات', 'الإجمالي'],
+      tableRows: tableRows.length > 0 ? tableRows : [['—', 'لا توجد مبيعات', '—', '0', '—', '0 ر.ي']],
+      summaryRows: [
+        { label: 'عدد الكروت المباعة للزبائن', value: `${formatNumEn(totalCards)} كرت` },
+        { label: 'إجمالي قيمة المبيعات', value: `${formatNumEn(totalValue)} ر.ي`, highlight: true },
+      ],
+      fileName: singleRow ? `مبيعات_${singleRow.sellerName}` : `تقرير_مبيعات_الزبائن`,
+      sharePhone: singleRow?.sellerPhone || '',
+      shareText,
+    });
+  };
+
+  const handleExportAvailableStock = (mode: 'pdf' | 'wa') => {
+    const scopeTitle =
+      isClient
+        ? `مخزون ${profile?.name || 'حسابي'}`
+        : stockSelectedPerson === 'all'
+          ? stockRoleScope === 'agents'
+            ? 'مخزون الوكلاء'
+            : stockRoleScope === 'clients'
+              ? 'مخزون العملاء'
+              : 'إجمالي المخزون المتوفر'
+          : stockSelectedPerson === 'my_stock'
+            ? `مخزوني الشخصي (${profile?.name || ''})`
+            : stockSelectedPerson === 'all_clients'
+              ? 'إجمالي مخزون كل عملائي'
+              : stockSelectedPerson === 'admin_vault'
+                ? 'خزنة الإدارة العامة'
+                : `مخزون ${usersByUid.get(stockSelectedPerson)?.name || ''}`;
+
+    const rows = STOCK_DENOMINATIONS.map((spec) => {
+      const eCount = availableStockData.electronicByPkg[spec.packageId] || 0;
+      const pCount = availableStockData.paperByPkg[spec.packageId] || 0;
+      return [
+        spec.label,
+        `${formatNumEn(eCount)} كرت`,
+        `${formatNumEn(pCount)} كرت`,
+        `${formatNumEn(eCount + pCount)} كرت`,
+      ];
+    });
+
+    const waLines = [
+      `📦 تقرير المخزون المتوفر — شبكة طيبة نت`,
+      `🏷 النطاق: ${scopeTitle}`,
+      `📊 إجمالي المخزون: ${formatNumEn(availableStockData.grandTotal)} كرت`,
+      `💳 إلكتروني: ${formatNumEn(availableStockData.totalElectronic)} | 📄 ورقي: ${formatNumEn(availableStockData.totalPaper)}`,
+      `────────────────────`,
+      ...STOCK_DENOMINATIONS.map((s) => {
+        const e = availableStockData.electronicByPkg[s.packageId] || 0;
+        const p = availableStockData.paperByPkg[s.packageId] || 0;
+        return `• ${s.label}: إلكتروني ${formatNumEn(e)} | ورقي ${formatNumEn(p)} | المجموع ${formatNumEn(e + p)}`;
+      }),
+      `────────────────────`,
+      `⚖️ مطابقة الجرد: المستلم (${formatNumEn(availableStockData.reconciliation.received)}) = المباع (${formatNumEn(availableStockData.reconciliation.sold)}) + المتبقي (${formatNumEn(availableStockData.reconciliation.remaining)}) + المسحوب/المرتجع (${formatNumEn(availableStockData.reconciliation.recalledOrReturned)})`,
+      `📞 ${SUPER_ADMIN_CONFIG.developerCredit}`,
+    ];
+    const shareText = waLines.join('\n');
+
+    if (mode === 'wa') {
+      openWhatsAppShare('', shareText);
+      notifySuccess('تم فتح واتساب لمشاركة تقرير المخزون المتوفر');
+      return;
     }
+
+    void runPdfExport({
+      title: 'تقرير المخزون المتوفر (3+3+2)',
+      subtitle: scopeTitle,
+      metaRows: [
+        { label: 'النطاق', value: scopeTitle },
+        { label: 'تاريخ الجرد', value: formatDateTimeAr(Date.now()) },
+      ],
+      tableHeaders: ['الفئة', 'إلكتروني', 'ورقي', 'الإجمالي'],
+      tableRows: rows,
+      summaryRows: [
+        { label: 'إجمالي الكروت الإلكترونية', value: `${formatNumEn(availableStockData.totalElectronic)} كرت` },
+        { label: 'إجمالي الكروت الورقية', value: `${formatNumEn(availableStockData.totalPaper)} كرت` },
+        { label: 'الإجمالي الكلي المتوفر', value: `${formatNumEn(availableStockData.grandTotal)} كرت`, highlight: true },
+      ],
+      fileName: 'تقرير_المخزون_المتوفر',
+      shareText,
+    });
   };
 
-  const openEntityDetailReport = (uid?: string) => {
-    if (uid) setSelectedEntityUid(uid);
-    setActiveReportId('entity_cards_detail');
+  const handleExportTopupHistory = (mode: 'pdf' | 'wa') => {
+    const periodText = periodArabicLabel(topupPeriod, topupSpecificDate);
+    const list = topupHistoryData.batches;
+    const waLines = [
+      `📥 سجل التغذيات — شبكة طيبة نت`,
+      `📅 الفترة: ${periodText}`,
+      topupHistoryData.focusedQuery ? `🔍 بحث: ${topupSearch.trim()}` : `📌 عدد الدفعات: ${formatNumEn(topupHistoryData.totalBatches)}`,
+      `📦 إجمالي الكروت المغذاة: ${formatNumEn(topupHistoryData.totalCards)} كرت`,
+      `💰 إجمالي القيمة: ${formatNumEn(topupHistoryData.totalAmount)} ر.ي`,
+      `────────────────────`,
+      ...list.slice(0, 25).map(
+        (b, i) =>
+          `${i + 1}. ${b.recipientName} | ${b.sourceLabel} | ${formatNumEn(b.totalCards)} كرت (${b.cardKindLabel}) | ${formatDateTimeAr(b.timestampMs)}`
+      ),
+      `📞 ${SUPER_ADMIN_CONFIG.developerCredit}`,
+    ];
+    const shareText = waLines.join('\n');
+
+    if (mode === 'wa') {
+      openWhatsAppShare('', shareText);
+      notifySuccess('تم فتح واتساب لمشاركة سجل التغذيات');
+      return;
+    }
+
+    const tableRows = list.slice(0, 60).map((b, i) => [
+      formatNumEn(i + 1),
+      b.recipientName,
+      b.sourceLabel,
+      `${formatNumEn(b.totalCards)} (${b.cardKindLabel})`,
+      b.items.map((it) => `${formatNumEn(it.quantity)}×${formatNumEn(it.price)}`).join(' ، ') || '—',
+      formatDateTimeAr(b.timestampMs),
+    ]);
+
+    void runPdfExport({
+      title: topupHistoryData.focusedQuery ? `سجل استلام التغذيات — ${topupSearch.trim()}` : 'سجل التغذيات الكامل',
+      subtitle: `الفترة: ${periodText}`,
+      metaRows: [
+        { label: 'الفترة الزمنية', value: periodText },
+        { label: 'عدد الدفعات', value: formatNumEn(topupHistoryData.totalBatches) },
+        { label: 'تاريخ الإصدار', value: formatDateTimeAr(Date.now()) },
+      ],
+      tableHeaders: ['#', 'المستفيد', 'المصدر', 'الكروت', 'الباقات', 'التاريخ'],
+      tableRows: tableRows.length > 0 ? tableRows : [['—', 'لا توجد دفعات تغذية', '—', '0', '—', '—']],
+      summaryRows: [
+        { label: 'إجمالي الكروت المغذاة', value: `${formatNumEn(topupHistoryData.totalCards)} كرت` },
+        { label: 'إجمالي قيمة التغذيات', value: `${formatNumEn(topupHistoryData.totalAmount)} ر.ي`, highlight: true },
+      ],
+      fileName: 'سجل_التغذيات',
+      shareText,
+    });
   };
 
-  // =========================================================================
-  // MAIN REPORTS HUB — SLEEK 1-LINE FILTER + SLIM KPI + 4 LUXURY ROYAL ICONS
-  // =========================================================================
-  if (!activeReportId) {
-    return (
-      <div dir="rtl" className="space-y-2.5 pb-16">
-        {/* Single Compact Filter & Refresh Bar (No Repeated Header Box) */}
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/70 p-2 shadow-sm flex items-center gap-2">
-          {(isAdmin || isAgent) && selectableAccounts.length > 0 ? (
-            <div className="flex items-center gap-1.5 flex-1 min-w-0">
-              <Filter className="w-4 h-4 text-[#D4AF37] shrink-0" />
-              <select
-                value={selectedEntityUid}
-                onChange={(e) => setSelectedEntityUid(e.target.value)}
-                aria-label="تصفية حسب الكل أو وكيل أو عميل محدد"
-                className="flex-1 min-w-0 rounded-xl bg-slate-50 dark:bg-slate-800 text-[#0F172A] dark:text-white px-2.5 py-1.5 text-xs font-extrabold border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-[#D4AF37]"
-              >
-                <option value="all">تصفية حسب: الكل</option>
-                {selectableAccounts.map((acc) => (
-                  <option key={acc.uid} value={acc.uid}>
-                    {acc.name} — {getRoleArabicLabel(acc.role)} ({acc.phone || '—'})
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : (
-            <div className="flex items-center gap-1.5 flex-1 min-w-0 px-1">
-              <Filter className="w-4 h-4 text-[#D4AF37] shrink-0" />
-              <span className="text-xs font-extrabold text-[#1A365D] dark:text-[#FDE68A] truncate">
-                {profile?.name || 'تقارير حسابي'}
-              </span>
-            </div>
-          )}
+  const handleExportAccounting = (mode: 'pdf' | 'wa', singleRow?: AccountingPersonRow) => {
+    const periodText = periodArabicLabel(accPeriod, accSpecificDate);
+    const list = singleRow ? [singleRow] : accountingData.rows;
+    const sum = list.reduce(
+      (acc, r) => ({
+        adminRight: acc.adminRight + r.adminRight,
+        agentRight: acc.agentRight + r.agentRight,
+        clientRight: acc.clientRight + r.clientRight,
+        paidAmount: acc.paidAmount + r.paidAmount,
+        debtAmount: acc.debtAmount + r.debtAmount,
+        returnedAmount: acc.returnedAmount + r.returnedAmount,
+      }),
+      { adminRight: 0, agentRight: 0, clientRight: 0, paidAmount: 0, debtAmount: 0, returnedAmount: 0 }
+    );
 
-          <button
-            type="button"
-            onClick={() => void refreshMyInventory(true)}
-            disabled={isRefreshingInventory}
-            className="px-3 py-1.5 rounded-xl bg-[#1A365D] hover:bg-[#0F172A] text-white text-xs font-extrabold flex items-center gap-1.5 shrink-0 border border-[#D4AF37]/60 transition"
+    const waLines = [
+      `⚖️ كشف المحاسبة والديون — شبكة طيبة نت`,
+      `📅 الفترة: ${periodText}`,
+      ...(singleRow ? [`👤 الحساب: ${singleRow.name} (${singleRow.roleLabel})`] : []),
+      `🏛 حق الإدارة: ${formatNumEn(sum.adminRight)} ر.ي`,
+      `🤝 حق الوكيل: ${formatNumEn(sum.agentRight)} ر.ي`,
+      `👤 حق العميل: ${formatNumEn(sum.clientRight)} ر.ي`,
+      `✅ المدفوع: ${formatNumEn(sum.paidAmount)} ر.ي`,
+      `⏳ المتبقي / الديون: ${formatNumEn(sum.debtAmount)} ر.ي`,
+      `↩️ المرتجع: ${formatNumEn(sum.returnedAmount)} ر.ي`,
+      `📞 ${SUPER_ADMIN_CONFIG.developerCredit}`,
+    ];
+    const shareText = waLines.join('\n');
+
+    if (mode === 'wa') {
+      openWhatsAppShare(singleRow?.phone || '', shareText);
+      notifySuccess('تم فتح واتساب لمشاركة كشف المحاسبة والديون');
+      return;
+    }
+
+    const tableRows = list.map((r) => [
+      r.name,
+      r.roleLabel,
+      `${formatNumEn(r.adminRight)} ر.ي`,
+      `${formatNumEn(r.agentRight)} ر.ي`,
+      `${formatNumEn(r.paidAmount)} ر.ي`,
+      `${formatNumEn(r.debtAmount)} ر.ي`,
+    ]);
+
+    void runPdfExport({
+      title: singleRow ? `كشف حساب — ${singleRow.name}` : 'تقرير المحاسبة والديون الشامل',
+      subtitle: `الفترة: ${periodText}`,
+      metaRows: [
+        { label: 'الفترة الزمنية', value: periodText },
+        { label: 'عدد الحسابات', value: formatNumEn(list.length) },
+        { label: 'تاريخ الإصدار', value: formatDateTimeAr(Date.now()) },
+      ],
+      tableHeaders: ['الحساب', 'الصفة', 'حق الإدارة', 'حق الوكيل', 'المدفوع', 'المتبقي/الديون'],
+      tableRows: tableRows.length > 0 ? tableRows : [['لا توجد بيانات', '—', '0', '0', '0', '0']],
+      summaryRows: [
+        { label: 'إجمالي حق الإدارة', value: `${formatNumEn(sum.adminRight)} ر.ي` },
+        { label: 'إجمالي حق الوكيل', value: `${formatNumEn(sum.agentRight)} ر.ي` },
+        { label: 'إجمالي حق العميل', value: `${formatNumEn(sum.clientRight)} ر.ي` },
+        { label: 'إجمالي المدفوع', value: `${formatNumEn(sum.paidAmount)} ر.ي` },
+        { label: 'إجمالي الديون المتبقية', value: `${formatNumEn(sum.debtAmount)} ر.ي`, highlight: true },
+      ],
+      fileName: singleRow ? `كشف_حساب_${singleRow.name}` : 'تقرير_المحاسبة_والديون',
+      sharePhone: singleRow?.phone || '',
+      shareText,
+    });
+  };
+
+  // Helper to render Stock 3+3+2 Grid
+  const renderDenominationGrid = (countsMap: Record<string, number>) => (
+    <div dir="rtl" className="grid grid-cols-6 gap-2">
+      {STOCK_DENOMINATIONS.map((spec) => {
+        const count = Math.max(0, Number(countsMap[spec.packageId] ?? 0));
+        return (
+          <div
+            key={spec.packageId}
+            className={`${spec.gridSpanClass} ${spec.tileClasses} rounded-xl border-2 py-2 px-1.5 flex flex-col items-center justify-center text-center shadow-xs`}
           >
-            <RefreshCw
-              className={`w-3.5 h-3.5 text-[#FDE68A] ${isRefreshingInventory ? 'animate-spin' : ''}`}
-            />
-            <span>تحديث</span>
-          </button>
-        </div>
-
-        {/* Slim Single-Row KPI Summary Strip */}
-        <div className="grid grid-cols-4 gap-1.5">
-          <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-1.5 py-1.5 text-center shadow-sm">
-            <p className="text-[9.5px] font-bold text-slate-500 truncate">المبيعات</p>
-            <p className="text-[11px] font-extrabold text-[#1A365D] dark:text-[#FDE68A] tabular-nums truncate mt-0.5">
-              {formatMoney(periodSalesData.totalAmount)}
-            </p>
+            <span className="text-[11px] font-bold leading-snug whitespace-nowrap">{spec.label}</span>
+            <div className="mt-0.5 flex items-baseline justify-center gap-1 tabular-nums">
+              <span className="text-base sm:text-lg font-extrabold leading-tight">
+                {formatCount(count, hideNumbers)}
+              </span>
+              <span className="text-[10px] font-bold opacity-85">كرت</span>
+            </div>
           </div>
-          <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-1.5 py-1.5 text-center shadow-sm">
-            <p className="text-[9.5px] font-bold text-slate-500 truncate">المخزون</p>
-            <p className="text-[11px] font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums truncate mt-0.5">
-              {formatNum(accountingData.totalAvailableCards)} كرت
-            </p>
-          </div>
-          <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-1.5 py-1.5 text-center shadow-sm">
-            <p className="text-[9.5px] font-bold text-slate-500 truncate">حق الإدارة</p>
-            <p className="text-[11px] font-extrabold text-blue-700 dark:text-sky-400 tabular-nums truncate mt-0.5">
-              {formatMoney(accountingData.totals.adminShare)}
-            </p>
-          </div>
-          <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-1.5 py-1.5 text-center shadow-sm">
-            <p className="text-[9.5px] font-bold text-slate-500 truncate">الديون</p>
-            <p className="text-[11px] font-extrabold text-red-600 dark:text-red-400 tabular-nums truncate mt-0.5">
-              {formatMoney(accountingData.totals.remainingDebt)}
-            </p>
-          </div>
-        </div>
+        );
+      })}
+    </div>
+  );
 
-        {/* 4 Luxury Compact Centered Icon Cards — All Fit in One Screen */}
-        <div className="grid grid-cols-2 gap-3 pt-0.5">
-          {FOUR_CORE_REPORTS.map((rep) => {
-            const IconComp = rep.icon;
-            return (
-              <button
-                key={rep.id}
-                type="button"
-                onClick={() => setActiveReportId(rep.id)}
-                className="royal-tile-3d rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/75 hover:border-[#D4AF37] h-[118px] sm:h-[124px] p-3 shadow-md hover:shadow-lg active:scale-[0.98] transition flex flex-col items-center justify-center gap-2.5 text-center"
-              >
-                <div
-                  className={`w-13 h-13 rounded-2xl bg-gradient-to-br ${rep.accent} text-white flex items-center justify-center border-2 border-[#D4AF37]/80 shadow-md`}
-                >
-                  <IconComp className="w-7 h-7 text-[#FDE68A]" />
-                </div>
-                <h3 className="text-xs sm:text-sm font-extrabold text-[#0F172A] dark:text-white leading-tight px-1">
-                  {rep.hubTitle}
-                </h3>
-              </button>
-            );
-          })}
-        </div>
+  const TABS: Array<{ id: ReportTabId; label: string; icon: React.FC<{ className?: string }> }> = [
+    { id: 'customer_sales', label: 'مبيعات الزبائن', icon: TrendingUp },
+    { id: 'available_stock', label: 'المخزون المتوفر', icon: Package },
+    { id: 'topup_history', label: 'سجل التغذيات', icon: Layers },
+    { id: 'accounting_debts', label: 'المحاسبة والديون', icon: Wallet },
+  ];
 
-        <ExportPreviewModal result={exportPreview} onClose={() => setExportPreview(null)} />
-      </div>
-    );
-  }
+  const PERIOD_OPTIONS: Array<{ id: PeriodFilter; label: string }> = [
+    { id: 'today', label: 'اليوم' },
+    { id: 'week', label: 'أسبوع' },
+    { id: 'month', label: 'شهر' },
+    { id: 'all', label: 'الكل' },
+    { id: 'date', label: 'تاريخ محدد' },
+  ];
 
-  // Helper for computing Admin & Agent/Client shares per sale row
-  const getSaleShares = (sale: SaleDoc) => {
-    const nominal = computeSaleNominalFaceValue(sale);
-    const buyerUser = sale.buyerId ? usersByUid.get(sale.buyerId) : undefined;
-    const rate = Number(
-      sale.discountRate ||
-        buyerUser?.discountRate ||
-        (buyerUser?.role === 'agent' ? 70 : buyerUser?.role === 'client' ? 80 : 100)
-    );
-    const adminShare = Math.round((nominal * Math.min(100, Math.max(0, rate))) / 100);
-    const entityShare = Math.max(0, nominal - adminShare);
-    return { nominal, adminShare, entityShare };
-  };
-
-  // =========================================================================
-  // ACTIVE REPORT DETAILED SCREEN (Ultra-Compact Blue Box + Instant Details + pb-20)
-  // =========================================================================
   return (
-    <div dir="rtl" className="flex-1 min-h-0 overflow-y-auto space-y-2 pb-20">
-      {/* Ultra-Compact Royal Blue Top Bar (<= 15% of screen: 1-row 4 tabs + 1-row entity filter & WA/PDF) */}
-      <div className="rounded-2xl bg-gradient-to-br from-[#1A365D] via-[#0F172A] to-[#1A365D] text-white p-2 border border-[#D4AF37]/80 shadow-md space-y-1.5">
-        {/* Row 1: Single Slim 4-Tab Bar */}
-        <div className="grid grid-cols-4 gap-1">
-          {FOUR_CORE_REPORTS.map((r) => (
+    <div dir="rtl" className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
+      {/* 4 COMPLETELY INDEPENDENT TABS (No duplicated fixed summary strip above!) */}
+      <div className="shrink-0 grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-white dark:bg-slate-900 p-1.5 rounded-2xl border-[1.5px] border-[#163269] dark:border-blue-500/40 shadow-sm">
+        {TABS.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
             <button
-              key={r.id}
+              key={tab.id}
               type="button"
-              onClick={() => setActiveReportId(r.id)}
-              className={`py-1.5 px-1 rounded-xl text-[11px] font-bold transition truncate border ${
-                activeReportId === r.id
-                  ? 'bg-[#D4AF37] text-[#0F172A] border-[#FDE68A] font-extrabold'
-                  : 'bg-white/10 text-white border-white/15 hover:bg-white/20'
+              onClick={() => setActiveTab(tab.id)}
+              className={`min-h-[40px] px-2 rounded-xl text-[11.5px] sm:text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+                active
+                  ? 'bg-[#0F2147] text-white border border-[#2563EB] shadow-sm'
+                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
-              {r.shortTitle}
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{tab.label}</span>
             </button>
-          ))}
-        </div>
-
-        {/* Row 2: Back-to-Hub + Entity Dropdown + ONLY WhatsApp & PDF Icons */}
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setActiveReportId(null)}
-            className="w-8 h-9 rounded-xl bg-white/15 hover:bg-white/25 text-white flex items-center justify-center shrink-0 transition"
-            aria-label="العودة لمركز التقارير"
-          >
-            <ArrowRight className="w-4 h-4 text-[#FDE68A]" />
-          </button>
-
-          {(isAdmin || isAgent) && selectableAccounts.length > 0 ? (
-            <select
-              value={selectedEntityUid}
-              onChange={(e) => setSelectedEntityUid(e.target.value)}
-              aria-label="اختيار الوكيل أو العميل"
-              className="flex-1 min-w-0 h-9 rounded-xl bg-white text-[#0F172A] px-2 text-xs font-extrabold border border-[#D4AF37] focus:outline-none"
-            >
-              <option value="all">الكل (الإدارة وجميع الوكلاء والعملاء)</option>
-              {selectableAccounts.map((acc) => (
-                <option key={acc.uid} value={acc.uid}>
-                  {acc.name} — {getRoleArabicLabel(acc.role)} ({acc.phone || '—'})
-                </option>
-              ))}
-            </select>
-          ) : (
-            <div className="flex-1 min-w-0 h-9 rounded-xl bg-white/10 border border-white/15 px-2.5 flex items-center text-xs font-extrabold text-[#FDE68A] truncate">
-              {profile?.name || 'حسابي'}
-            </div>
-          )}
-
-          <button
-            type="button"
-            disabled={Boolean(exportingKind)}
-            onClick={() => void handleExport('whatsapp')}
-            className="h-9 px-2.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-[11px] font-extrabold flex items-center justify-center gap-1 shrink-0 transition"
-            aria-label="مشاركة عبر واتساب"
-          >
-            <Send className="w-3.5 h-3.5" />
-            <span>واتساب</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={Boolean(exportingKind)}
-            onClick={() => void handleExport('pdf')}
-            className="h-9 px-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-[11px] font-extrabold flex items-center justify-center gap-1 shrink-0 transition"
-            aria-label="تصدير PDF"
-          >
-            <FileDown className="w-3.5 h-3.5" />
-            <span>PDF</span>
-          </button>
-        </div>
+          );
+        })}
       </div>
 
-      {/* ================================================================= */}
-      {/* TAB 1: الجرد (الكل / يومي / شهري + 4 أيقونات + الباقات الثماني)  */}
-      {/* ================================================================= */}
-      {activeReportId === 'daily_monthly_inventory' && (
-        <div className="space-y-2">
-          {/* Single Ultra-Slim Filter Row (h-8): الكل | يومي | شهري + 📅 + 🔍 */}
-          <div className="flex items-center gap-1">
-            <div className="grid grid-cols-3 gap-1 flex-1">
-              {(
-                [
-                  { id: 'all', label: 'الكل' },
-                  { id: 'daily', label: 'يومي' },
-                  { id: 'monthly', label: 'شهري' },
-                ] as Array<{ id: InventoryGranularity; label: string }>
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setInvGranularity(tab.id)}
-                  className={`h-8 rounded-xl text-[11px] font-extrabold border transition ${
-                    invGranularity === tab.id
-                      ? 'bg-[#1A365D] text-white border-[#D4AF37]'
-                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (invGranularity === 'all') setInvGranularity('daily');
-                setShowDatePicker((v) => !v);
-              }}
-              aria-label="اختيار التاريخ"
-              className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition ${
-                showDatePicker || invGranularity !== 'all'
-                  ? 'bg-[#D4AF37] text-[#0F172A] border-[#B4860B]'
-                  : 'bg-white dark:bg-slate-900 text-[#1A365D] dark:text-[#FDE68A] border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              <Calendar className="w-3.5 h-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowSearchInput((v) => !v)}
-              aria-label="بحث"
-              className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition ${
-                showSearchInput || search
-                  ? 'bg-[#1A365D] text-[#FDE68A] border-[#D4AF37]'
-                  : 'bg-white dark:bg-slate-900 text-[#1A365D] dark:text-[#FDE68A] border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              <Search className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {/* Collapsible Date Picker (opens ONLY when 📅 clicked) */}
-          {showDatePicker && (
-            <div className="rounded-xl bg-white dark:bg-slate-900 border border-[#D4AF37]/60 p-2 flex items-center gap-2">
-              <span className="text-[11px] font-extrabold text-slate-600 dark:text-slate-300 shrink-0">
-                {invGranularity === 'monthly' ? 'الشهر:' : 'التاريخ:'}
-              </span>
-              {invGranularity === 'monthly' ? (
-                <input
-                  type="month"
-                  value={selectedMonthIso}
-                  onChange={(e) => {
-                    setInvGranularity('monthly');
-                    setSelectedMonthIso(e.target.value);
-                  }}
-                  className="flex-1 h-8 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 text-xs font-bold text-slate-900 dark:text-white"
-                />
-              ) : (
-                <input
-                  type="date"
-                  value={selectedDayIso}
-                  onChange={(e) => {
-                    setInvGranularity('daily');
-                    setSelectedDayIso(e.target.value);
-                  }}
-                  className="flex-1 h-8 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 text-xs font-bold text-slate-900 dark:text-white"
-                />
-              )}
-              <button
-                type="button"
-                onClick={() => setShowDatePicker(false)}
-                className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-
-          {/* Collapsible Search Input (opens ONLY when 🔍 clicked) */}
-          {showSearchInput && (
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                inputMode="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="بحث باسم الوكيل أو العميل أو الهاتف..."
-                className="w-full h-8 pr-8 pl-8 rounded-xl border border-[#D4AF37]/70 bg-white dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-white focus:outline-none"
-                autoFocus
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch('')}
-                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* 4 Beautiful Compact Summary Icons: المستلم | الباقي | باع | المحاسبة والرصيد */}
-          <div className="grid grid-cols-4 gap-1.5">
-            <div className="rounded-xl bg-[#1A365D] text-white border border-[#D4AF37]/80 px-1.5 py-2 text-center shadow-sm">
-              <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-[#FDE68A]">
-                <Layers className="w-3 h-3 shrink-0" />
-                <span className="truncate">المستلم</span>
-              </div>
-              <p className="text-sm font-black mt-0.5 tabular-nums">
-                {formatNum(inventoryData.packageRows.reduce((s, r) => s + r.receivedQty, 0))}
-              </p>
-            </div>
-            <div className="rounded-xl bg-amber-500 text-[#0F172A] border border-amber-700/70 px-1.5 py-2 text-center shadow-sm">
-              <div className="flex items-center justify-center gap-1 text-[10px] font-extrabold">
-                <Package className="w-3 h-3 shrink-0" />
-                <span className="truncate">الباقي</span>
-              </div>
-              <p className="text-sm font-black mt-0.5 tabular-nums">
-                {formatNum(inventoryData.totalAvailableStock)}
-              </p>
-            </div>
-            <div className="rounded-xl bg-emerald-600 text-white border border-emerald-400/80 px-1.5 py-2 text-center shadow-sm">
-              <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-emerald-100">
-                <TrendingUp className="w-3 h-3 shrink-0" />
-                <span className="truncate">باع</span>
-              </div>
-              <p className="text-sm font-black mt-0.5 tabular-nums">
-                {formatNum(inventoryData.totalCards)}
-              </p>
-            </div>
-            <div className="rounded-xl bg-gradient-to-br from-[#0F172A] to-indigo-950 text-white border border-[#D4AF37]/70 px-1.5 py-2 text-center shadow-sm">
-              <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-[#FDE68A]">
-                <Wallet className="w-3 h-3 shrink-0" />
-                <span className="truncate">المحاسبة</span>
-              </div>
-              <p className="text-[11px] font-black mt-0.5 tabular-nums truncate">
-                {formatMoney(inventoryData.totalRevenue)}
-              </p>
-            </div>
-          </div>
-
-          {/* 8 Packages Breakdown Table — Immediately Visible Below Summary */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#D4AF37]/50 shadow-sm overflow-hidden">
-            <div className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-1.5">
-                <Layers className="w-3.5 h-3.5 text-[#D4AF37]" />
-                <h3 className="text-[11px] font-extrabold text-slate-900 dark:text-white">
-                  الباقات الثماني — {inventoryData.periodLabel}
-                </h3>
-              </div>
-              <span className="text-[10px] font-bold text-red-600 dark:text-red-400 tabular-nums">
-                متبقي آجل: {formatMoney(inventoryData.totalRemaining)}
-              </span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-right text-[11px]">
-                <thead className="bg-[#1A365D] text-white">
-                  <tr>
-                    <th className="py-1.5 px-2 font-extrabold">الفئة</th>
-                    <th className="py-1.5 px-2 font-extrabold text-center">استلم</th>
-                    <th className="py-1.5 px-2 font-extrabold text-center">باع</th>
-                    <th className="py-1.5 px-2 font-extrabold text-center">باقي</th>
-                    <th className="py-1.5 px-2 font-extrabold">القيمة</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {inventoryData.packageRows.map((row) => (
-                    <tr key={row.pkg.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td className="py-1.5 px-2 font-extrabold text-slate-900 dark:text-white whitespace-nowrap">
-                        {row.pkg.price} ({row.pkg.dataLabel})
-                      </td>
-                      <td className="py-1.5 px-2 font-bold text-center text-slate-600 dark:text-slate-300 tabular-nums">
-                        {formatNum(row.receivedQty)}
-                      </td>
-                      <td className="py-1.5 px-2 font-extrabold text-center text-emerald-700 dark:text-emerald-400 tabular-nums">
-                        {formatNum(row.soldQty)}
-                      </td>
-                      <td className="py-1.5 px-2 font-extrabold text-center text-blue-700 dark:text-sky-400 tabular-nums">
-                        {formatNum(row.remainingQty)}
-                      </td>
-                      <td className="py-1.5 px-2 font-extrabold text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
-                        {formatMoney(row.revenue)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-                <tfoot className="bg-amber-50/70 dark:bg-slate-800/90 border-t-2 border-[#D4AF37]">
-                  <tr>
-                    <td className="py-1.5 px-2 font-black text-[#1A365D] dark:text-[#FDE68A]">
-                      الإجمالي
-                    </td>
-                    <td className="py-1.5 px-2 font-black text-center tabular-nums">
-                      {formatNum(inventoryData.packageRows.reduce((s, r) => s + r.receivedQty, 0))}
-                    </td>
-                    <td className="py-1.5 px-2 font-black text-center text-emerald-700 dark:text-emerald-400 tabular-nums">
-                      {formatNum(inventoryData.totalCards)}
-                    </td>
-                    <td className="py-1.5 px-2 font-black text-center text-blue-700 dark:text-sky-400 tabular-nums">
-                      {formatNum(inventoryData.totalAvailableStock)}
-                    </td>
-                    <td className="py-1.5 px-2 font-black tabular-nums whitespace-nowrap">
-                      {formatMoney(inventoryData.totalRevenue)}
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-          </div>
-
-          {/* Per-Person Detailed Cards & 8-Package Breakdown */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between px-1">
-              <div className="flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5 text-[#D4AF37]" />
-                <h3 className="text-[11px] font-extrabold text-slate-900 dark:text-white">
-                  جرد تفصيلي لكل شخص ({formatNumEn(inventoryData.personRows.length)})
-                </h3>
-              </div>
-            </div>
-
-            {inventoryData.personRows.slice(0, visibleRowsCount).map((person) => {
-              const isExpanded = expandedInvPersonKey === person.key;
-              return (
-                <div
-                  key={person.key}
-                  className="rounded-2xl bg-white dark:bg-slate-900 border border-[#D4AF37]/50 shadow-sm overflow-hidden"
-                >
-                  <div className="p-2.5 flex flex-col gap-1.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-xs font-extrabold text-slate-900 dark:text-white leading-snug break-words">
-                            {person.name}
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded-md bg-[#1A365D]/10 dark:bg-white/10 text-[#1A365D] dark:text-[#FDE68A] text-[10px] font-extrabold whitespace-nowrap">
-                            {person.roleLabel}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] font-bold text-slate-500 mt-0.5 tabular-nums">
-                          <span>{person.phone}</span>
-                          <span>•</span>
-                          <span>استلم: {formatNum(person.receivedCards)}</span>
-                          <span>•</span>
-                          <span className="text-emerald-700 dark:text-emerald-400">
-                            باع: {formatNum(person.soldCards)}
-                          </span>
-                          <span>•</span>
-                          <span className="text-blue-700 dark:text-sky-400">
-                            باقي: {formatNum(person.remainingCards)}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="text-left shrink-0">
-                        <p className="text-xs font-extrabold text-[#1A365D] dark:text-[#FDE68A] tabular-nums">
-                          {formatMoney(person.totalAmount)}
-                        </p>
-                        {person.remainingAmount > 0 && (
-                          <p className="text-[10px] font-bold text-red-600 tabular-nums">
-                            متبقي: {formatMoney(person.remainingAmount)}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedInvPersonKey(isExpanded ? null : person.key)
-                        }
-                        className="h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-[#1A365D] dark:text-[#FDE68A] text-[11px] font-extrabold flex items-center justify-center gap-1"
-                      >
-                        {isExpanded ? (
-                          <>
-                            <ChevronUp className="w-3.5 h-3.5" />
-                            <span>إخفاء الفئات</span>
-                          </>
-                        ) : (
-                          <>
-                            <ChevronDown className="w-3.5 h-3.5" />
-                            <span>الباقات الثماني</span>
-                          </>
-                        )}
-                      </button>
-                      {person.uid && person.uid !== profile?.uid ? (
-                        <button
-                          type="button"
-                          onClick={() => openEntityDetailReport(person.uid)}
-                          className="h-8 rounded-xl bg-[#1A365D] hover:bg-[#0F172A] text-white text-[11px] font-extrabold flex items-center justify-center gap-1"
-                        >
-                          <CreditCard className="w-3.5 h-3.5 text-[#FDE68A]" />
-                          <span>كشف الكروت</span>
-                        </button>
-                      ) : (
-                        <div className="h-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-[10.5px] font-extrabold flex items-center justify-center">
-                          {formatNum(person.salesCount)} عملية
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {isExpanded && (
-                    <div className="border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-2 overflow-x-auto">
-                      <table className="w-full text-right text-[11px]">
-                        <thead>
-                          <tr className="text-slate-500 border-b border-slate-200 dark:border-slate-800">
-                            <th className="py-1 px-1.5 font-extrabold">الفئة</th>
-                            <th className="py-1 px-1.5 font-extrabold text-center">استلم</th>
-                            <th className="py-1 px-1.5 font-extrabold text-center">باع</th>
-                            <th className="py-1 px-1.5 font-extrabold text-center">باقي</th>
-                            <th className="py-1 px-1.5 font-extrabold">القيمة</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800">
-                          {person.byPackage.map((b) => (
-                            <tr key={b.pkgId}>
-                              <td className="py-1 px-1.5 font-extrabold whitespace-nowrap">
-                                {b.price} ({b.dataLabel})
-                              </td>
-                              <td className="py-1 px-1.5 font-bold text-center tabular-nums">{formatNum(b.received)}</td>
-                              <td className="py-1 px-1.5 font-extrabold text-center text-emerald-700 dark:text-emerald-400 tabular-nums">
-                                {formatNum(b.sold)}
-                              </td>
-                              <td className="py-1 px-1.5 font-extrabold text-center text-blue-700 dark:text-sky-400 tabular-nums">
-                                {formatNum(b.remaining)}
-                              </td>
-                              <td className="py-1 px-1.5 font-extrabold tabular-nums whitespace-nowrap">
-                                {formatMoney(b.value)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-
-            {inventoryData.personRows.length > visibleRowsCount && (
-              <div className="text-center pt-1">
-                <button
-                  type="button"
-                  onClick={() => setVisibleRowsCount((v) => v + PAGE_SIZE)}
-                  className="px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-xs font-extrabold text-[#1A365D] dark:text-[#FDE68A]"
-                >
-                  عرض المزيد ({formatNumEn(inventoryData.personRows.length - visibleRowsCount)} متبقي)
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ================================================================= */}
-      {/* TAB 2: المبيعات (الكل/اليوم/أسبوع/شهر + 📅 + 🔍 بسطر واحد نحيف)    */}
-      {/* ================================================================= */}
-      {activeReportId === 'period_sales' && (
-        <div className="space-y-2">
-          {/* Single Ultra-Slim Row (h-8): الكل | اليوم | أسبوع | شهر + 📅 + 🔍 */}
-          <div className="flex items-center gap-1">
-            <div className="grid grid-cols-4 gap-1 flex-1">
-              {(
-                [
-                  { id: 'all', label: 'الكل' },
-                  { id: 'today', label: 'اليوم' },
-                  { id: 'week', label: 'أسبوع' },
-                  { id: 'month', label: 'شهر' },
-                ] as Array<{ id: SalesPeriodTab; label: string }>
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    setSalesPeriod(tab.id);
-                    setCustomFromDate('');
-                    setCustomToDate('');
-                  }}
-                  className={`h-8 rounded-xl text-[11px] font-extrabold border transition ${
-                    salesPeriod === tab.id && !customFromDate && !customToDate
-                      ? 'bg-[#1A365D] text-white border-[#D4AF37]'
-                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowDatePicker((v) => !v)}
-              aria-label="تحديد فترة مخصصة"
-              className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition ${
-                showDatePicker || customFromDate || customToDate
-                  ? 'bg-[#D4AF37] text-[#0F172A] border-[#B4860B]'
-                  : 'bg-white dark:bg-slate-900 text-[#1A365D] dark:text-[#FDE68A] border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              <Calendar className="w-3.5 h-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowSearchInput((v) => !v)}
-              aria-label="بحث في المبيعات"
-              className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition ${
-                showSearchInput || search
-                  ? 'bg-[#1A365D] text-[#FDE68A] border-[#D4AF37]'
-                  : 'bg-white dark:bg-slate-900 text-[#1A365D] dark:text-[#FDE68A] border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              <Search className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {/* On-Demand Custom Date Range (ONLY opens when 📅 clicked) */}
-          {showDatePicker && (
-            <div className="rounded-xl bg-white dark:bg-slate-900 border border-[#D4AF37]/70 p-2 grid grid-cols-2 gap-1.5">
-              <div className="flex items-center gap-1">
-                <span className="text-[10.5px] font-bold text-slate-500 shrink-0">من:</span>
-                <input
-                  type="date"
-                  value={customFromDate}
-                  onChange={(e) => setCustomFromDate(e.target.value)}
-                  className="flex-1 min-w-0 h-8 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 text-[11px] font-bold text-slate-900 dark:text-white"
-                />
-              </div>
-              <div className="flex items-center gap-1">
-                <span className="text-[10.5px] font-bold text-slate-500 shrink-0">إلى:</span>
-                <input
-                  type="date"
-                  value={customToDate}
-                  onChange={(e) => setCustomToDate(e.target.value)}
-                  className="flex-1 min-w-0 h-8 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 text-[11px] font-bold text-slate-900 dark:text-white"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* On-Demand Search Input (ONLY opens when 🔍 clicked) */}
-          {showSearchInput && (
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                inputMode="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="بحث باسم المشتري أو الهاتف أو الفاتورة..."
-                className="w-full h-8 pr-8 pl-8 rounded-xl border border-[#D4AF37]/70 bg-white dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-white focus:outline-none"
-                autoFocus
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch('')}
-                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* 4 Beautiful Compact Summary Icons: المستلم/الفواتير | الباقي | باع | المحاسبة والرصيد */}
-          <div className="grid grid-cols-4 gap-1.5">
-            <div className="rounded-xl bg-[#1A365D] text-white border border-[#D4AF37]/80 px-1.5 py-2 text-center shadow-sm">
-              <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-[#FDE68A]">
-                <Layers className="w-3 h-3 shrink-0" />
-                <span className="truncate">المستلم</span>
-              </div>
-              <p className="text-sm font-black mt-0.5 tabular-nums">
-                {formatNum(periodSalesData.filtered.length)}
-              </p>
-            </div>
-            <div className="rounded-xl bg-amber-500 text-[#0F172A] border border-amber-700/70 px-1.5 py-2 text-center shadow-sm">
-              <div className="flex items-center justify-center gap-1 text-[10px] font-extrabold">
-                <Package className="w-3 h-3 shrink-0" />
-                <span className="truncate">الباقي</span>
-              </div>
-              <p className="text-[11px] font-black mt-0.5 tabular-nums truncate">
-                {formatMoney(periodSalesData.remainingTotal)}
-              </p>
-            </div>
-            <div className="rounded-xl bg-emerald-600 text-white border border-emerald-400/80 px-1.5 py-2 text-center shadow-sm">
-              <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-emerald-100">
-                <TrendingUp className="w-3 h-3 shrink-0" />
-                <span className="truncate">باع</span>
-              </div>
-              <p className="text-sm font-black mt-0.5 tabular-nums">
-                {formatNum(periodSalesData.totalCards)}
-              </p>
-            </div>
-            <div className="rounded-xl bg-gradient-to-br from-[#0F172A] to-indigo-950 text-white border border-[#D4AF37]/70 px-1.5 py-2 text-center shadow-sm">
-              <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-[#FDE68A]">
-                <Wallet className="w-3 h-3 shrink-0" />
-                <span className="truncate">المحاسبة</span>
-              </div>
-              <p className="text-[11px] font-black mt-0.5 tabular-nums truncate">
-                {formatMoney(periodSalesData.totalAmount)}
-              </p>
-            </div>
-          </div>
-
-          {/* 8-Package Strip for Active Sales Period */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#D4AF37]/50 p-2 shadow-sm">
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="text-[11px] font-extrabold text-[#1A365D] dark:text-[#FDE68A] flex items-center gap-1">
-                <Layers className="w-3.5 h-3.5 text-[#D4AF37]" />
-                الباقات الثماني ({periodSalesData.periodTitle})
-              </span>
-              <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                نقدي: {formatMoney(periodSalesData.cashTotal)}
-              </span>
-            </div>
-            <div className="grid grid-cols-4 sm:grid-cols-8 gap-1">
-              {displayPackages.map((pkg) => {
-                const soldQty = periodSalesData.denomBreakdown
-                  .filter((d) => d.denomination === pkg.price)
-                  .reduce((acc, d) => acc + Number(d.quantity || 0), 0);
-                const remQty = Number(pkg.availableCount || 0);
-                return (
-                  <div
-                    key={pkg.id}
-                    className="rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 p-1 text-center"
+      {/* SCROLLABLE ACTIVE TAB BODY */}
+      <div className="flex-1 min-h-0 overflow-y-auto taibah-scroll space-y-3 pb-24">
+        {/* ================================================================= */}
+        {/* TAB 1: «مبيعات الزبائن»                                            */}
+        {/* ================================================================= */}
+        {activeTab === 'customer_sales' && (
+          <>
+            {/* Period Filter + Export */}
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/60 dark:border-blue-500/40 p-3 shadow-sm space-y-2.5">
+              <div className="grid grid-cols-5 gap-1">
+                {PERIOD_OPTIONS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setSalesPeriod(p.id)}
+                    className={`min-h-[34px] rounded-xl text-[10.5px] sm:text-[11px] font-extrabold transition-all whitespace-nowrap px-1 ${
+                      salesPeriod === p.id
+                        ? 'bg-[#0F2147] text-white border border-[#2563EB]'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
                   >
-                    <p className="text-[10px] font-black text-[#1A365D] dark:text-[#FDE68A] tabular-nums">
-                      {pkg.price}
-                    </p>
-                    <p className="text-[9.5px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                      باع: {formatNum(soldQty)}
-                    </p>
-                    <p className="text-[9px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
-                      باقي: {formatNum(remQty)}
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+                    {p.label}
+                  </button>
+                ))}
+              </div>
 
-          {/* Per-Person Sales Breakdown */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between px-1">
-              <h3 className="text-[11px] font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5 text-[#D4AF37]" />
-                <span>مبيعات كل شخص ({formatNumEn(periodSalesData.byPerson.length)})</span>
-              </h3>
-              {focusedSalesPersonKey && (
-                <button
-                  type="button"
-                  onClick={() => setFocusedSalesPersonKey(null)}
-                  className="text-[11px] font-extrabold text-red-600 hover:underline"
-                >
-                  عرض الجميع ✕
-                </button>
+              {salesPeriod === 'date' && (
+                <div className="flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-[#1D4ED8] shrink-0" />
+                  <input
+                    type="date"
+                    value={salesSpecificDate}
+                    onChange={(e) => setSalesSpecificDate(e.target.value)}
+                    className="flex-1 min-h-[38px] rounded-xl border border-[#163269]/50 dark:border-blue-500/40 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold"
+                  />
+                </div>
               )}
-            </div>
 
-            {periodSalesData.byPerson.length === 0 ? (
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 text-center text-xs font-bold text-slate-500">
-                لا توجد مبيعات مسجلة في {periodSalesData.periodTitle}.
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                {periodSalesData.byPerson.slice(0, 35).map((person) => {
-                  const isFocused = focusedSalesPersonKey === person.key;
-                  return (
-                    <div
-                      key={person.key}
-                      className={`rounded-2xl bg-white dark:bg-slate-900 border p-2.5 shadow-sm transition space-y-1.5 ${
-                        isFocused
-                          ? 'border-[#D4AF37] ring-2 ring-[#D4AF37]/30'
-                          : 'border-slate-200 dark:border-slate-800 hover:border-[#D4AF37]/70'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-xs font-extrabold text-slate-900 dark:text-white break-words">
-                              {person.name}
-                            </span>
-                            <span className="px-1.5 py-0.5 rounded-md bg-[#1A365D]/10 dark:bg-white/10 text-[#1A365D] dark:text-[#FDE68A] text-[10px] font-extrabold">
-                              {person.roleLabel}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] font-bold text-slate-500 mt-0.5 tabular-nums">
-                            <span>{person.phone}</span>
-                            <span>•</span>
-                            <span>{formatNum(person.salesCount)} فاتورة</span>
-                            <span>•</span>
-                            <span className="text-[#1A365D] dark:text-[#FDE68A]">
-                              {formatNum(person.cardsCount)} كرت
-                            </span>
-                          </div>
-                        </div>
-                        <div className="text-left shrink-0">
-                          <p className="text-xs font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                            {formatMoney(person.netTotal)}
-                          </p>
-                          <p className="text-[10px] font-bold text-blue-700 dark:text-sky-400 tabular-nums">
-                            عمولة: {formatMoney(person.commissionValue)}
-                          </p>
-                        </div>
-                      </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[160px]">
+                  <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    inputMode="text"
+                    value={salesSearch}
+                    onChange={(e) => setSalesSearch(e.target.value)}
+                    placeholder="بحث باسم البائع أو الزبون أو الهاتف..."
+                    className="w-full min-h-[38px] rounded-xl border border-[#163269]/50 dark:border-blue-500/40 bg-slate-50 dark:bg-slate-800 pr-9 pl-3 text-xs font-bold focus:border-[#2563EB] focus:outline-none"
+                  />
+                </div>
 
-                      {person.byPkgCounts.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1">
-                          {person.byPkgCounts.map((pk) => (
-                            <span
-                              key={pk.pkgId}
-                              className="px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-extrabold text-slate-700 dark:text-slate-200 tabular-nums"
-                            >
-                              {pk.price}: {formatNum(pk.count)}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setFocusedSalesPersonKey(isFocused ? null : person.key)
-                          }
-                          className={`h-8 rounded-xl text-[11px] font-extrabold flex items-center justify-center gap-1 ${
-                            isFocused
-                              ? 'bg-[#D4AF37] text-[#0F172A]'
-                              : 'bg-slate-100 dark:bg-slate-800 text-[#1A365D] dark:text-[#FDE68A]'
-                          }`}
-                        >
-                          <span>
-                            {isFocused ? 'معروض بالأسفل ✓' : `الفواتير (${person.salesCount})`}
-                          </span>
-                        </button>
-                        {person.uid ? (
-                          <button
-                            type="button"
-                            onClick={() => openEntityDetailReport(person.uid)}
-                            className="h-8 rounded-xl bg-[#1A365D] hover:bg-[#0F172A] text-white text-[11px] font-extrabold flex items-center justify-center gap-1"
-                          >
-                            <CreditCard className="w-3.5 h-3.5 text-[#FDE68A]" />
-                            <span>كشف الكروت</span>
-                          </button>
-                        ) : (
-                          <div className="h-8 rounded-xl bg-slate-50 dark:bg-slate-800/50 text-[10.5px] font-bold text-slate-500 flex items-center justify-center">
-                            نقدي: {formatMoney(person.cashTotal)}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Complete "لمن باع" Invoices & Operations Table */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-            <div className="px-2.5 py-2 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-              <h3 className="text-[11px] font-extrabold text-slate-900 dark:text-white truncate">
-                {focusedSalesPersonKey
-                  ? `تفاصيل «لمن باع» — ${
-                      periodSalesData.byPerson.find((p) => p.key === focusedSalesPersonKey)?.name || ''
-                    }`
-                  : `تفاصيل المبيعات و«لمن باع» — ${periodSalesData.periodTitle}`}
-              </h3>
-              <span className="text-[10.5px] font-extrabold text-[#1A365D] dark:text-[#FDE68A] shrink-0">
-                {formatNumEn(displayedSalesList.length)} عملية
-              </span>
-            </div>
-            {displayedSalesList.length === 0 ? (
-              <div className="p-5 text-center text-xs font-bold text-slate-500">
-                لا توجد عمليات مطابقة.
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-right text-[11px]">
-                  <thead className="bg-[#1A365D] text-white">
-                    <tr>
-                      <th className="py-1.5 px-2 font-extrabold">المشتري (لمن باع)</th>
-                      <th className="py-1.5 px-2 font-extrabold">الكرت / الفئة</th>
-                      <th className="py-1.5 px-2 font-extrabold">التاريخ والوقت</th>
-                      <th className="py-1.5 px-2 font-extrabold">السعر</th>
-                      <th className="py-1.5 px-2 font-extrabold">حق الإدارة</th>
-                      <th className="py-1.5 px-2 font-extrabold">حق الوكيل/العميل</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {displayedSalesList.slice(0, visibleRowsCount).map((sale) => {
-                      const { nominal, adminShare, entityShare } = getSaleShares(sale);
-                      const firstCard = sale.cardNumbers?.[0];
-                      const pkgSummary =
-                        sale.items && sale.items.length > 0
-                          ? sale.items.map((it) => `${it.price}×${it.quantity}`).join('، ')
-                          : `${formatNum(sale.totalCards)} كرت`;
-                      return (
-                        <tr key={sale.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                          <td className="py-1.5 px-2 whitespace-nowrap">
-                            <div className="font-extrabold text-slate-900 dark:text-white">
-                              {sale.buyerName || 'مستهلك مباشر'}
-                            </div>
-                            <div className="text-[10px] font-bold text-slate-500 tabular-nums">
-                              {sale.buyerPhone || '—'} • {paymentMethodLabelAr(sale.paymentMethod)}
-                            </div>
-                          </td>
-                          <td className="py-1.5 px-2 whitespace-nowrap">
-                            <div className="font-extrabold text-[#1A365D] dark:text-[#FDE68A] tabular-nums">
-                              {pkgSummary}
-                            </div>
-                            {firstCard && (
-                              <div className="text-[10px] font-mono font-bold text-slate-500 tabular-nums">
-                                {firstCard}
-                                {(sale.cardNumbers?.length || 0) > 1
-                                  ? ` (+${(sale.cardNumbers?.length || 1) - 1})`
-                                  : ''}
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-1.5 px-2 font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap tabular-nums">
-                            {formatDateTimeAr(sale.createdAt)}
-                          </td>
-                          <td className="py-1.5 px-2 font-extrabold text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
-                            {formatMoney(nominal)}
-                          </td>
-                          <td className="py-1.5 px-2 font-extrabold text-blue-700 dark:text-sky-400 tabular-nums whitespace-nowrap">
-                            {formatMoney(adminShare)}
-                          </td>
-                          <td className="py-1.5 px-2 font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
-                            {formatMoney(entityShare)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-                {displayedSalesList.length > visibleRowsCount && (
-                  <div className="p-2.5 text-center border-t border-slate-100 dark:border-slate-800">
-                    <button
-                      type="button"
-                      onClick={() => setVisibleRowsCount((v) => v + PAGE_SIZE)}
-                      className="px-4 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-extrabold text-[#1A365D] dark:text-[#FDE68A]"
-                    >
-                      عرض المزيد ({formatNumEn(displayedSalesList.length - visibleRowsCount)} متبقي)
-                    </button>
-                  </div>
+                {!isClient && (
+                  <select
+                    value={salesSelectedPerson}
+                    onChange={(e) => setSalesSelectedPerson(e.target.value)}
+                    className="min-h-[38px] rounded-xl border border-[#163269]/50 dark:border-blue-500/40 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-extrabold max-w-[180px]"
+                  >
+                    <option value="all">كل البائعين</option>
+                    {scopedUsers.map((u) => (
+                      <option key={u.uid} value={u.uid}>
+                        {u.name} ({getRoleArabicLabel(u.role)})
+                      </option>
+                    ))}
+                  </select>
                 )}
               </div>
-            )}
-          </div>
-        </div>
-      )}
 
-      {/* ================================================================= */}
-      {/* TAB 3: الوكيل (الأيقونات الأربع + الباقات الثماني + لمن باع فوراً) */}
-      {/* ================================================================= */}
-      {activeReportId === 'entity_cards_detail' && (
-        <div className="space-y-2">
-          {effectiveDetailUser ? (
-            <>
-              {/* Ultra-Slim 1-Line Account Identity Strip (zero wasted vertical space) */}
-              <div className="h-8 px-2.5 rounded-xl bg-white dark:bg-slate-900 border border-[#D4AF37]/60 flex items-center justify-between gap-2 text-[11px] font-extrabold shadow-xs">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <UserCheck className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                  <span className="text-[#1A365D] dark:text-white truncate">
-                    {effectiveDetailUser.name}
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded bg-[#1A365D]/10 dark:bg-white/10 text-[#1A365D] dark:text-[#FDE68A] text-[9.5px] shrink-0">
-                    {getRoleArabicLabel(effectiveDetailUser.role)}
-                  </span>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleExportCustomerSales('pdf')}
+                  className="h-9 rounded-xl bg-[#0F2147] hover:bg-[#163269] text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+                >
+                  <FileDown className="w-4 h-4" />
+                  <span>تصدير PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportCustomerSales('wa')}
+                  className="h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>مشاركة واتساب</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Customer Sales Dedicated Summary Card */}
+            <div className="rounded-2xl bg-gradient-to-l from-[#0F2147] via-[#163269] to-[#1D4ED8] border-[1.5px] border-[#2563EB]/70 p-3.5 text-white shadow-md space-y-2.5">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-xl bg-white/10 border border-white/15 p-2.5 text-center">
+                  <div className="text-[10.5px] font-bold text-blue-100">عدد الكروت المباعة للزبائن</div>
+                  <div className="text-lg font-extrabold tabular-nums mt-0.5 whitespace-nowrap">
+                    {formatCount(customerSalesData.totalCards, hideNumbers)} كرت
+                  </div>
                 </div>
-                <span className="text-[10.5px] font-bold text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                  {effectiveDetailUser.phone || '—'}
-                </span>
+                <div className="rounded-xl bg-white/10 border border-white/15 p-2.5 text-center">
+                  <div className="text-[10.5px] font-bold text-blue-100">إجمالي القيمة</div>
+                  <div className="text-lg font-extrabold text-emerald-300 tabular-nums mt-0.5 whitespace-nowrap">
+                    {formatYER(customerSalesData.totalValue, hideNumbers)}
+                  </div>
+                </div>
               </div>
 
-              {/* Immediately Renders: 4 Summary Icons -> 8-Package Strip -> Full 'لمن باع' & Remaining Cards */}
-              <AgentCardAuditModal
-                targetUser={effectiveDetailUser}
-                hideNumbers={hideNumbers}
-                mode="inline"
-              />
+              <div className="rounded-xl bg-white/15 border border-blue-200/35 px-3 py-2 flex items-center gap-2 text-xs font-extrabold">
+                <Award className="w-4 h-4 text-emerald-300 shrink-0" />
+                <span className="truncate">
+                  {customerSalesData.topSeller
+                    ? `🏆 الأكثر مبيعاً: ${customerSalesData.topSeller.sellerName} — ${formatCount(customerSalesData.topSeller.cardsCount, hideNumbers)} كرت`
+                    : '🏆 الأكثر مبيعاً: لا توجد مبيعات زبائن في هذه الفترة'}
+                </span>
+              </div>
+            </div>
 
-              {/* Complete Chronological Activity Log (Receive / Sale / Payment / Recall-Return) */}
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-                <div className="px-2.5 py-2 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <CreditCard className="w-3.5 h-3.5 text-[#D4AF37]" />
-                      <h3 className="text-[11px] font-extrabold text-slate-900 dark:text-white">
-                        سجل الحركات بالتاريخ والوقت
-                      </h3>
-                    </div>
-                    <span className="text-[10.5px] font-extrabold text-[#1A365D] dark:text-[#FDE68A]">
-                      {formatNumEn(filteredDetailActivity.length)} حركة
-                    </span>
-                  </div>
+            {/* Ranked Sellers List */}
+            {customerSalesData.ranked.length === 0 ? (
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/40 p-8 text-center">
+                <TrendingUp className="w-9 h-9 mx-auto text-[#1D4ED8] mb-2" />
+                <h3 className="text-sm font-extrabold">لا توجد مبيعات زبائن في هذه الفترة (0)</h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  يعرض هذا التبويب مبيعات المستهلك المباشرة فقط دون فواتير الجملة والتغذيات.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {customerSalesData.ranked.slice(0, salesVisibleLimit).map((row, idx) => (
+                  <SellerSalesCard
+                    key={row.sellerId}
+                    row={row}
+                    rank={idx + 1}
+                    expanded={expandedSellerId === row.sellerId}
+                    hideNumbers={hideNumbers}
+                    onToggle={() =>
+                      setExpandedSellerId((prev) => (prev === row.sellerId ? null : row.sellerId))
+                    }
+                    onExportPdf={() => handleExportCustomerSales('pdf', row)}
+                    onExportWa={() => handleExportCustomerSales('wa', row)}
+                  />
+                ))}
 
-                  <div className="flex flex-wrap items-center gap-1">
+                {customerSalesData.ranked.length > salesVisibleLimit && (
+                  <button
+                    type="button"
+                    onClick={() => setSalesVisibleLimit((n) => n + PAGE_SIZE)}
+                    className="w-full h-11 rounded-xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] text-[#0F2147] dark:text-blue-200 text-xs font-extrabold"
+                  >
+                    عرض المزيد ({formatNumEn(customerSalesData.ranked.length - salesVisibleLimit)} متبقي)
+                  </button>
+                )}
+
+                {/* Grand Total Row */}
+                <div className="rounded-2xl bg-[#0F2147] text-white px-4 py-3 flex items-center justify-between gap-2 text-xs font-extrabold tabular-nums">
+                  <span>الإجمالي الكلي ({formatNumEn(customerSalesData.totalInvoices)} عملية)</span>
+                  <span className="whitespace-nowrap">
+                    {formatCount(customerSalesData.totalCards, hideNumbers)} كرت •{' '}
+                    {formatYER(customerSalesData.totalValue, hideNumbers)}
+                  </span>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* ================================================================= */}
+        {/* TAB 2: «المخزون المتوفر» (Live onSnapshot + 3+3+2 + Reconciliation) */}
+        {/* ================================================================= */}
+        {activeTab === 'available_stock' && (
+          <>
+            {/* Role-Isolated Filter Bar (Hidden completely for Clients) */}
+            {!isClient && (
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/60 dark:border-blue-500/40 p-3 shadow-sm space-y-2.5">
+                {isAdmin && (
+                  <div className="grid grid-cols-3 gap-1.5">
                     {(
                       [
                         { id: 'all', label: 'الكل' },
-                        { id: 'receive', label: 'استلام' },
-                        { id: 'sale', label: 'مبيعات' },
-                        { id: 'payment', label: 'سداد' },
-                        { id: 'return', label: 'مرتجع' },
-                      ] as Array<{ id: ActivityFilterType; label: string }>
-                    ).map((f) => (
+                        { id: 'agents', label: 'الوكلاء' },
+                        { id: 'clients', label: 'العملاء' },
+                      ] as Array<{ id: StockRoleScope; label: string }>
+                    ).map((s) => (
                       <button
-                        key={f.id}
+                        key={s.id}
                         type="button"
-                        onClick={() => setActivityFilter(f.id)}
-                        className={`px-2 py-1 rounded-lg text-[10.5px] font-extrabold transition ${
-                          activityFilter === f.id
-                            ? 'bg-[#1A365D] text-[#FDE68A]'
-                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                        onClick={() => {
+                          setStockRoleScope(s.id);
+                          setStockSelectedPerson('all');
+                        }}
+                        className={`min-h-[36px] rounded-xl text-xs font-extrabold transition-all ${
+                          stockRoleScope === s.id
+                            ? 'bg-[#0F2147] text-white border border-[#2563EB]'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                         }`}
                       >
-                        {f.label}
+                        {s.label}
                       </button>
                     ))}
                   </div>
-                </div>
-
-                {filteredDetailActivity.length === 0 ? (
-                  <div className="p-5 text-center text-xs font-bold text-slate-500">
-                    لا توجد حركات مطابقة لهذا التصنيف حالياً.
-                  </div>
-                ) : (
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {filteredDetailActivity.slice(0, detailActivityVisible).map((ev) => (
-                      <div
-                        key={ev.id}
-                        className="px-2.5 py-2 flex items-start justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/40"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span
-                              className={`px-1.5 py-0.5 rounded text-[9.5px] font-extrabold whitespace-nowrap ${
-                                ev.category === 'sale'
-                                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                  : ev.category === 'receive'
-                                    ? 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300'
-                                    : ev.category === 'return'
-                                      ? 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
-                                      : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                              }`}
-                            >
-                              {ev.badgeLabel}
-                            </span>
-                            <p className="text-xs font-extrabold text-slate-900 dark:text-white break-words">
-                              {ev.title}
-                            </p>
-                          </div>
-                          <p className="text-[10.5px] font-bold text-slate-500 dark:text-slate-400 mt-0.5 break-words">
-                            {ev.subtitle}
-                          </p>
-                          <p className="text-[10px] font-bold text-slate-400 mt-0.5 tabular-nums">
-                            {ev.timeMs > 0 ? formatDateTimeAr(new Date(ev.timeMs)) : '—'}
-                          </p>
-                        </div>
-                        <div className="text-left shrink-0">
-                          <p className="text-xs font-extrabold text-[#1A365D] dark:text-[#FDE68A] tabular-nums">
-                            {formatMoney(ev.amount)}
-                          </p>
-                          <p className="text-[10px] font-bold text-slate-500">{ev.statusLabel}</p>
-                        </div>
-                      </div>
-                    ))}
-                    {filteredDetailActivity.length > detailActivityVisible && (
-                      <div className="p-2.5 text-center">
-                        <button
-                          type="button"
-                          onClick={() => setDetailActivityVisible((v) => v + PAGE_SIZE)}
-                          className="px-4 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-extrabold text-[#1A365D] dark:text-[#FDE68A]"
-                        >
-                          عرض المزيد (
-                          {formatNumEn(filteredDetailActivity.length - detailActivityVisible)} متبقي)
-                        </button>
-                      </div>
-                    )}
-                  </div>
                 )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative flex-1 min-w-[150px]">
+                    <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      inputMode="text"
+                      value={stockSearch}
+                      onChange={(e) => setStockSearch(e.target.value)}
+                      placeholder={isAdmin ? 'بحث عن وكيل أو عميل...' : 'بحث في عملائي...'}
+                      className="w-full min-h-[38px] rounded-xl border border-[#163269]/50 dark:border-blue-500/40 bg-slate-50 dark:bg-slate-800 pr-9 pl-3 text-xs font-bold focus:border-[#2563EB] focus:outline-none"
+                    />
+                  </div>
+
+                  <select
+                    value={stockSelectedPerson}
+                    onChange={(e) => setStockSelectedPerson(e.target.value)}
+                    className="min-h-[38px] rounded-xl border border-[#163269]/50 dark:border-blue-500/40 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-extrabold max-w-[200px]"
+                  >
+                    {isAdmin ? (
+                      <>
+                        <option value="all">الكل في النطاق</option>
+                        <option value="admin_vault">خزنة الإدارة العامة فقط</option>
+                      </>
+                    ) : (
+                      <>
+                        <option value="all">مخزوني + كل عملائي</option>
+                        <option value="my_stock">مخزوني الشخصي فقط</option>
+                        <option value="all_clients">إجمالي كل عملائي</option>
+                      </>
+                    )}
+                    {stockPersonOptions.map((u) => (
+                      <option key={u.uid} value={u.uid}>
+                        {u.name} ({getRoleArabicLabel(u.role)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
-            </>
-          ) : (
-            <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-dashed border-[#D4AF37]/70 p-5 text-center space-y-1.5">
-              <UserCheck className="w-8 h-8 mx-auto text-[#D4AF37]" />
-              <p className="text-xs font-extrabold text-slate-800 dark:text-white">
-                اختر أي وكيل أو عميل من القائمة أعلاه لعرض كشفه الكامل فوراً
-              </p>
-            </div>
-          )}
-        </div>
-      )}
+            )}
 
-      {/* ================================================================= */}
-      {/* TAB 4: المحاسبة (4 أيقونات + الحقوق + مطابقة الباقات الثماني)      */}
-      {/* ================================================================= */}
-      {activeReportId === 'accounting_full_inventory' && (
-        <div className="space-y-2">
-          {/* Ultra-Slim 1-Line Status & Search Icon Row (h-8) */}
-          <div className="flex items-center justify-between gap-1.5 h-8 px-2.5 rounded-xl bg-white dark:bg-slate-900 border border-[#D4AF37]/60">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span className="text-[11px] font-extrabold text-[#1A365D] dark:text-[#FDE68A] truncate">
-                مطابقة جرد الكروت الكاملة — 100% ✓
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowSearchInput((v) => !v)}
-              aria-label="بحث في الكشف المحاسبي"
-              className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition ${
-                showSearchInput || search
-                  ? 'bg-[#1A365D] text-[#FDE68A]'
-                  : 'bg-slate-100 dark:bg-slate-800 text-[#1A365D] dark:text-[#FDE68A]'
-              }`}
-            >
-              <Search className="w-3.5 h-3.5" />
-            </button>
-          </div>
+            {/* Non-Clipping Dark Navy Header Bar */}
+            <div className="rounded-2xl bg-gradient-to-l from-[#0F2147] via-[#163269] to-[#1D4ED8] border-[1.5px] border-[#2563EB]/70 px-3.5 py-3 shadow-md flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <div className="w-9 h-9 rounded-xl bg-white/15 border border-blue-300/50 text-blue-100 flex items-center justify-center shrink-0">
+                  <Package className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs sm:text-sm font-extrabold text-white leading-snug break-words">
+                    إجمالي المخزون المتوفر:{' '}
+                    <span className="tabular-nums whitespace-nowrap">
+                      {formatCount(availableStockData.grandTotal, hideNumbers)} كرت
+                    </span>
+                  </div>
+                  <div className="text-[10.5px] font-bold text-blue-100">
+                    {!liveCardsReady && isOnline
+                      ? 'جاري مزامنة المخزون المباشر...'
+                      : isOnline
+                        ? 'مرتبط لحظياً بالكروت غير المباعة'
+                        : 'عرض فوري من الذاكرة المحلية (أوفلاين)'}
+                  </div>
+                </div>
+              </div>
 
-          {showSearchInput && (
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                inputMode="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="بحث باسم الوكيل أو العميل أو الرقم..."
-                className="w-full h-8 pr-8 pl-8 rounded-xl border border-[#D4AF37]/70 bg-white dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-white focus:outline-none"
-                autoFocus
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch('')}
-                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+              <button
+                type="button"
+                disabled={isRefreshingInventory}
+                onClick={() => {
+                  setStockRefreshNonce((n) => n + 1);
+                  void refreshMyInventory(true);
+                }}
+                className="shrink-0 min-h-[36px] px-3.5 rounded-xl bg-white text-[#0F2147] border border-blue-200 text-xs font-extrabold flex items-center gap-1.5 shadow-xs whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-[#1D4ED8] ${isRefreshingInventory ? 'animate-spin' : ''}`} />
+                <span>تحديث</span>
+              </button>
+            </div>
+
+            {/* Frame 1: Electronic Cards (3+3+2) */}
+            <section className="rounded-2xl border-[1.5px] border-[#163269] dark:border-blue-500/45 bg-white dark:bg-slate-900 p-3 shadow-sm space-y-2.5">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-7 h-7 rounded-lg bg-[#0F2147] text-white flex items-center justify-center shrink-0">
+                    <CreditCard className="w-4 h-4" />
+                  </span>
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                    الكروت الإلكترونية
+                  </h3>
+                </div>
+                <span className="shrink-0 px-2.5 py-1 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-300 dark:border-blue-700 text-xs font-extrabold text-[#0F2147] dark:text-blue-200 tabular-nums whitespace-nowrap">
+                  الإجمالي: {formatCount(availableStockData.totalElectronic, hideNumbers)} كرت
+                </span>
+              </div>
+              {renderDenominationGrid(availableStockData.electronicByPkg)}
+            </section>
+
+            {/* Frame 2: Paper Cards (3+3+2) */}
+            <section className="rounded-2xl border-[1.5px] border-[#163269] dark:border-blue-500/45 bg-white dark:bg-slate-900 p-3 shadow-sm space-y-2.5">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-7 h-7 rounded-lg bg-[#1D4ED8] text-white flex items-center justify-center shrink-0">
+                    <FileText className="w-4 h-4" />
+                  </span>
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                    الكروت الورقية
+                  </h3>
+                </div>
+                <span className="shrink-0 px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-extrabold text-slate-800 dark:text-slate-100 tabular-nums whitespace-nowrap">
+                  الإجمالي: {formatCount(availableStockData.totalPaper, hideNumbers)} كرت
+                </span>
+              </div>
+              {renderDenominationGrid(availableStockData.paperByPkg)}
+            </section>
+
+            {/* Collapsible Mathematical Reconciliation Card */}
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/65 dark:border-blue-500/40 overflow-hidden shadow-sm">
+              <button
+                type="button"
+                onClick={() => setReconciliationOpen((v) => !v)}
+                className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-right"
+              >
+                <span className="flex items-center gap-2 text-xs font-extrabold text-[#0F2147] dark:text-blue-200">
+                  <Scale className="w-4 h-4 text-[#1D4ED8] shrink-0" />
+                  <span>مطابقة الجرد الرياضي (إجمالي المستلم = المباع + المتبقي + المسحوب)</span>
+                </span>
+                {reconciliationOpen ? (
+                  <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+                )}
+              </button>
+
+              {reconciliationOpen && (
+                <div className="px-3.5 pb-3.5 pt-1 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                    <div className="rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 p-2">
+                      <div className="text-[10px] font-bold text-slate-600 dark:text-slate-300">إجمالي المستلم</div>
+                      <div className="text-sm font-extrabold text-[#0F2147] dark:text-blue-200 tabular-nums">
+                        {formatCount(availableStockData.reconciliation.received, hideNumbers)}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 p-2">
+                      <div className="text-[10px] font-bold text-slate-600 dark:text-slate-300">المباع</div>
+                      <div className="text-sm font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                        {formatCount(availableStockData.reconciliation.sold, hideNumbers)}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 p-2">
+                      <div className="text-[10px] font-bold text-slate-600 dark:text-slate-300">المتبقي حالياً</div>
+                      <div className="text-sm font-extrabold text-indigo-700 dark:text-indigo-300 tabular-nums">
+                        {formatCount(availableStockData.reconciliation.remaining, hideNumbers)}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-2">
+                      <div className="text-[10px] font-bold text-slate-600 dark:text-slate-300">المسحوب / المرتجع</div>
+                      <div className="text-sm font-extrabold text-slate-800 dark:text-slate-200 tabular-nums">
+                        {formatCount(availableStockData.reconciliation.recalledOrReturned, hideNumbers)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-700 px-3 py-2 flex items-center justify-center gap-1.5 text-[11px] font-extrabold text-emerald-800 dark:text-emerald-300 tabular-nums">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>
+                      مطابق 100%: {formatNumEn(availableStockData.reconciliation.received)} ={' '}
+                      {formatNumEn(availableStockData.reconciliation.sold)} +{' '}
+                      {formatNumEn(availableStockData.reconciliation.remaining)} +{' '}
+                      {formatNumEn(availableStockData.reconciliation.recalledOrReturned)}
+                    </span>
+                  </div>
+                </div>
               )}
             </div>
-          )}
 
-          {/* 4 Beautiful Compact Summary Icons: المستلم/المستورد | الباقي | باع | حق الإدارة */}
-          <div className="grid grid-cols-4 gap-1.5">
-            <div className="rounded-xl bg-[#1A365D] text-white border border-[#D4AF37]/80 px-1.5 py-2 text-center shadow-sm">
-              <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-[#FDE68A]">
-                <Layers className="w-3 h-3 shrink-0" />
-                <span className="truncate">المستلم</span>
-              </div>
-              <p className="text-sm font-black mt-0.5 tabular-nums">
-                {formatNum(accountingData.totalUploadedCards)}
-              </p>
+            {/* Export buttons for Tab 2 */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleExportAvailableStock('pdf')}
+                className="h-10 rounded-xl bg-[#0F2147] hover:bg-[#163269] text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+              >
+                <FileDown className="w-4 h-4" />
+                <span>تصدير المخزون PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportAvailableStock('wa')}
+                className="h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+              >
+                <Send className="w-4 h-4" />
+                <span>مشاركة المخزون واتساب</span>
+              </button>
             </div>
-            <div className="rounded-xl bg-amber-500 text-[#0F172A] border border-amber-700/70 px-1.5 py-2 text-center shadow-sm">
-              <div className="flex items-center justify-center gap-1 text-[10px] font-extrabold">
-                <Package className="w-3 h-3 shrink-0" />
-                <span className="truncate">الباقي</span>
-              </div>
-              <p className="text-sm font-black mt-0.5 tabular-nums">
-                {formatNum(accountingData.totalAvailableCards)}
-              </p>
-            </div>
-            <div className="rounded-xl bg-emerald-600 text-white border border-emerald-400/80 px-1.5 py-2 text-center shadow-sm">
-              <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-emerald-100">
-                <TrendingUp className="w-3 h-3 shrink-0" />
-                <span className="truncate">باع</span>
-              </div>
-              <p className="text-sm font-black mt-0.5 tabular-nums">
-                {formatNum(accountingData.totalSoldCards)}
-              </p>
-            </div>
-            <div className="rounded-xl bg-gradient-to-br from-[#0F172A] to-indigo-950 text-white border border-[#D4AF37]/70 px-1.5 py-2 text-center shadow-sm">
-              <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-[#FDE68A]">
-                <Wallet className="w-3 h-3 shrink-0" />
-                <span className="truncate">حق الإدارة</span>
-              </div>
-              <p className="text-[11px] font-black mt-0.5 tabular-nums truncate">
-                {formatMoney(accountingData.totals.adminShare)}
-              </p>
-            </div>
-          </div>
+          </>
+        )}
 
-          {/* Compact Financial Rights Strip */}
-          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-            <div className="rounded-xl bg-white dark:bg-slate-900 border border-[#D4AF37]/60 p-2 text-center">
-              <p className="text-[9.5px] font-bold text-slate-500">حق الإدارة</p>
-              <p className="text-[11px] font-black text-[#1A365D] dark:text-[#FDE68A] tabular-nums truncate mt-0.5">
-                {formatMoney(accountingData.totals.adminShare)}
-              </p>
-            </div>
-            <div className="rounded-xl bg-white dark:bg-slate-900 border border-emerald-500/40 p-2 text-center">
-              <p className="text-[9.5px] font-bold text-emerald-700 dark:text-emerald-400">حق الوكيل</p>
-              <p className="text-[11px] font-black text-emerald-700 dark:text-emerald-400 tabular-nums truncate mt-0.5">
-                {formatMoney(accountingData.totals.agentShare)}
-              </p>
-            </div>
-            <div className="rounded-xl bg-white dark:bg-slate-900 border border-amber-500/40 p-2 text-center">
-              <p className="text-[9.5px] font-bold text-amber-700 dark:text-amber-400">حق العميل</p>
-              <p className="text-[11px] font-black text-amber-700 dark:text-amber-400 tabular-nums truncate mt-0.5">
-                {formatMoney(accountingData.totals.clientShare)}
-              </p>
-            </div>
-            <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2 text-center">
-              <p className="text-[9.5px] font-bold text-slate-500">المدفوع</p>
-              <p className="text-[11px] font-black text-sky-700 dark:text-sky-400 tabular-nums truncate mt-0.5">
-                {formatMoney(accountingData.totals.paidAmount)}
-              </p>
-            </div>
-            <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2 text-center">
-              <p className="text-[9.5px] font-bold text-slate-500">الديون</p>
-              <p className="text-[11px] font-black text-red-600 dark:text-red-400 tabular-nums truncate mt-0.5">
-                {formatMoney(accountingData.totals.remainingDebt)}
-              </p>
-            </div>
-            <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2 text-center">
-              <p className="text-[9.5px] font-bold text-slate-500">المرتجع</p>
-              <p className="text-[11px] font-black text-purple-700 dark:text-purple-400 tabular-nums truncate mt-0.5">
-                {formatMoney(accountingData.totals.returnedValue)}
-              </p>
-            </div>
-          </div>
-
-          {/* Per-Person Accounting Rights Table */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-            <div className="px-2.5 py-2 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <Wallet className="w-3.5 h-3.5 text-[#D4AF37]" />
-                <h3 className="text-[11px] font-extrabold text-slate-900 dark:text-white">
-                  التفصيل المحاسبي لكل حساب
-                </h3>
+        {/* ================================================================= */}
+        {/* TAB 3: «سجل التغذيات»                                              */}
+        {/* ================================================================= */}
+        {activeTab === 'topup_history' && (
+          <>
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/60 dark:border-blue-500/40 p-3 shadow-sm space-y-2.5">
+              <div className="grid grid-cols-5 gap-1">
+                {PERIOD_OPTIONS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setTopupPeriod(p.id)}
+                    className={`min-h-[34px] rounded-xl text-[10.5px] sm:text-[11px] font-extrabold transition-all whitespace-nowrap px-1 ${
+                      topupPeriod === p.id
+                        ? 'bg-[#0F2147] text-white border border-[#2563EB]'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
               </div>
-              <span className="text-[10px] font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                الدفتر: {formatMoney(accountingData.ledgerTotalDebt)}
-              </span>
+
+              {topupPeriod === 'date' && (
+                <div className="flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-[#1D4ED8] shrink-0" />
+                  <input
+                    type="date"
+                    value={topupSpecificDate}
+                    onChange={(e) => setTopupSpecificDate(e.target.value)}
+                    className="flex-1 min-h-[38px] rounded-xl border border-[#163269]/50 dark:border-blue-500/40 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold"
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: 'الكل' },
+                    { id: 'admin', label: 'من الإدارة' },
+                    { id: 'agent', label: 'من الوكيل' },
+                  ] as Array<{ id: TopupSourceFilter; label: string }>
+                ).map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setTopupSourceFilter(s.id)}
+                    className={`min-h-[34px] rounded-xl text-xs font-extrabold transition-all ${
+                      topupSourceFilter === s.id
+                        ? 'bg-[#1D4ED8] text-white shadow-xs'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  inputMode="text"
+                  value={topupSearch}
+                  onChange={(e) => setTopupSearch(e.target.value)}
+                  placeholder="بحث باسم المستلم أو الوكيل لإصدار كشف استلام مخصص..."
+                  className="w-full min-h-[38px] rounded-xl border border-[#163269]/50 dark:border-blue-500/40 bg-slate-50 dark:bg-slate-800 pr-9 pl-8 text-xs font-bold focus:border-[#2563EB] focus:outline-none"
+                />
+                {topupSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setTopupSearch('')}
+                    aria-label="مسح البحث"
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleExportTopupHistory('pdf')}
+                  className="h-9 rounded-xl bg-[#0F2147] hover:bg-[#163269] text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+                >
+                  <FileDown className="w-4 h-4" />
+                  <span>تصدير PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportTopupHistory('wa')}
+                  className="h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>مشاركة واتساب</span>
+                </button>
+              </div>
             </div>
 
-            {accountingData.rightsRows.length === 0 ? (
-              <div className="p-5 text-center text-xs font-bold text-slate-500">
-                لا توجد بيانات محاسبية مطابقة للبحث.
+            {/* Dedicated Receipt Summary Strip */}
+            <div className="rounded-2xl bg-gradient-to-l from-[#0F2147] via-[#163269] to-[#1D4ED8] border-[1.5px] border-[#2563EB]/70 p-3 text-white shadow-sm grid grid-cols-3 gap-2 text-center">
+              <div>
+                <div className="text-[10px] font-bold text-blue-100">عدد الدفعات</div>
+                <div className="text-base font-extrabold tabular-nums">
+                  {formatCount(topupHistoryData.totalBatches, hideNumbers)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] font-bold text-blue-100">إجمالي الكروت</div>
+                <div className="text-base font-extrabold tabular-nums whitespace-nowrap">
+                  {formatCount(topupHistoryData.totalCards, hideNumbers)} كرت
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] font-bold text-blue-100">إجمالي القيمة</div>
+                <div className="text-base font-extrabold text-emerald-300 tabular-nums whitespace-nowrap">
+                  {formatYER(topupHistoryData.totalAmount, hideNumbers)}
+                </div>
+              </div>
+            </div>
+
+            {topupHistoryData.batches.length === 0 ? (
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/40 p-8 text-center">
+                <Layers className="w-9 h-9 mx-auto text-[#1D4ED8] mb-2" />
+                <h3 className="text-sm font-extrabold">لا توجد دفعات تغذية مطابقة حالياً (0)</h3>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-right text-[11px]">
-                  <thead className="bg-[#1A365D] text-white">
-                    <tr>
-                      <th className="py-1.5 px-2 font-extrabold">الحساب</th>
-                      <th className="py-1.5 px-2 font-extrabold text-center">الكروت</th>
-                      <th className="py-1.5 px-2 font-extrabold">حق الإدارة</th>
-                      <th className="py-1.5 px-2 font-extrabold">حق الوكيل</th>
-                      <th className="py-1.5 px-2 font-extrabold">حق العميل</th>
-                      <th className="py-1.5 px-2 font-extrabold">المدفوع</th>
-                      <th className="py-1.5 px-2 font-extrabold">المتبقي/دين</th>
-                      <th className="py-1.5 px-2 font-extrabold">المرتجع</th>
-                      <th className="py-1.5 px-2 font-extrabold">واتساب</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {accountingData.rightsRows.slice(0, visibleRowsCount).map((row) => (
-                      <tr key={row.uid} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                        <td className="py-1.5 px-2 whitespace-nowrap">
-                          <div className="font-extrabold text-slate-900 dark:text-white">
-                            {row.name}
-                          </div>
-                          <div className="text-[10px] font-bold text-slate-500">
-                            {row.roleLabel} ({row.discountRate}%) • {row.phone}
-                          </div>
-                        </td>
-                        <td className="py-1.5 px-2 font-extrabold text-center tabular-nums">
-                          {formatNum(row.cardsCount)}
-                        </td>
-                        <td className="py-1.5 px-2 font-extrabold text-[#1A365D] dark:text-sky-400 tabular-nums whitespace-nowrap">
-                          {formatMoney(row.adminShare)}
-                        </td>
-                        <td className="py-1.5 px-2 font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
-                          {formatMoney(row.agentShare)}
-                        </td>
-                        <td className="py-1.5 px-2 font-extrabold text-amber-700 dark:text-amber-400 tabular-nums whitespace-nowrap">
-                          {formatMoney(row.clientShare)}
-                        </td>
-                        <td className="py-1.5 px-2 font-bold text-slate-700 dark:text-slate-300 tabular-nums whitespace-nowrap">
-                          {formatMoney(row.paidAmount)}
-                        </td>
-                        <td className="py-1.5 px-2 font-extrabold text-red-600 dark:text-red-400 tabular-nums whitespace-nowrap">
-                          {formatMoney(row.remainingDebt)}
-                        </td>
-                        <td className="py-1.5 px-2 font-bold text-purple-700 dark:text-purple-400 tabular-nums whitespace-nowrap">
-                          {formatMoney(row.returnedValue)}
-                        </td>
-                        <td className="py-1.5 px-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openWhatsAppShare(
-                                row.phone !== '—' ? row.phone : undefined,
-                                `*كشف الحساب المحاسبي — كروت طيبة نت*\nالاسم: ${row.name} (${row.roleLabel})\nعدد الكروت: ${formatNumEn(row.cardsCount)}\nحق الإدارة: ${formatYER(row.adminShare)}\nحق الوكيل: ${formatYER(row.agentShare)}\nحق العميل: ${formatYER(row.clientShare)}\nالمدفوع: ${formatYER(row.paidAmount)}\nالمتبقي: ${formatYER(row.remainingDebt)}\nالمرتجع/المسحوب: ${formatYER(row.returnedValue)}`
-                              )
-                            }
-                            className="px-2 py-1 rounded-lg bg-green-600 hover:bg-green-700 text-white text-[10px] font-extrabold whitespace-nowrap"
-                          >
-                            واتساب
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                  <tfoot className="bg-amber-50/70 dark:bg-slate-800/90 border-t-2 border-[#D4AF37]">
-                    <tr>
-                      <td className="py-2 px-2 font-black text-[#1A365D] dark:text-[#FDE68A]">
-                        الإجمالي
-                      </td>
-                      <td className="py-2 px-2 font-black text-center tabular-nums">
-                        {formatNum(accountingData.totals.cardsCount)}
-                      </td>
-                      <td className="py-2 px-2 font-black text-[#1A365D] dark:text-sky-400 tabular-nums whitespace-nowrap">
-                        {formatMoney(accountingData.totals.adminShare)}
-                      </td>
-                      <td className="py-2 px-2 font-black text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
-                        {formatMoney(accountingData.totals.agentShare)}
-                      </td>
-                      <td className="py-2 px-2 font-black text-amber-700 dark:text-amber-400 tabular-nums whitespace-nowrap">
-                        {formatMoney(accountingData.totals.clientShare)}
-                      </td>
-                      <td className="py-2 px-2 font-black tabular-nums whitespace-nowrap">
-                        {formatMoney(accountingData.totals.paidAmount)}
-                      </td>
-                      <td className="py-2 px-2 font-black text-red-600 dark:text-red-400 tabular-nums whitespace-nowrap">
-                        {formatMoney(accountingData.totals.remainingDebt)}
-                      </td>
-                      <td className="py-2 px-2 font-black text-purple-700 dark:text-purple-400 tabular-nums whitespace-nowrap">
-                        {formatMoney(accountingData.totals.returnedValue)}
-                      </td>
-                      <td className="py-2 px-2" />
-                    </tr>
-                  </tfoot>
-                </table>
-                {accountingData.rightsRows.length > visibleRowsCount && (
-                  <div className="p-2.5 text-center border-t border-slate-100 dark:border-slate-800">
-                    <button
-                      type="button"
-                      onClick={() => setVisibleRowsCount((v) => v + PAGE_SIZE)}
-                      className="px-4 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-extrabold text-[#1A365D] dark:text-[#FDE68A]"
-                    >
-                      عرض المزيد ({formatNumEn(accountingData.rightsRows.length - visibleRowsCount)} متبقي)
-                    </button>
-                  </div>
+              <div className="space-y-2.5">
+                {topupHistoryData.batches.slice(0, topupVisibleLimit).map((batch) => (
+                  <TopupBatchCard key={batch.id} batch={batch} hideNumbers={hideNumbers} />
+                ))}
+                {topupHistoryData.batches.length > topupVisibleLimit && (
+                  <button
+                    type="button"
+                    onClick={() => setTopupVisibleLimit((n) => n + PAGE_SIZE)}
+                    className="w-full h-11 rounded-xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] text-[#0F2147] dark:text-blue-200 text-xs font-extrabold"
+                  >
+                    عرض المزيد ({formatNumEn(topupHistoryData.batches.length - topupVisibleLimit)} متبقي)
+                  </button>
                 )}
               </div>
             )}
-          </div>
+          </>
+        )}
 
-          {/* 8-Package Full Card Reconciliation Table */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-            <div className="px-2.5 py-2 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                <h3 className="text-[11px] font-extrabold text-slate-900 dark:text-white">
-                  مطابقة الباقات الثماني (المستورد = المخزن + المسلّم + المباع + المرتجع)
-                </h3>
+        {/* ================================================================= */}
+        {/* TAB 4: «المحاسبة والديون» (Zero-Clipping Financial Statements)     */}
+        {/* ================================================================= */}
+        {activeTab === 'accounting_debts' && (
+          <>
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/60 dark:border-blue-500/40 p-3 shadow-sm space-y-2.5">
+              <div className="grid grid-cols-5 gap-1">
+                {PERIOD_OPTIONS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setAccPeriod(p.id)}
+                    className={`min-h-[34px] rounded-xl text-[10.5px] sm:text-[11px] font-extrabold transition-all whitespace-nowrap px-1 ${
+                      accPeriod === p.id
+                        ? 'bg-[#0F2147] text-white border border-[#2563EB]'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+
+              {accPeriod === 'date' && (
+                <div className="flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-[#1D4ED8] shrink-0" />
+                  <input
+                    type="date"
+                    value={accSpecificDate}
+                    onChange={(e) => setAccSpecificDate(e.target.value)}
+                    className="flex-1 min-h-[38px] rounded-xl border border-[#163269]/50 dark:border-blue-500/40 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold"
+                  />
+                </div>
+              )}
+
+              {!isClient && (
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    inputMode="text"
+                    value={accSearch}
+                    onChange={(e) => setAccSearch(e.target.value)}
+                    placeholder="بحث باسم الوكيل أو العميل أو رقم الهاتف..."
+                    className="w-full min-h-[38px] rounded-xl border border-[#163269]/50 dark:border-blue-500/40 bg-slate-50 dark:bg-slate-800 pr-9 pl-3 text-xs font-bold focus:border-[#2563EB] focus:outline-none"
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleExportAccounting('pdf')}
+                  className="h-9 rounded-xl bg-[#0F2147] hover:bg-[#163269] text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+                >
+                  <FileDown className="w-4 h-4" />
+                  <span>تصدير المحاسبة PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportAccounting('wa')}
+                  className="h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>مشاركة واتساب</span>
+                </button>
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-right text-[11px]">
-                <thead className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
-                  <tr>
-                    <th className="py-1.5 px-2 font-extrabold">الفئة</th>
-                    <th className="py-1.5 px-2 font-extrabold text-center">المستورد</th>
-                    <th className="py-1.5 px-2 font-extrabold text-center">بالمخزن</th>
-                    <th className="py-1.5 px-2 font-extrabold text-center">مسلّم</th>
-                    <th className="py-1.5 px-2 font-extrabold text-center">مباع</th>
-                    <th className="py-1.5 px-2 font-extrabold text-center">مرتجع</th>
-                    <th className="py-1.5 px-2 font-extrabold">قيمة المخزن</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {accountingData.inventoryRows.map((row) => (
-                    <tr key={row.pkg.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td className="py-1.5 px-2 font-extrabold text-slate-900 dark:text-white whitespace-nowrap">
-                        {row.pkg.price} ({row.pkg.dataLabel})
-                      </td>
-                      <td className="py-1.5 px-2 font-extrabold text-center tabular-nums">
-                        {formatNum(row.uploaded)}
-                      </td>
-                      <td className="py-1.5 px-2 font-extrabold text-center text-emerald-700 dark:text-emerald-400 tabular-nums">
-                        {formatNum(row.availableVault)}
-                      </td>
-                      <td className="py-1.5 px-2 font-extrabold text-center text-sky-700 dark:text-sky-400 tabular-nums">
-                        {formatNum(row.deliveredRemaining)}
-                      </td>
-                      <td className="py-1.5 px-2 font-extrabold text-center text-[#1A365D] dark:text-[#FDE68A] tabular-nums">
-                        {formatNum(row.sold)}
-                      </td>
-                      <td className="py-1.5 px-2 font-bold text-center text-red-600 dark:text-red-400 tabular-nums">
-                        {formatNum(row.returnedOrRecalled)}
-                      </td>
-                      <td className="py-1.5 px-2 font-extrabold tabular-nums whitespace-nowrap">
-                        {formatMoney(row.nominalAvailableValue)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-                <tfoot className="bg-slate-50 dark:bg-slate-800/90 border-t-2 border-slate-300 dark:border-slate-700">
-                  <tr>
-                    <td className="py-2 px-2 font-black text-slate-900 dark:text-white">
-                      المجموع
-                    </td>
-                    <td className="py-2 px-2 font-black text-center tabular-nums">
-                      {formatNum(accountingData.totalUploadedCards)}
-                    </td>
-                    <td className="py-2 px-2 font-black text-center text-emerald-700 dark:text-emerald-400 tabular-nums">
-                      {formatNum(accountingData.totalAvailableCards)}
-                    </td>
-                    <td className="py-2 px-2 font-black text-center text-sky-700 dark:text-sky-400 tabular-nums">
-                      {formatNum(accountingData.totalDeliveredRemaining)}
-                    </td>
-                    <td className="py-2 px-2 font-black text-center text-[#1A365D] dark:text-[#FDE68A] tabular-nums">
-                      {formatNum(accountingData.totalSoldCards)}
-                    </td>
-                    <td className="py-2 px-2 font-black text-center text-red-600 dark:text-red-400 tabular-nums">
-                      {formatNum(accountingData.totalReturnedCards)}
-                    </td>
-                    <td className="py-2 px-2 font-black tabular-nums whitespace-nowrap">
-                      {formatMoney(accountingData.totalAvailableValue)}
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
+            {/* 6 Clean Non-Clipping Financial Summary Cards */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] dark:border-blue-500/45 p-3 text-center shadow-xs">
+                <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">حق الإدارة</div>
+                <div className="text-sm sm:text-base font-extrabold text-[#0F2147] dark:text-blue-200 tabular-nums whitespace-nowrap mt-1">
+                  {formatYER(accountingData.totals.adminRight, hideNumbers)}
+                </div>
+              </div>
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] dark:border-blue-500/45 p-3 text-center shadow-xs">
+                <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">حق الوكيل</div>
+                <div className="text-sm sm:text-base font-extrabold text-indigo-700 dark:text-indigo-300 tabular-nums whitespace-nowrap mt-1">
+                  {formatYER(accountingData.totals.agentRight, hideNumbers)}
+                </div>
+              </div>
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] dark:border-blue-500/45 p-3 text-center shadow-xs">
+                <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">حق العميل</div>
+                <div className="text-sm sm:text-base font-extrabold text-sky-700 dark:text-sky-300 tabular-nums whitespace-nowrap mt-1">
+                  {formatYER(accountingData.totals.clientRight, hideNumbers)}
+                </div>
+              </div>
+              <div className="rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/35 border-[1.5px] border-emerald-500/70 p-3 text-center shadow-xs">
+                <div className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300">المدفوع</div>
+                <div className="text-sm sm:text-base font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums whitespace-nowrap mt-1">
+                  {formatYER(accountingData.totals.paidAmount, hideNumbers)}
+                </div>
+              </div>
+              <div className="rounded-2xl bg-red-50/70 dark:bg-red-950/35 border-[1.5px] border-red-500/70 p-3 text-center shadow-xs">
+                <div className="text-[11px] font-bold text-red-800 dark:text-red-300">المتبقي / الديون</div>
+                <div className="text-sm sm:text-base font-extrabold text-red-700 dark:text-red-300 tabular-nums whitespace-nowrap mt-1">
+                  {formatYER(accountingData.totals.debtAmount, hideNumbers)}
+                </div>
+              </div>
+              <div className="rounded-2xl bg-slate-100/90 dark:bg-slate-800 border-[1.5px] border-slate-300 dark:border-slate-700 p-3 text-center shadow-xs">
+                <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">المرتجع</div>
+                <div className="text-sm sm:text-base font-extrabold text-slate-800 dark:text-slate-100 tabular-nums whitespace-nowrap mt-1">
+                  {formatYER(accountingData.totals.returnedAmount, hideNumbers)}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
 
+            {accountingData.rows.length === 0 ? (
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/40 p-8 text-center">
+                <Wallet className="w-9 h-9 mx-auto text-[#1D4ED8] mb-2" />
+                <h3 className="text-sm font-extrabold">لا توجد حركات محاسبية في هذه الفترة (0)</h3>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {accountingData.rows.slice(0, accVisibleLimit).map((row) => (
+                  <AccountingPersonCard
+                    key={row.uid}
+                    row={row}
+                    hideNumbers={hideNumbers}
+                    onExportPdf={() => handleExportAccounting('pdf', row)}
+                    onExportWa={() => handleExportAccounting('wa', row)}
+                    onOpenAudit={
+                      !isClient && row.profileRef
+                        ? () => setAuditModalUser(row.profileRef || null)
+                        : undefined
+                    }
+                  />
+                ))}
+                {accountingData.rows.length > accVisibleLimit && (
+                  <button
+                    type="button"
+                    onClick={() => setAccVisibleLimit((n) => n + PAGE_SIZE)}
+                    className="w-full h-11 rounded-xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] text-[#0F2147] dark:text-blue-200 text-xs font-extrabold"
+                  >
+                    عرض المزيد ({formatNumEn(accountingData.rows.length - accVisibleLimit)} متبقي)
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Export Preview Modal */}
       <ExportPreviewModal result={exportPreview} onClose={() => setExportPreview(null)} />
+
+      {/* Agent/Client Card Audit Modal */}
+      {auditModalUser && (
+        <AgentCardAuditModal
+          targetUser={auditModalUser}
+          hideNumbers={hideNumbers}
+          onClose={() => setAuditModalUser(null)}
+        />
+      )}
     </div>
   );
 };

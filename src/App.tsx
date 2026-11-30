@@ -31,6 +31,8 @@ import {
   type AppUpdateManifest,
   type LastUpdateCheckInfo,
 } from './services/updaterService';
+import { runSafeStorageCleanup } from './services/storageCleanupService';
+import { BellRing, X } from 'lucide-react';
 import type { AppRoute } from './types/taibah';
 
 const THEME_STORAGE_KEY = 'taibah_theme_v1';
@@ -84,6 +86,8 @@ const TaibahAppShell: React.FC = () => {
     appSettings,
     activeRoute,
     setActiveRoute,
+    liveRequestAlert,
+    dismissLiveRequestAlert,
   } = useFirebase();
   const { notifyInfo, notifySuccess } = useFeedback();
 
@@ -260,8 +264,13 @@ const TaibahAppShell: React.FC = () => {
     }
     // Ultra-fast 150ms splash cap so AuthScreen / HomeScreen renders immediately
     const timer = window.setTimeout(() => setSplashCapReached(true), 150);
+    // Automatic non-destructive safe cleanup 3 seconds after boot (never touches auth/offline queue/cards)
+    const cleanupTimer = window.setTimeout(() => {
+      void runSafeStorageCleanup(false);
+    }, 3000);
     return () => {
       window.clearTimeout(timer);
+      window.clearTimeout(cleanupTimer);
     };
   }, [setActiveRoute]);
 
@@ -501,6 +510,52 @@ const TaibahAppShell: React.FC = () => {
           lastUpdateCheckInfo={lastUpdateCheckInfo}
           onManualCheckUpdate={() => runUpdateCheck(false, true)}
         />
+      )}
+
+      {/* Floating Live Request Notification Banner (appears instantly over ANY active screen) */}
+      {liveRequestAlert && (
+        <div
+          dir="rtl"
+          className="fixed top-2.5 inset-x-3 z-[90] max-w-md mx-auto animate-fade-in"
+        >
+          <div
+            className={`rounded-2xl border-[1.5px] shadow-2xl px-3.5 py-2.5 flex items-center gap-2.5 ${
+              liveRequestAlert.kind === 'topup_approved'
+                ? 'bg-emerald-900 border-emerald-400 text-white'
+                : liveRequestAlert.kind === 'topup_rejected'
+                  ? 'bg-red-900 border-red-400 text-white'
+                  : 'bg-[#0F2147] border-[#2563EB] text-white'
+            }`}
+          >
+            <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+              <BellRing className="w-5 h-5 text-blue-200 animate-pulse" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="text-xs font-black truncate">{liveRequestAlert.title}</div>
+              <div className="text-[11px] font-bold text-blue-100 truncate mt-0.5">
+                {liveRequestAlert.subtitle}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                handleNavigate(liveRequestAlert.targetRoute);
+                dismissLiveRequestAlert();
+              }}
+              className="px-2.5 py-1.5 rounded-xl bg-[#2563EB] hover:bg-blue-500 text-white text-[11px] font-extrabold whitespace-nowrap shrink-0"
+            >
+              فتح الطلب
+            </button>
+            <button
+              type="button"
+              onClick={dismissLiveRequestAlert}
+              aria-label="إغلاق التنبيه"
+              className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
       )}
 
       <SidebarDrawer

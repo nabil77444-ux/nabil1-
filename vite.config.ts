@@ -154,6 +154,7 @@ export default defineConfig(({ mode }) => {
         }
       : undefined,
     build: {
+      emptyOutDir: true,
       target: ['es2019', 'chrome61'],
       sourcemap: false,
       minify: 'esbuild',

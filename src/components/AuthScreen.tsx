@@ -242,7 +242,7 @@ const IsolatedLoginForm = React.memo(function IsolatedLoginForm({
                   passwordRef.current?.focus();
                 }
               }}
-              className="w-full min-h-[44px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 pr-9 pl-12 text-base font-bold text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-[#D4AF37] focus:outline-none text-right"
+              className="w-full min-h-[44px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 pr-9 pl-12 text-base font-bold text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-[#2563EB] focus:outline-none text-right"
             />
             <button
               type="button"
@@ -251,14 +251,14 @@ const IsolatedLoginForm = React.memo(function IsolatedLoginForm({
               onClick={toggleIdKeyboardMode}
               title={isNumericIdMode ? 'التبديل إلى لوحة الحروف والبريد' : 'التبديل إلى لوحة الأرقام فقط'}
               aria-label={isNumericIdMode ? 'التبديل إلى لوحة الحروف' : 'التبديل إلى لوحة الأرقام'}
-              className="absolute left-1.5 top-1/2 -translate-y-1/2 h-7 min-w-[34px] px-1.5 rounded-lg border border-[#D4AF37]/80 bg-white dark:bg-slate-900 text-[#1A365D] dark:text-[#FDE68A] text-[10.5px] font-extrabold flex items-center justify-center shadow-xs"
+              className="absolute left-1.5 top-1/2 -translate-y-1/2 h-7 min-w-[34px] px-1.5 rounded-lg border border-[#163269]/80 bg-white dark:bg-slate-900 text-[#1A365D] dark:text-[#FDE68A] text-[10.5px] font-extrabold flex items-center justify-center shadow-xs"
             >
               {isNumericIdMode ? 'أب' : '123'}
             </button>
           </div>
           <ContactPickerButton
             unauthenticated
-            className="min-h-[44px] min-w-[44px] rounded-xl border-2 border-[#D4AF37] bg-[#1A365D] text-[#FDE68A] flex items-center justify-center shrink-0"
+            className="min-h-[44px] min-w-[44px] rounded-xl border-2 border-[#163269] bg-[#1A365D] text-[#FDE68A] flex items-center justify-center shrink-0"
             onSelect={(picked) => {
               if (picked.phone && identifierRef.current) {
                 identifierRef.current.value = normalizeDigits(picked.phone);
@@ -293,7 +293,7 @@ const IsolatedLoginForm = React.memo(function IsolatedLoginForm({
             enterKeyHint="done"
             data-lpignore="true"
             data-form-type="other"
-            className="w-full min-h-[44px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 pr-3 pl-10 text-base font-bold text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-[#D4AF37] focus:outline-none"
+            className="w-full min-h-[44px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 pr-3 pl-10 text-base font-bold text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-[#2563EB] focus:outline-none"
           />
           <PasswordEyeToggle inputRef={passwordRef} />
         </div>
@@ -343,7 +343,7 @@ const IsolatedLoginForm = React.memo(function IsolatedLoginForm({
       <button
         type="submit"
         disabled={submitting}
-        className="w-full min-h-[44px] bg-[#1A365D] active:bg-[#0F172A] border-2 border-[#D4AF37] text-white font-extrabold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 disabled:opacity-60 shadow-sm"
+        className="w-full min-h-[44px] bg-[#1A365D] active:bg-[#0F172A] border-2 border-[#163269] text-white font-extrabold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 disabled:opacity-60 shadow-sm"
       >
         <LogIn className="w-4 h-4 text-[#FDE68A]" />
         <span>{submitting ? 'جاري التحقق والتفعيل...' : 'تسجيل الدخول بكلمة المرور'}</span>
@@ -354,7 +354,7 @@ const IsolatedLoginForm = React.memo(function IsolatedLoginForm({
         type="button"
         disabled={submitting || bioBusy}
         onClick={onUnifiedBiometric}
-        className={`w-full min-h-[44px] rounded-xl px-3 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 border-2 border-[#D4AF37] shadow-sm disabled:opacity-65 ${
+        className={`w-full min-h-[44px] rounded-xl px-3 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 border-2 border-[#163269] shadow-sm disabled:opacity-65 ${
           hasAnyBioEnabled
             ? 'bg-emerald-600 active:bg-emerald-700 text-white'
             : 'bg-[#D4AF37] active:bg-[#B4860B] text-[#0F172A]'
@@ -370,7 +370,7 @@ const IsolatedLoginForm = React.memo(function IsolatedLoginForm({
           type="button"
           disabled={submitting}
           onClick={onFirstTimeAdminSetup}
-          className="w-full min-h-[36px] rounded-xl border-2 border-dashed border-[#D4AF37] bg-amber-50 dark:bg-amber-950/40 text-[11px] font-extrabold text-[#1A365D] dark:text-[#FDE68A] flex items-center justify-center gap-1.5"
+          className="w-full min-h-[36px] rounded-xl border-2 border-dashed border-[#163269] bg-amber-50 dark:bg-amber-950/40 text-[11px] font-extrabold text-[#1A365D] dark:text-[#FDE68A] flex items-center justify-center gap-1.5"
         >
           <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
           <span>أول دخول للمدير الأساسي؟ تفعيل حساب الإدارة الآن</span>
@@ -590,11 +590,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
       }
 
       // =========================================================================
-      // STEP 0: TAIBAH NET BOT TEMPORARY PASSWORD LOGIN (`TN-XXXXXX`, 30-min TTL)
+      // STEP 0: TAIBAH NET BOT TEMPORARY PASSWORD LOGIN (Pure 6 digits e.g. 461699, or legacy TN-XXXXXX, 30-min TTL)
       // Checks deterministic non-PII `passwordResetTokens/{hashKey}` when user logs in with bot temp code
       // =========================================================================
-      const normalizedPwdUpper = rawPassword.trim().toUpperCase();
-      if (/^TN-\d{6}$/.test(normalizedPwdUpper) && (typeof navigator === 'undefined' || navigator.onLine)) {
+      const normalizedPwdUpper = normalizeDigits(rawPassword).trim().toUpperCase();
+      if (/^(?:TN-)?\d{6}$/.test(normalizedPwdUpper) && (typeof navigator === 'undefined' || navigator.onLine)) {
         try {
           const tokenKeyCandidates = Array.from(
             new Set(
@@ -1559,7 +1559,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
         dir="rtl"
         className="taibah-app-frame h-[100dvh] w-full overflow-hidden flex items-center justify-center bg-gradient-to-b from-[#0F172A] via-[#1A365D] to-[#0F172A] p-4 safe-top safe-bottom"
       >
-        <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-6 shadow-2xl text-center space-y-3">
+        <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-6 shadow-2xl text-center space-y-3">
           <div className="w-16 h-16 rounded-full mx-auto p-1 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shadow-lg">
             <div className="w-full h-full rounded-full bg-[#061124] flex items-center justify-center overflow-hidden p-1">
               <img
@@ -1600,7 +1600,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
                   setView('login');
                 }
               }}
-              className="w-full min-h-[46px] royal-btn-3d border-2 border-[#D4AF37] text-white font-extrabold text-sm rounded-xl flex items-center justify-center gap-2 shadow-md"
+              className="w-full min-h-[46px] royal-btn-3d border-2 border-[#163269] text-white font-extrabold text-sm rounded-xl flex items-center justify-center gap-2 shadow-md"
             >
               <LogIn className="w-4 h-4 text-[#FDE68A]" />
               <span>دخول مباشر للتطبيق الآن</span>
@@ -1632,7 +1632,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
         dir="rtl"
         className="taibah-app-frame h-[100dvh] w-full overflow-hidden flex items-center justify-center bg-gradient-to-b from-[#0F172A] via-[#1A365D] to-[#0F172A] p-4 safe-top safe-bottom"
       >
-        <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-6 shadow-2xl text-center">
+        <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-6 shadow-2xl text-center">
           <div className="w-18 h-18 rounded-full mx-auto p-1 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shadow-lg">
             <div className="w-full h-full rounded-full bg-[#061124] flex items-center justify-center overflow-hidden p-1">
               <img
@@ -1671,7 +1671,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
         dir="rtl"
         className="taibah-app-frame h-[100dvh] w-full overflow-hidden flex items-center justify-center bg-gradient-to-b from-[#0F172A] via-[#1A365D] to-[#0F172A] p-4 safe-top safe-bottom"
       >
-        <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-5 shadow-2xl text-center">
+        <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-5 shadow-2xl text-center">
           <div className="w-16 h-16 rounded-full mx-auto p-1 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shadow-lg">
             <div className="w-full h-full rounded-full bg-[#061124] flex items-center justify-center overflow-hidden p-1">
               <img
@@ -1697,7 +1697,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
             <button
               type="button"
               onClick={() => refreshVerificationStatus()}
-              className="w-full min-h-[44px] royal-btn-3d border-2 border-[#D4AF37] text-white font-extrabold text-sm rounded-xl flex items-center justify-center gap-2"
+              className="w-full min-h-[44px] royal-btn-3d border-2 border-[#163269] text-white font-extrabold text-sm rounded-xl flex items-center justify-center gap-2"
             >
               <RefreshCw className="w-4 h-4" />
               تم التفعيل — الدخول للوحة الإدارة
@@ -1712,7 +1712,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
                   notifyWarning('انتظر قليلاً قبل إعادة إرسال الرابط');
                 }
               }}
-              className="w-full min-h-[42px] rounded-xl border-2 border-[#D4AF37] text-[#1A365D] dark:text-[#FDE68A] font-bold text-xs"
+              className="w-full min-h-[42px] rounded-xl border-2 border-[#163269] text-[#1A365D] dark:text-[#FDE68A] font-bold text-xs"
             >
               إعادة إرسال رابط التفعيل
             </button>
@@ -1737,7 +1737,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
         dir="rtl"
         className="taibah-app-frame h-[100dvh] w-full overflow-hidden flex items-center justify-center bg-gradient-to-b from-[#0F172A] via-[#1A365D] to-[#0F172A] p-4 safe-top safe-bottom"
       >
-        <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-5 shadow-2xl text-center">
+        <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-5 shadow-2xl text-center">
           <div className="w-16 h-16 rounded-full mx-auto p-1 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shadow-lg">
             <div className="w-full h-full rounded-full bg-[#061124] flex items-center justify-center overflow-hidden p-1">
               <img
@@ -1771,7 +1771,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
           <button
             type="button"
             onClick={signOutUser}
-            className="mt-4 w-full min-h-[42px] rounded-xl bg-slate-900 dark:bg-slate-800 border-2 border-[#D4AF37] text-white font-bold text-xs flex items-center justify-center gap-2"
+            className="mt-4 w-full min-h-[42px] rounded-xl bg-slate-900 dark:bg-slate-800 border-2 border-[#163269] text-white font-bold text-xs flex items-center justify-center gap-2"
           >
             <LogOut className="w-4 h-4" />
             العودة لشاشة الدخول
@@ -1787,7 +1787,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
         dir="rtl"
         className="taibah-app-frame h-[100dvh] w-full overflow-hidden flex items-center justify-center bg-gradient-to-b from-[#0F172A] via-[#1A365D] to-[#0F172A] p-4 safe-top safe-bottom"
       >
-        <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-5 shadow-2xl text-center">
+        <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-5 shadow-2xl text-center">
           <div className="w-16 h-16 rounded-full mx-auto p-1 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shadow-lg">
             <div className="w-full h-full rounded-full bg-[#061124] flex items-center justify-center overflow-hidden p-1">
               <img
@@ -1814,7 +1814,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
                 void refreshVerificationStatus();
                 void syncNow();
               }}
-              className="w-full min-h-[44px] royal-btn-3d border-2 border-[#D4AF37] text-white font-extrabold text-xs rounded-xl flex items-center justify-center gap-2"
+              className="w-full min-h-[44px] royal-btn-3d border-2 border-[#163269] text-white font-extrabold text-xs rounded-xl flex items-center justify-center gap-2"
             >
               <RefreshCw className="w-4 h-4" />
               فتح الشاشة الرئيسية الآن
@@ -1843,7 +1843,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
         type="button"
         onClick={onToggleTheme}
         aria-label={isDark ? 'التبديل للوضع النهاري' : 'التبديل للوضع الليلي'}
-        className="fixed top-[calc(env(safe-area-inset-top,0px)+12px)] left-3.5 z-20 w-9 h-9 rounded-full bg-white dark:bg-slate-800 border-2 border-[#D4AF37] text-[#1A365D] dark:text-[#FDE68A] shadow-sm flex items-center justify-center"
+        className="fixed top-[calc(env(safe-area-inset-top,0px)+12px)] left-3.5 z-20 w-9 h-9 rounded-full bg-white dark:bg-slate-800 border-2 border-[#163269] text-[#1A365D] dark:text-[#FDE68A] shadow-sm flex items-center justify-center"
       >
         {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
       </button>
@@ -1851,7 +1851,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
       {/* Main Centered Compact Auth Card — ultra-lightweight DOM for 60fps Android WebView typing */}
       <div className="w-full max-w-md my-auto flex flex-col justify-center">
         {/* Royal Brand Card Header */}
-        <div className="rounded-t-2xl bg-[#1A365D] px-4 pt-3.5 pb-3 text-center border-x-2 border-t-2 border-[#D4AF37]">
+        <div className="rounded-t-2xl bg-[#1A365D] px-4 pt-3.5 pb-3 text-center border-x-2 border-t-2 border-[#163269]">
           <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full mx-auto p-0.5 bg-[#D4AF37] shadow-sm">
             <div className="w-full h-full rounded-full bg-[#061124] flex items-center justify-center overflow-hidden p-1">
               <img
@@ -1871,7 +1871,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
         </div>
 
         {/* Lightweight Card Body (zero backdrop-blur / shadow-2xl / GPU layer churn) */}
-        <div className="rounded-b-2xl bg-white dark:bg-slate-900 border-x-2 border-b-2 border-[#D4AF37] px-4 py-3.5 shadow-sm">
+        <div className="rounded-b-2xl bg-white dark:bg-slate-900 border-x-2 border-b-2 border-[#163269] px-4 py-3.5 shadow-sm">
           {/* Segmented Mode Tabs */}
           <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800 border-2 border-slate-300 dark:border-slate-700 mb-3">
             <button
@@ -1879,7 +1879,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
               onClick={() => setView('login')}
               className={`min-h-[34px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1 whitespace-nowrap ${
                 view === 'login'
-                  ? 'bg-[#1A365D] text-white border border-[#D4AF37] shadow-sm'
+                  ? 'bg-[#1A365D] text-white border border-[#163269] shadow-sm'
                   : 'text-slate-700 dark:text-slate-300'
               }`}
             >
@@ -1891,7 +1891,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
               onClick={() => setView('register')}
               className={`min-h-[34px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1 whitespace-nowrap ${
                 view === 'register'
-                  ? 'bg-[#1A365D] text-white border border-[#D4AF37] shadow-sm'
+                  ? 'bg-[#1A365D] text-white border border-[#163269] shadow-sm'
                   : 'text-slate-700 dark:text-slate-300'
               }`}
             >
@@ -1903,7 +1903,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
               onClick={() => setView('reset')}
               className={`min-h-[34px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1 whitespace-nowrap ${
                 view === 'reset'
-                  ? 'bg-[#1A365D] text-white border border-[#D4AF37] shadow-sm'
+                  ? 'bg-[#1A365D] text-white border border-[#163269] shadow-sm'
                   : 'text-slate-700 dark:text-slate-300'
               }`}
             >
@@ -1963,7 +1963,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
                   onClick={() => setRegRole('client')}
                   className={`min-h-[38px] rounded-xl border-2 text-[11.5px] font-extrabold flex items-center justify-center gap-1 ${
                     regRole === 'client'
-                      ? 'border-[#D4AF37] bg-[#1A365D] text-white shadow-sm'
+                      ? 'border-[#163269] bg-[#1A365D] text-white shadow-sm'
                       : 'border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                   }`}
                 >
@@ -1975,7 +1975,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
                   onClick={() => setRegRole('agent')}
                   className={`min-h-[38px] rounded-xl border-2 text-[11.5px] font-extrabold flex items-center justify-center gap-1 ${
                     regRole === 'agent'
-                      ? 'border-[#D4AF37] bg-[#1A365D] text-white shadow-sm'
+                      ? 'border-[#163269] bg-[#1A365D] text-white shadow-sm'
                       : 'border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                   }`}
                 >
@@ -1999,7 +1999,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
                 enterKeyHint="next"
                 data-lpignore="true"
                 data-form-type="other"
-                className="w-full min-h-[42px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-base font-bold text-slate-900 dark:text-white focus:border-[#D4AF37] focus:outline-none"
+                className="w-full min-h-[42px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-base font-bold text-slate-900 dark:text-white focus:border-[#2563EB] focus:outline-none"
               />
 
               <div className="flex items-center gap-1.5">
@@ -2024,11 +2024,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
                       regPhoneRef.current.value = normalizeDigits(regPhoneRef.current.value);
                     }
                   }}
-                  className="flex-1 min-h-[42px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-base font-bold text-slate-900 dark:text-white focus:border-[#D4AF37] focus:outline-none tabular-nums text-right"
+                  className="flex-1 min-h-[42px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-base font-bold text-slate-900 dark:text-white focus:border-[#2563EB] focus:outline-none tabular-nums text-right"
                 />
                 <ContactPickerButton
                   unauthenticated
-                  className="min-h-[42px] min-w-[42px] rounded-xl border-2 border-[#D4AF37] bg-[#1A365D] text-[#FDE68A] flex items-center justify-center shrink-0"
+                  className="min-h-[42px] min-w-[42px] rounded-xl border-2 border-[#163269] bg-[#1A365D] text-[#FDE68A] flex items-center justify-center shrink-0"
                   onSelect={(picked) => {
                     if (picked.name && regNameRef.current && !regNameRef.current.value) {
                       regNameRef.current.value = picked.name;
@@ -2054,7 +2054,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
                 enterKeyHint="next"
                 data-lpignore="true"
                 data-form-type="other"
-                className="w-full min-h-[42px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-base font-bold text-slate-900 dark:text-white focus:border-[#D4AF37] focus:outline-none text-right"
+                className="w-full min-h-[42px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-base font-bold text-slate-900 dark:text-white focus:border-[#2563EB] focus:outline-none text-right"
               />
 
               <input
@@ -2072,7 +2072,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
                 enterKeyHint="done"
                 data-lpignore="true"
                 data-form-type="other"
-                className="w-full min-h-[42px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-base font-bold text-slate-900 dark:text-white focus:border-[#D4AF37] focus:outline-none"
+                className="w-full min-h-[42px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-base font-bold text-slate-900 dark:text-white focus:border-[#2563EB] focus:outline-none"
               />
 
               <button
@@ -2113,7 +2113,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
                     resetIdentifierRef.current.value = normalizeDigits(resetIdentifierRef.current.value);
                   }
                 }}
-                className="w-full min-h-[44px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-base font-bold text-slate-900 dark:text-white focus:border-[#D4AF37] focus:outline-none text-right"
+                className="w-full min-h-[44px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-base font-bold text-slate-900 dark:text-white focus:border-[#2563EB] focus:outline-none text-right"
               />
               <input
                 ref={resetNameRef}
@@ -2129,12 +2129,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
                 enterKeyHint="done"
                 data-lpignore="true"
                 data-form-type="other"
-                className="w-full min-h-[44px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-base font-bold text-slate-900 dark:text-white focus:border-[#D4AF37] focus:outline-none"
+                className="w-full min-h-[44px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-base font-bold text-slate-900 dark:text-white focus:border-[#2563EB] focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full min-h-[44px] bg-[#1A365D] active:bg-[#0F172A] border-2 border-[#D4AF37] text-white font-extrabold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 disabled:opacity-60 shadow-sm"
+                className="w-full min-h-[44px] bg-[#1A365D] active:bg-[#0F172A] border-2 border-[#163269] text-white font-extrabold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 disabled:opacity-60 shadow-sm"
               >
                 <KeyRound className="w-4 h-4 text-[#FDE68A]" />
                 <span>{submitting ? 'جاري الإرسال...' : 'إرسال طلب استعادة الحساب'}</span>
@@ -2146,7 +2146,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
 
       {/* Always-Visible Official Footer above Android Navigation Buttons */}
       <footer className="shrink-0 w-full text-center pt-1.5">
-        <span className="inline-block px-4 py-1 rounded-full bg-[#0F172A] border-2 border-[#D4AF37] text-xs font-extrabold text-[#FDE68A] shadow-sm">
+        <span className="inline-block px-4 py-1 rounded-full bg-[#0F172A] border-2 border-[#163269] text-xs font-extrabold text-[#FDE68A] shadow-sm">
           {SUPER_ADMIN_CONFIG.developerCredit}
         </span>
       </footer>
@@ -2157,7 +2157,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
           <form
             onSubmit={handlePinConfirm}
             autoComplete="off"
-            className="w-full max-w-xs rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-5 shadow-sm"
+            className="w-full max-w-xs rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-5 shadow-sm"
           >
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-sm font-extrabold text-[#1A365D] dark:text-[#FDE68A]">
@@ -2185,7 +2185,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
               data-lpignore="true"
               data-form-type="other"
               placeholder="أدخل رمز PIN"
-              className="w-full min-h-[44px] text-center tracking-widest rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-base font-extrabold focus:border-[#D4AF37] focus:outline-none"
+              className="w-full min-h-[44px] text-center tracking-widest rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-base font-extrabold focus:border-[#2563EB] focus:outline-none"
             />
             <button
               type="submit"

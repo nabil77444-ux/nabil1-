@@ -213,6 +213,8 @@ interface FirebaseContextValue {
   pendingPasswordResets: PasswordResetRequest[];
   topupRequests: TopupRequest[];
   pendingTopups: TopupRequest[];
+  liveRequestAlert: LiveRequestAlert | null;
+  dismissLiveRequestAlert: () => void;
   appSettings: AppSettingsDoc;
   botGatewayConfig: BotGatewayConfigDoc;
   auditLogs: AuditLogDoc[];
@@ -359,6 +361,15 @@ interface FirebaseContextValue {
     adminPassword: string,
     onProgress?: (stage: string) => void
   ) => Promise<{ ok: boolean; error?: string; deletedCount: number }>;
+}
+
+export interface LiveRequestAlert {
+  id: string;
+  kind: 'topup' | 'registration' | 'password_reset' | 'topup_approved' | 'topup_rejected';
+  title: string;
+  subtitle: string;
+  targetRoute: AppRoute;
+  createdAtMs: number;
 }
 
 const FirebaseContext = createContext<FirebaseContextValue | null>(null);
@@ -827,6 +838,60 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [recentBotRegistrations, setRecentBotRegistrations] = useState<RegistrationRequest[]>([]);
   const [pendingPasswordResets, setPendingPasswordResets] = useState<PasswordResetRequest[]>([]);
   const autoProcessedResetIdsRef = useRef<Set<string>>(new Set());
+  const seenRegistrationIdsRef = useRef<Set<string>>(new Set());
+  const regListenerHydratedRef = useRef<boolean>(false);
+  const seenPasswordResetIdsRef = useRef<Set<string>>(new Set());
+  const resetListenerHydratedRef = useRef<boolean>(false);
+  const liveAlertTimerRef = useRef<number | null>(null);
+  const [liveRequestAlert, setLiveRequestAlert] = useState<LiveRequestAlert | null>(null);
+  const dismissLiveRequestAlert = useCallback(() => {
+    if (liveAlertTimerRef.current !== null) {
+      window.clearTimeout(liveAlertTimerRef.current);
+      liveAlertTimerRef.current = null;
+    }
+    setLiveRequestAlert(null);
+  }, []);
+  const emitLiveRequestAlert = useCallback((alert: Omit<LiveRequestAlert, 'createdAtMs'>) => {
+    setLiveRequestAlert({ ...alert, createdAtMs: Date.now() });
+    if (liveAlertTimerRef.current !== null) {
+      window.clearTimeout(liveAlertTimerRef.current);
+    }
+    liveAlertTimerRef.current = window.setTimeout(() => {
+      liveAlertTimerRef.current = null;
+      setLiveRequestAlert(null);
+    }, 12000);
+    // Gentle non-intrusive acoustic chime + haptic tap
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(784, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(1046.5, ctx.currentTime + 0.14);
+        gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.08, ctx.currentTime + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.24);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.25);
+        window.setTimeout(() => void ctx.close().catch(() => {}), 350);
+      }
+    } catch {
+      // ignore audio autoplay restrictions
+    }
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(25);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
   const refreshMyInventoryRef = useRef<((forceServer?: boolean) => Promise<number>) | null>(null);
   const [topupRequests, setTopupRequests] = useState<TopupRequest[]>(() =>
     cachedProfileInitial?.uid ? loadCachedTopupRequests(cachedProfileInitial.uid) : []
@@ -2277,7 +2342,27 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 ...(d.data() as Omit<RegistrationRequest, 'id'>),
               }))
               .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
-            setPendingRegistrations(allRegs.filter((r) => r.status === 'pending'));
+            const pendingList = allRegs.filter((r) => r.status === 'pending');
+
+            if (regListenerHydratedRef.current) {
+              for (const req of pendingList) {
+                if (!seenRegistrationIdsRef.current.has(req.id)) {
+                  const roleAr = req.requestedRole === 'agent' ? 'وكيل' : 'عميل / نقطة بيع';
+                  emitLiveRequestAlert({
+                    id: `reg_${req.id}`,
+                    kind: 'registration',
+                    title: 'طلب انضمام جديد وصل الآن',
+                    subtitle: `${req.name} (${roleAr}${req.phone ? ` • ${req.phone}` : ''})`,
+                    targetRoute: 'agents_management',
+                  });
+                  break;
+                }
+              }
+            }
+            regListenerHydratedRef.current = true;
+            for (const r of allRegs) seenRegistrationIdsRef.current.add(r.id);
+
+            setPendingRegistrations(pendingList);
             if (isAdmin) {
               setRecentBotRegistrations(
                 allRegs
@@ -2301,15 +2386,36 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const handleTopupListUpdate = (nextList: TopupRequest[]) => {
         if (initialSnapshotHydrated && prevTopupStatusMapRef.current.size > 0) {
           for (const item of nextList) {
+            const prevStatus = prevTopupStatusMapRef.current.get(item.id);
             if (
               item.requesterId === activeUser.uid &&
               item.status === 'approved' &&
-              prevTopupStatusMapRef.current.get(item.id) === 'pending'
+              (prevStatus === 'pending' || prevStatus === 'processing')
             ) {
               notifySuccess(
                 `تمت الموافقة على طلب التغذية (${item.totalCards} كرت) وإضافة الكروت إلى مخزونك ✅`
               );
+              emitLiveRequestAlert({
+                id: `topup_ok_${item.id}`,
+                kind: 'topup_approved',
+                title: 'تمت الموافقة على تغذية حسابك',
+                subtitle: `تمت إضافة ${item.transferredCount || item.totalCards} كرت إلى مخزونك فوراً`,
+                targetRoute: 'stock_count',
+              });
+              void refreshMyInventoryRef.current?.(true);
               setSyncNonce((n) => n + 1);
+            } else if (
+              item.requesterId === activeUser.uid &&
+              item.status === 'rejected' &&
+              (prevStatus === 'pending' || prevStatus === 'processing')
+            ) {
+              emitLiveRequestAlert({
+                id: `topup_rej_${item.id}`,
+                kind: 'topup_rejected',
+                title: 'تم رفض طلب التغذية',
+                subtitle: item.rejectionReason || `طلب ${item.totalCards} كرت`,
+                targetRoute: 'topup_requests',
+              });
             } else if (
               item.requesterId !== activeUser.uid &&
               item.status === 'pending' &&
@@ -2318,6 +2424,13 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               notifyInfo(
                 `طلب تغذية جديد من عميلك ${item.requesterName} (${item.totalCards} كرت)`
               );
+              emitLiveRequestAlert({
+                id: `topup_new_${item.id}`,
+                kind: 'topup',
+                title: 'طلب تغذية جديد من عميلك',
+                subtitle: `${item.requesterName} • ${item.totalCards} كرت`,
+                targetRoute: 'topup_requests',
+              });
             }
           }
         }
@@ -2408,8 +2521,27 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   notifySuccess(
                     `تمت تغذية حسابك (${item.transferredCount || item.totalCards} كرت) ${fulfilledByText} وإضافة الكروت لمخزونك فوراً ✅`
                   );
+                  emitLiveRequestAlert({
+                    id: `topup_ok_${item.id}`,
+                    kind: 'topup_approved',
+                    title: 'تمت تغذية حسابك بنجاح',
+                    subtitle: `${item.transferredCount || item.totalCards} كرت ${fulfilledByText}`,
+                    targetRoute: 'stock_count',
+                  });
                   void refreshMyInventoryRef.current?.(true);
                   setSyncNonce((n) => n + 1);
+                } else if (
+                  item.requesterId === activeUser.uid &&
+                  item.status === 'rejected' &&
+                  (prevStatus === 'pending' || prevStatus === 'processing')
+                ) {
+                  emitLiveRequestAlert({
+                    id: `topup_rej_${item.id}`,
+                    kind: 'topup_rejected',
+                    title: 'تم رفض طلب التغذية',
+                    subtitle: item.rejectionReason || `طلب ${item.totalCards} كرت`,
+                    targetRoute: 'topup_requests',
+                  });
                 }
               }
             } else if (isAdmin && prevTopupStatusMapRef.current.size > 0) {
@@ -2419,11 +2551,19 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                     item.requesterRole === 'agent'
                       ? 'وكيل'
                       : item.targetRole === 'agent' && item.targetName
-                        ? `عميل تابع للوكيل ${item.targetName}`
+                        ? `عميل للوكيل ${item.targetName}`
                         : 'عميل مباشر';
                   notifyInfo(
                     `طلب تغذية جديد من ${item.requesterName} (${sourceTag} • ${item.totalCards} كرت)`
                   );
+                  emitLiveRequestAlert({
+                    id: `topup_new_${item.id}`,
+                    kind: 'topup',
+                    title: 'طلب تغذية جديد وصل الآن',
+                    subtitle: `${item.requesterName} (${sourceTag} • ${item.totalCards} كرت)`,
+                    targetRoute: 'topup_requests',
+                  });
+                  break;
                 }
               }
             }
@@ -2451,6 +2591,27 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               }))
               .filter((r) => r.status !== 'rejected')
               .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+
+            if (resetListenerHydratedRef.current) {
+              for (const pr of list) {
+                if (
+                  (pr.status === 'pending' || pr.status === 'code_sent') &&
+                  !seenPasswordResetIdsRef.current.has(pr.id)
+                ) {
+                  emitLiveRequestAlert({
+                    id: `pwd_${pr.id}`,
+                    kind: 'password_reset',
+                    title: 'طلب استعادة كلمة مرور جديد',
+                    subtitle: `${pr.name || 'مستخدم'} • ${pr.phone || pr.identifier || ''}`,
+                    targetRoute: 'agents_management',
+                  });
+                  break;
+                }
+              }
+            }
+            resetListenerHydratedRef.current = true;
+            for (const pr of list) seenPasswordResetIdsRef.current.add(pr.id);
+
             setPendingPasswordResets(list);
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'passwordResetRequests')
@@ -4336,6 +4497,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           targetRoute: 'packages',
         }).catch(() => {});
 
+        autoSyncEngine.triggerPostOperationSync('import_cards');
         notifySuccess(`تم استيراد ${done} كرت بنجاح خلال ${elapsedSec} ثانية ⚡`);
         return {
           totalParsed: rawCardNumbers.length,
@@ -4855,7 +5017,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         enqueueOfflineSale(queuedFallbackPayload);
         setPendingOfflineSales(getPendingOfflineSales());
         setOfflinePoolVersion((v) => v + 1);
-        autoSyncEngine.notifyLocalMutation();
+        autoSyncEngine.triggerPostOperationSync('sale');
 
         const isOnlineNow = typeof navigator === 'undefined' ? true : navigator.onLine;
         if (!isOnlineNow) {
@@ -5509,6 +5671,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           `طلب ${totalCards} كرت بإجمالي ${totalAmount} ر.ي إلى ${targetName}`
         ).catch(() => {});
 
+        autoSyncEngine.triggerPostOperationSync('topup_submit');
         notifySuccess(`تم إرسال طلب التغذية (${totalCards} كرت) إلى ${targetName} بنجاح ✅`);
         return true;
       } catch (err) {
@@ -5998,6 +6161,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           `نقل ملكية ${totalCardsTransferred} كرت إلى ${buyerName} (${buyerPhone}) بواسطة ${fulfilledByLabel} — فاتورة ${invoiceNumber}`
         ).catch(() => {});
 
+        autoSyncEngine.triggerPostOperationSync('topup_approve');
         notifySuccess(`تم قبول ونقل ${totalCardsTransferred} كرت إلى ${buyerName} بنجاح ✅`);
         return true;
       } catch (err) {
@@ -6079,6 +6243,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           targetRoute: 'topup_requests',
         });
         await writeAuditLog('رفض طلب تغذية', `رفض طلب ${req.requesterName} — السبب: ${cleanReason}`);
+        autoSyncEngine.triggerPostOperationSync('topup_reject');
         notifySuccess('تم رفض طلب التغذية وإشعار صاحب الطلب');
       } catch (err) {
         if (err instanceof Error && err.message === 'TOPUP_ALREADY_PROCESSED') {
@@ -6127,6 +6292,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           targetRoute: 'home',
         });
         await writeAuditLog('قبول طلب انضمام', `تفعيل ${req.name} (${req.phone}) بدور ${finalRole}`);
+        autoSyncEngine.triggerPostOperationSync('registration_approve');
         notifySuccess(`تم قبول وتفعيل ${req.name} كـ ${finalRole === 'agent' ? 'وكيل معتمد' : 'عميل'}`);
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `registrationRequests/${req.id}`);
@@ -6163,6 +6329,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           targetRoute: 'home',
         });
         await writeAuditLog('رفض طلب انضمام', `رفض ${req.name} — السبب: ${cleanReason}`);
+        autoSyncEngine.triggerPostOperationSync('registration_reject');
         notifySuccess(`تم رفض طلب ${req.name} وإرسال الإشعار`);
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `registrationRequests/${req.id}`);
@@ -6214,6 +6381,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           updatedAt: serverTimestamp(),
         });
         await writeAuditLog('إضافة حساب جديد', `إضافة ${input.role === 'agent' ? 'وكيل' : 'عميل'}: ${input.name} (${input.phone})`);
+        autoSyncEngine.triggerPostOperationSync('user_create');
         notifySuccess(`تم إضافة ${input.name} بنجاح`);
         return true;
       } catch (err) {
@@ -6245,6 +6413,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           prev.map((u) => (u.uid === uid ? { ...u, ...updates } : u))
         );
         await writeAuditLog('تعديل بيانات حساب', `تم تعديل بيانات المستخدم ${uid}`);
+        autoSyncEngine.triggerPostOperationSync('user_update');
         notifySuccess('تم تعديل بيانات الحساب بنجاح');
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
@@ -6424,6 +6593,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           `تم تحديث كلمة مرور حساب ${targetUser.name} (${targetUser.phone}) بنجاح`
         );
 
+        autoSyncEngine.triggerPostOperationSync('password_change');
         notifySuccess(`تم تغيير كلمة مرور «${targetUser.name}» بنجاح ✅`);
         return { ok: true };
       } catch (err) {
@@ -9283,6 +9453,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           targetRoute: 'reports',
         }).catch(() => {});
 
+        autoSyncEngine.triggerPostOperationSync('card_recall');
         notifySuccess(
           isSuperAdminActor
             ? `تم سحب ${toRecall.length} كرت بنجاح — أُعيدت للمخزون الرئيسي وخُصم ${formatYER(totalCreditAmount)} من حساب ${targetUser.name}.`
@@ -9350,6 +9521,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       pendingPasswordResets,
       topupRequests: mergedTopupRequests,
       pendingTopups,
+      liveRequestAlert,
+      dismissLiveRequestAlert,
       appSettings,
       botGatewayConfig,
       auditLogs,
@@ -9437,6 +9610,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       pendingPasswordResets,
       mergedTopupRequests,
       pendingTopups,
+      liveRequestAlert,
+      dismissLiveRequestAlert,
       appSettings,
       botGatewayConfig,
       auditLogs,

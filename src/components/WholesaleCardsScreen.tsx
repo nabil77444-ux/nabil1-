@@ -378,9 +378,9 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
   return (
     <div className="space-y-3.5 safe-bottom">
       {/* Compact Royal Header Banner */}
-      <div className="royal-header-3d rounded-3xl border-2 border-[#D4AF37] p-3.5 shadow-lg flex items-center justify-between gap-3">
+      <div className="royal-header-3d rounded-3xl border-2 border-[#163269] p-3.5 shadow-lg flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-11 h-11 rounded-2xl bg-white/15 border border-[#D4AF37] flex items-center justify-center text-[#FDE68A] shrink-0">
+          <div className="w-11 h-11 rounded-2xl bg-white/15 border border-[#163269] flex items-center justify-center text-[#FDE68A] shrink-0">
             {isElectronic ? <CreditCard className="w-6 h-6" /> : <FileText className="w-6 h-6" />}
           </div>
           <div className="min-w-0">
@@ -394,7 +394,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
             </p>
           </div>
         </div>
-        <div className="w-11 h-11 rounded-full bg-[#061124] p-0.5 border-2 border-[#D4AF37] shrink-0 overflow-hidden shadow">
+        <div className="w-11 h-11 rounded-full bg-[#061124] p-0.5 border-2 border-[#163269] shrink-0 overflow-hidden shadow">
           <img
             src={TAIBAH_ASSETS.logo}
             alt="شعار طيبة نت"
@@ -404,7 +404,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
       </div>
 
       {/* Recipient + Pricing + Payment Configuration Card — Vivid Color-Coded Borders */}
-      <div className="royal-card-frame rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-3 shadow-md space-y-2.5">
+      <div className="royal-card-frame rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-3 shadow-md space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-extrabold text-[#1A365D] dark:text-[#FDE68A]">
             بيانات المستلم والتسعير التلقائي
@@ -412,7 +412,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
           <button
             type="button"
             onClick={() => setShowNewRecipientModal(true)}
-            className="min-h-[34px] px-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border-2 border-[#D4AF37] text-[#1A365D] dark:text-[#FDE68A] text-[11px] font-extrabold flex items-center gap-1 shadow-xs active:scale-95 transition-transform"
+            className="min-h-[34px] px-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border-2 border-[#163269] text-[#1A365D] dark:text-[#FDE68A] text-[11px] font-extrabold flex items-center gap-1 shadow-xs active:scale-95 transition-transform"
           >
             <UserPlus className="w-3.5 h-3.5" />
             <span>+ إضافة مستلم جديد</span>
@@ -424,7 +424,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
           <select
             value={selectedRecipientKey}
             onChange={(e) => handleSelectRecipient(e.target.value)}
-            className="w-full min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold text-slate-900 dark:text-white shadow-xs focus:border-[#D4AF37] focus:outline-none"
+            className="w-full min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold text-slate-900 dark:text-white shadow-xs focus:border-[#2563EB] focus:outline-none"
           >
             <option value="">-- اختر من الوكلاء أو العملاء المسجلين --</option>
             {recipientOptions.map((o) => (
@@ -444,7 +444,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
             value={customName}
             onChange={(e) => setCustomName(e.target.value)}
             placeholder="اسم الوكيل / العميل / المحل"
-            className="min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold text-slate-900 dark:text-white shadow-xs focus:border-[#D4AF37] focus:outline-none"
+            className="min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold text-slate-900 dark:text-white shadow-xs focus:border-[#2563EB] focus:outline-none"
           />
           <div className="flex items-center gap-1.5">
             <input
@@ -462,7 +462,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
               onChange={(e) => setCustomPhone(e.target.value)}
               onBlur={(e) => setCustomPhone(normalizeDigits(e.currentTarget.value).replace(/[^\d+]/g, ''))}
               placeholder="رقم الهاتف"
-              className="flex-1 min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold text-slate-900 dark:text-white tabular-nums text-right shadow-xs focus:border-[#D4AF37] focus:outline-none"
+              className="flex-1 min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold text-slate-900 dark:text-white tabular-nums text-right shadow-xs focus:border-[#2563EB] focus:outline-none"
             />
             <ContactPickerButton
               onSelect={(c) => {
@@ -490,7 +490,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
               }}
               className={`min-h-[38px] rounded-xl border-2 text-[11px] font-extrabold transition-all shadow-xs ${
                 buyerRole === tier.role && discountRate === tier.rate
-                  ? 'bg-[#1A365D] text-[#FDE68A] border-[#D4AF37] shadow-md'
+                  ? 'bg-[#1A365D] text-[#FDE68A] border-[#163269] shadow-md'
                   : 'bg-blue-50/75 dark:bg-slate-800 border-blue-700/70 dark:border-blue-400/70 text-[#1A365D] dark:text-blue-100'
               }`}
             >
@@ -538,7 +538,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
             value={paidAmountInput === '0' ? '' : paidAmountInput}
             onChange={(e) => setPaidAmountInput(normalizeDigits(e.target.value).replace(/[^\d]/g, ''))}
             placeholder={`المبلغ المدفوع مقدماً (من أصل ${totalAmount} ر.ي)`}
-            className="w-full min-h-[40px] rounded-xl border-2 border-[#D4AF37] bg-amber-50/60 dark:bg-slate-800 px-3 text-xs font-extrabold text-slate-900 dark:text-white tabular-nums text-right shadow-xs focus:outline-none"
+            className="w-full min-h-[40px] rounded-xl border-2 border-[#163269] bg-amber-50/60 dark:bg-slate-800 px-3 text-xs font-extrabold text-slate-900 dark:text-white tabular-nums text-right shadow-xs focus:outline-none"
           />
         )}
 
@@ -555,7 +555,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
                 onClick={() => setDeliveryMode('full')}
                 className={`px-2.5 py-1 rounded-lg border-[1.5px] text-[11px] font-extrabold shadow-xs ${
                   deliveryMode === 'full'
-                    ? 'bg-[#1A365D] text-[#FDE68A] border-[#D4AF37]'
+                    ? 'bg-[#1A365D] text-[#FDE68A] border-[#163269]'
                     : 'bg-white dark:bg-slate-800 border-sky-600/65 dark:border-sky-400/65 text-sky-900 dark:text-sky-100'
                 }`}
               >
@@ -626,7 +626,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
       {/* NORMAL-FLOW VERTICAL BATCH SUMMARY CARD (Directly below the 8th package / 3000 YER — never fixed/sticky) */}
       {selectedItems.length > 0 && (
         <div className="w-full !mt-[16px] !mb-[28px]">
-          <div className="rounded-2xl royal-header-3d border-2 border-[#D4AF37] p-[14px] shadow-2xl flex flex-col gap-[12px]">
+          <div className="rounded-2xl royal-header-3d border-2 border-[#163269] p-[14px] shadow-2xl flex flex-col gap-[12px]">
             {/* Top Row: Single clear summary line on right + independent close (×) button on left */}
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 flex-1 space-y-0.5">
@@ -656,7 +656,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
               <button
                 type="button"
                 onClick={() => setCart({})}
-                className="w-8 h-8 rounded-xl bg-white/15 hover:bg-red-600/80 border border-[#D4AF37]/70 text-white flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+                className="w-8 h-8 rounded-xl bg-white/15 hover:bg-red-600/80 border border-[#163269]/70 text-white flex items-center justify-center shrink-0 active:scale-95 transition-transform"
                 aria-label="مسح التحديد"
                 title="مسح التحديد"
               >
@@ -680,7 +680,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
                   type="button"
                   disabled={submitting}
                   onClick={() => handleExecuteWholesale(true)}
-                  className="w-full min-h-[44px] px-3 rounded-xl bg-white/15 hover:bg-white/25 border-2 border-[#D4AF37] text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 disabled:opacity-60"
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-white/15 hover:bg-white/25 border-2 border-[#163269] text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 disabled:opacity-60"
                 >
                   <Printer className="w-4 h-4 text-[#FDE68A] shrink-0" />
                   <span>حفظ وطباعة</span>
@@ -751,7 +751,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
                 setShowNewRecipientModal(false);
               }
             }}
-            className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-5 shadow-2xl space-y-3"
+            className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-5 shadow-2xl space-y-3"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold">إضافة مستلم / نقطة بيع جديدة</h3>
@@ -767,7 +767,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
               value={newRecName}
               onChange={(e) => setNewRecName(e.target.value)}
               placeholder="الاسم الكامل أو اسم البقالة"
-              className="w-full min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold focus:border-[#D4AF37] focus:outline-none"
+              className="w-full min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold focus:border-[#2563EB] focus:outline-none"
             />
             <div className="flex items-center gap-1.5">
               <input
@@ -785,7 +785,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
                 onChange={(e) => setNewRecPhone(e.target.value)}
                 onBlur={(e) => setNewRecPhone(normalizeDigits(e.currentTarget.value).replace(/[^\d+]/g, ''))}
                 placeholder="رقم الهاتف"
-                className="flex-1 min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold tabular-nums text-right focus:border-[#D4AF37] focus:outline-none"
+                className="flex-1 min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold tabular-nums text-right focus:border-[#2563EB] focus:outline-none"
               />
               <ContactPickerButton
                 onSelect={(c) => {
@@ -804,7 +804,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
       {/* POST-SALE UNIFIED INVOICE & SHARE MODAL */}
       {completedSale && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 overflow-y-auto">
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] shadow-2xl overflow-hidden my-auto">
+          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] shadow-2xl overflow-hidden my-auto">
             <div className="royal-header-3d px-4 py-3.5 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-6 h-6 text-emerald-400" />
@@ -826,7 +826,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
 
             <div className="p-4 space-y-3">
               {/* Per-Denomination Breakdown Summary */}
-              <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-[#D4AF37]/60 p-2.5 space-y-1">
+              <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-[#163269]/60 p-2.5 space-y-1">
                 <div className="text-[11px] font-extrabold text-[#1A365D] dark:text-[#FDE68A]">
                   تفصيل الفئات ({getBuyerRoleArabicLabel(completedSale.buyerRole, completedSale.saleType)} — {getBuyerPriceTierLabel(completedSale.buyerRole, completedSale.saleType, completedSale.discountRate)}):
                 </div>
@@ -841,7 +841,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
                 ))}
               </div>
 
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-800 border-2 border-[#1A365D]/50 dark:border-[#D4AF37]/50 p-3 text-xs font-bold whitespace-pre-wrap leading-relaxed max-h-56 overflow-y-auto">
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800 border-2 border-[#1A365D]/50 dark:border-blue-500/40 p-3 text-xs font-bold whitespace-pre-wrap leading-relaxed max-h-56 overflow-y-auto">
                 {buildWholesaleMessage(completedSale)}
               </div>
 

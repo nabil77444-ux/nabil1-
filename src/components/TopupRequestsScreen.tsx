@@ -434,7 +434,7 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
     return (
       <div
         key={req.id}
-        className="royal-tile-3d rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/80 p-3.5 shadow-md space-y-2.5"
+        className="royal-tile-3d rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#163269]/80 p-3.5 shadow-md space-y-2.5"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
@@ -486,9 +486,9 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
   return (
     <div className="space-y-3 safe-bottom-clear">
       {/* Header Banner */}
-      <div className="royal-header-3d rounded-3xl border-2 border-[#D4AF37] p-4 shadow-xl flex items-center justify-between gap-3">
+      <div className="royal-header-3d rounded-3xl border-2 border-[#163269] p-4 shadow-xl flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-11 h-11 rounded-2xl bg-white/15 border border-[#D4AF37] flex items-center justify-center text-[#FDE68A] shrink-0">
+          <div className="w-11 h-11 rounded-2xl bg-white/15 border border-[#163269] flex items-center justify-center text-[#FDE68A] shrink-0">
             <Send className="w-6 h-6" />
           </div>
           <div className="min-w-0">
@@ -502,7 +502,7 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
             </p>
           </div>
         </div>
-        <div className="w-11 h-11 rounded-full bg-[#061124] p-0.5 border-2 border-[#D4AF37] shrink-0 overflow-hidden shadow">
+        <div className="w-11 h-11 rounded-full bg-[#061124] p-0.5 border-2 border-[#163269] shrink-0 overflow-hidden shadow">
           <img
             src={TAIBAH_ASSETS.logo}
             alt="شعار طيبة نت"
@@ -535,7 +535,7 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
 
       {/* AGENT 2-TAB BAR: «طلبات عملائي» (الواردة) | «طلباتي للإدارة» (الصادرة) */}
       {isAgent && (
-        <div className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/80 shadow-sm">
+        <div className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#163269]/80 shadow-sm">
           <button
             type="button"
             onClick={() => setAgentTab('incoming')}
@@ -640,8 +640,8 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
       {isAgent && agentTab === 'incoming' && (
         <>
           {agentIncomingRequests.length === 0 ? (
-            <div className="rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/60 p-8 text-center">
-              <Inbox className="w-10 h-10 mx-auto text-[#D4AF37] mb-2" />
+            <div className="rounded-3xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/55 dark:border-blue-500/40 p-8 text-center">
+              <Inbox className="w-10 h-10 mx-auto text-[#1D4ED8] mb-2" />
               <h3 className="text-sm font-extrabold">لا توجد طلبات تغذية واردة من عملائك حالياً (0)</h3>
               <p className="text-xs text-slate-500 mt-1">
                 أي طلب تغذية يرسله أحد عملائك سيظهر هنا فوراً لتتمكن من تغذيته مباشرة من مخزونك أو رفضه.
@@ -655,34 +655,37 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                 return (
                   <div
                     key={req.id}
-                    className={`royal-tile-3d rounded-2xl bg-white dark:bg-slate-900 border-2 p-3.5 shadow-md space-y-3 ${
+                    dir="rtl"
+                    className={`royal-tile-3d flex flex-col gap-3 p-4 rounded-2xl overflow-hidden bg-white dark:bg-slate-900 border-[1.5px] shadow-sm ${
                       isPending
-                        ? 'border-amber-500 dark:border-[#D4AF37] ring-1 ring-amber-400/40'
-                        : 'border-[#D4AF37]/65'
+                        ? 'border-[#1D4ED8] dark:border-blue-400/70'
+                        : 'border-[#163269]/60 dark:border-blue-500/40'
                     }`}
                   >
-                    {/* Top Row: Client Identity + Status */}
-                    <div className="flex items-start justify-between gap-2.5">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-11 h-11 rounded-2xl bg-[#1A365D] border-2 border-[#D4AF37] text-[#FDE68A] text-lg font-extrabold flex items-center justify-center shrink-0 shadow">
-                          {firstLetter}
-                        </div>
-                        <div className="min-w-0">
-                          <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                            {req.requesterName}
-                          </h3>
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                            {req.requesterPhone && (
-                              <span dir="ltr" className="inline-flex items-center gap-0.5 tabular-nums">
-                                <Phone className="w-3 h-3 text-[#1A365D] dark:text-[#FDE68A]" />
-                                {req.requesterPhone}
-                              </span>
-                            )}
-                            <span className="tabular-nums">{formatDateTimeAr(req.createdAt)}</span>
-                          </div>
-                        </div>
+                    {/* Row 1: Full-width Status Bar */}
+                    <div className="w-full flex items-center justify-between gap-2">
+                      {renderStatusPill(req)}
+                      <span className="text-[10.5px] font-bold text-slate-500 tabular-nums shrink-0">
+                        {formatDateTimeAr(req.createdAt)}
+                      </span>
+                    </div>
+
+                    {/* Row 2: Client Identity */}
+                    <div className="flex items-center gap-3 w-full min-w-0">
+                      <div className="w-11 h-11 rounded-2xl bg-[#0F2147] border border-[#2563EB] text-white text-lg font-extrabold flex items-center justify-center shrink-0 shadow-xs">
+                        {firstLetter}
                       </div>
-                      <div className="shrink-0">{renderStatusPill(req)}</div>
+                      <div className="flex-1 min-w-0">
+                        <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                          {req.requesterName}
+                        </h3>
+                        {req.requesterPhone && (
+                          <div dir="ltr" className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+                            <Phone className="w-3 h-3 text-[#1D4ED8] dark:text-blue-400" />
+                            <span>{req.requesterPhone}</span>
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                     {/* Requested Packages Breakdown + Agent's Current Available Stock */}
@@ -791,8 +794,8 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
       {isAgent && agentTab === 'outgoing' && (
         <>
           {agentOutgoingRequests.length === 0 ? (
-            <div className="rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/60 p-8 text-center">
-              <Send className="w-10 h-10 mx-auto text-[#D4AF37] mb-2" />
+            <div className="rounded-3xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/55 dark:border-blue-500/40 p-8 text-center">
+              <Send className="w-10 h-10 mx-auto text-[#1D4ED8] mb-2" />
               <h3 className="text-sm font-extrabold">لم ترسل أي طلبات تغذية للإدارة بعد (0)</h3>
               <p className="text-xs text-slate-500 mt-1">
                 اضغط على «+ إرسال طلب تغذية جديد للإدارة» لطلب كروت جديدة وتغذية مخزونك.
@@ -810,8 +813,8 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
       {isClient && (
         <>
           {clientOwnRequests.length === 0 ? (
-            <div className="rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/60 p-8 text-center">
-              <Send className="w-10 h-10 mx-auto text-[#D4AF37] mb-2" />
+            <div className="rounded-3xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/55 dark:border-blue-500/40 p-8 text-center">
+              <Send className="w-10 h-10 mx-auto text-[#1D4ED8] mb-2" />
               <h3 className="text-sm font-extrabold">لا توجد طلبات تغذية مسجلة حالياً (0)</h3>
               <p className="text-xs text-slate-500 mt-1">
                 {clientParentAgentId
@@ -831,13 +834,13 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
       {isAdmin && (
         <>
           {/* Top Filter Bar: All / Agents / Clients */}
-          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800 border-2 border-[#D4AF37]/70">
+          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800 border-[1.5px] border-[#163269]/60 dark:border-blue-500/40">
             <button
               type="button"
               onClick={() => setAdminFilter('all')}
-              className={`min-h-[38px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1 ${
+              className={`min-h-[38px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1 whitespace-nowrap ${
                 adminFilter === 'all'
-                  ? 'bg-[#1A365D] text-[#FDE68A] border border-[#D4AF37] shadow-sm'
+                  ? 'bg-[#0F2147] text-white border border-[#2563EB] shadow-sm'
                   : 'text-slate-700 dark:text-slate-300'
               }`}
             >
@@ -847,9 +850,9 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
             <button
               type="button"
               onClick={() => setAdminFilter('agents')}
-              className={`min-h-[38px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1 ${
+              className={`min-h-[38px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1 whitespace-nowrap ${
                 adminFilter === 'agents'
-                  ? 'bg-[#1A365D] text-[#FDE68A] border border-[#D4AF37] shadow-sm'
+                  ? 'bg-[#0F2147] text-white border border-[#2563EB] shadow-sm'
                   : 'text-slate-700 dark:text-slate-300'
               }`}
             >
@@ -859,9 +862,9 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
             <button
               type="button"
               onClick={() => setAdminFilter('clients')}
-              className={`min-h-[38px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1 ${
+              className={`min-h-[38px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1 whitespace-nowrap ${
                 adminFilter === 'clients'
-                  ? 'bg-[#1A365D] text-[#FDE68A] border border-[#D4AF37] shadow-sm'
+                  ? 'bg-[#0F2147] text-white border border-[#2563EB] shadow-sm'
                   : 'text-slate-700 dark:text-slate-300'
               }`}
             >
@@ -871,8 +874,8 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
           </div>
 
           {groupedAdminCards.length === 0 ? (
-            <div className="rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/60 p-8 text-center">
-              <Send className="w-10 h-10 mx-auto text-[#D4AF37] mb-2" />
+            <div className="rounded-3xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/50 dark:border-blue-500/40 p-8 text-center">
+              <Send className="w-10 h-10 mx-auto text-[#1D4ED8] mb-2" />
               <h3 className="text-sm font-extrabold">لا توجد طلبات تغذية في هذا التصنيف حالياً (0)</h3>
               <p className="text-xs text-slate-500 mt-1">
                 تظهر هنا جميع طلبات التغذية للوكلاء والعملاء المباشرين وعملاء الوكلاء لحظياً مع منع التنفيذ المزدوج.
@@ -889,72 +892,95 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                 );
                 const groupFulfilledText = latestApproved
                   ? latestApproved.processedByRole === 'agent' && latestApproved.processedByName
-                    ? `تمت التغذية بواسطة الوكيل ${latestApproved.processedByName} ✅`
-                    : 'تمت التغذية بواسطة الإدارة ✅'
-                  : 'تمت التغذية ✅';
+                    ? `تمت التغذية بواسطة الوكيل ${latestApproved.processedByName}`
+                    : 'تمت التغذية بواسطة الإدارة'
+                  : 'تمت التغذية';
 
                 return (
                   <div
                     key={group.requesterId}
-                    className="royal-tile-3d rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-3.5 shadow-md space-y-3"
+                    dir="rtl"
+                    className="royal-tile-3d flex flex-col gap-3 p-4 rounded-2xl overflow-hidden bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] dark:border-blue-500/40 shadow-sm"
                   >
-                    <div className="flex items-center justify-between gap-2.5">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-11 h-11 rounded-2xl bg-[#1A365D] border-2 border-[#D4AF37] text-[#FDE68A] text-lg font-extrabold flex items-center justify-center shrink-0 shadow">
-                          {firstLetter}
-                        </div>
-                        <div className="min-w-0">
-                          <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                            {group.requesterName}
-                          </h3>
-                          <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                            {getRoleArabicLabel(group.requesterRole)} · نسبة {group.discountRate}%
-                          </div>
-                          {group.parentAgentLabel && (
-                            <div className="mt-0.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-300 dark:border-blue-700 text-[10.5px] font-extrabold text-[#1A365D] dark:text-blue-200">
-                              <UserCheck className="w-3 h-3 shrink-0" />
-                              <span>الوكيل التابع له: {group.parentAgentLabel}</span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <span
-                        className={`shrink-0 px-2.5 py-1 rounded-xl text-[10.5px] font-extrabold ${
-                          group.offlinePendingCount > 0
-                            ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-200'
-                            : hasPending
-                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                              : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                        }`}
-                      >
-                        {group.offlinePendingCount > 0
-                          ? `أوفلاين (${group.offlinePendingCount})`
+                    {/* Row 1: Full-width Top Status Bar (zero collision with name or avatar) */}
+                    <div
+                      className={`w-full px-3 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center justify-between gap-2 ${
+                        group.offlinePendingCount > 0
+                          ? 'bg-blue-50 text-blue-800 border border-blue-200 dark:bg-blue-950/60 dark:text-blue-200 dark:border-blue-700/60'
                           : hasPending
-                            ? `قيد الانتظار (${group.pendingCount})`
-                            : groupFulfilledText}
+                            ? 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-700/60'
+                            : 'bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-700/60'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0 truncate">
+                        {group.offlinePendingCount > 0 ? (
+                          <CloudOff className="w-3.5 h-3.5 shrink-0" />
+                        ) : hasPending ? (
+                          <Clock className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span className="truncate">
+                          {group.offlinePendingCount > 0
+                            ? `بانتظار المزامنة أوفلاين (${group.offlinePendingCount})`
+                            : hasPending
+                              ? `قيد الانتظار (${group.pendingCount} طلب)`
+                              : groupFulfilledText}
+                        </span>
+                      </span>
+                      <span className="text-[10px] opacity-80 shrink-0 whitespace-nowrap">
+                        {group.requesterRole === 'agent' ? 'طلب وكيل' : 'طلب عميل'}
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 p-2 text-center text-[11px] font-extrabold tabular-nums">
-                      <div>
-                        <div className="text-[10px] text-slate-500">الطلبات</div>
-                        <div>{formatCount(group.requests.length, hideNumbers)}</div>
+                    {/* Row 2: Identity Row (fixed 44x44 avatar + truncated name + single subtitle line) */}
+                    <div className="flex items-center gap-3 w-full min-w-0">
+                      <div className="w-11 h-11 rounded-2xl bg-[#0F2147] border border-[#2563EB] text-white text-lg font-extrabold flex items-center justify-center shrink-0 shadow-xs">
+                        {firstLetter}
                       </div>
-                      <div>
-                        <div className="text-[10px] text-slate-500">إجمالي الكروت</div>
-                        <div className="text-blue-700 dark:text-blue-400">
+                      <div className="flex-1 min-w-0">
+                        <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                          {group.requesterName}
+                        </h3>
+                        <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                          {getRoleArabicLabel(group.requesterRole)} • نسبة {group.discountRate}%
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Row 3: Single Parent-Agent / Routing Bar (never duplicated at bottom) */}
+                    <div className="w-full flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-700/60 text-[11px] font-extrabold text-[#0F2147] dark:text-blue-200">
+                      <UserCheck className="w-3.5 h-3.5 shrink-0 text-[#1D4ED8] dark:text-blue-400" />
+                      <span className="truncate">
+                        {group.parentAgentLabel
+                          ? `الوكيل التابع له: ${group.parentAgentLabel}`
+                          : `موجّه إلى: ${group.targetName}`}
+                      </span>
+                    </div>
+
+                    {/* Row 4: 3 Equal Stat Columns (zero clipping) */}
+                    <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 p-2.5 text-center tabular-nums">
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400">الطلبات</div>
+                        <div className="text-xs font-extrabold text-slate-900 dark:text-white mt-0.5 truncate">
+                          {formatCount(group.requests.length, hideNumbers)}
+                        </div>
+                      </div>
+                      <div className="min-w-0 border-x border-slate-200 dark:border-slate-700 px-1">
+                        <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400">إجمالي الكروت</div>
+                        <div className="text-xs font-extrabold text-[#1D4ED8] dark:text-blue-400 mt-0.5 truncate">
                           {formatCount(group.totalCards, hideNumbers)}
                         </div>
                       </div>
-                      <div>
-                        <div className="text-[10px] text-slate-500">الإجمالي</div>
-                        <div className="text-emerald-700 dark:text-emerald-400">
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400">الإجمالي</div>
+                        <div className="text-xs font-extrabold text-emerald-700 dark:text-emerald-400 mt-0.5 truncate">
                           {formatYER(group.totalAmount, hideNumbers)}
                         </div>
                       </div>
                     </div>
 
+                    {/* Row 5: Two Equal Action Buttons (h-11, single clean icon, no duplicate emoji) */}
                     {actionablePending && (
                       <div className="grid grid-cols-2 gap-2">
                         <button
@@ -968,10 +994,10 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                               setBusy(false);
                             }
                           }}
-                          className="min-h-[38px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1 shadow-xs disabled:opacity-60"
+                          className="h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs whitespace-nowrap disabled:opacity-60"
                         >
                           <CheckCircle2 className="w-4 h-4 shrink-0" />
-                          <span>قبول وتغذية مباشرة ✅</span>
+                          <span>قبول وتغذية</span>
                         </button>
                         <button
                           type="button"
@@ -980,7 +1006,7 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                             setRejectTarget(actionablePending);
                             setRejectReason('');
                           }}
-                          className="min-h-[38px] rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold flex items-center justify-center gap-1 shadow-xs disabled:opacity-60"
+                          className="h-11 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs whitespace-nowrap disabled:opacity-60"
                         >
                           <XCircle className="w-4 h-4 shrink-0" />
                           <span>رفض الطلب</span>
@@ -988,19 +1014,15 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                       </div>
                     )}
 
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <span className="text-[11px] font-extrabold text-[#1A365D] dark:text-[#FDE68A]">
-                        إلى: {group.targetName}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedGroupId(group.requesterId)}
-                        className="min-h-[38px] px-4 rounded-xl royal-btn-3d text-white text-xs font-extrabold flex items-center gap-1.5"
-                      >
-                        <span>عرض السجل والتفاصيل</span>
-                        <ArrowLeft className="w-4 h-4 text-[#FDE68A]" />
-                      </button>
-                    </div>
+                    {/* Row 6: Full-width Single-line Details Button */}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedGroupId(group.requesterId)}
+                      className="w-full h-11 px-4 rounded-xl bg-[#0F2147] hover:bg-[#163269] text-white border border-[#1E3A8A] text-xs font-extrabold flex items-center justify-center gap-2 whitespace-nowrap shadow-xs active:scale-[0.99] transition-transform"
+                    >
+                      <span>عرض السجل والتفاصيل</span>
+                      <ArrowLeft className="w-4 h-4 text-blue-300 shrink-0" />
+                    </button>
                   </div>
                 );
               })}
@@ -1012,7 +1034,7 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
       {/* GROUP DETAIL & EXECUTION MODAL (Super Admin) */}
       {selectedGroup && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 overflow-y-auto">
-          <div className="w-full max-w-lg rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] shadow-2xl overflow-hidden my-auto max-h-[90dvh] flex flex-col">
+          <div className="w-full max-w-lg rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] shadow-2xl overflow-hidden my-auto max-h-[90dvh] flex flex-col">
             <div className="royal-header-3d px-4 py-3.5 flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-extrabold text-white">
@@ -1039,7 +1061,7 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                 return (
                   <div
                     key={req.id}
-                    className="rounded-2xl border-2 border-[#D4AF37]/70 dark:border-[#D4AF37]/55 p-3.5 space-y-2.5 shadow-sm"
+                    className="rounded-2xl border-2 border-[#163269]/70 dark:border-blue-500/40 p-3.5 space-y-2.5 shadow-sm"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-extrabold tabular-nums">
@@ -1123,7 +1145,7 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
       {/* NEW TOPUP REQUEST COMPOSER MODAL (Agents & Clients) */}
       {showNewModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 overflow-y-auto">
-          <div className="w-full max-w-lg rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] shadow-2xl overflow-hidden my-auto max-h-[92dvh] flex flex-col">
+          <div className="w-full max-w-lg rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] shadow-2xl overflow-hidden my-auto max-h-[92dvh] flex flex-col">
             <div className="royal-header-3d px-4 py-3.5 flex items-center justify-between">
               <div className="min-w-0">
                 <h3 className="text-sm font-extrabold text-white">إرسال طلب تغذية جديد</h3>
@@ -1160,7 +1182,7 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                     <div
                       key={pkg.id}
                       className={`rounded-2xl border-2 ${theme.border} overflow-hidden bg-slate-50 dark:bg-slate-800 ${
-                        qty > 0 ? 'ring-2 ring-[#D4AF37]' : ''
+                        qty > 0 ? 'ring-2 ring-[#2563EB]/40' : ''
                       }`}
                     >
                       <div className={`bg-gradient-to-l ${theme.headerBg} px-2.5 py-1.5 text-white`}>
@@ -1199,7 +1221,7 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                               setPackageQty(pkg.id, digits ? Number.parseInt(digits, 10) : 0);
                             }}
                             aria-label={`عدد كروت باقة ${pkg.price}`}
-                            className="w-12 h-7 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-center text-xs font-extrabold tabular-nums focus:border-[#D4AF37] focus:outline-none"
+                            className="w-12 h-7 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-center text-xs font-extrabold tabular-nums focus:border-[#2563EB] focus:outline-none"
                           />
                           <button
                             type="button"
@@ -1248,7 +1270,7 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                 value={reqNotes}
                 onChange={(e) => setReqNotes(e.target.value)}
                 placeholder="ملاحظات إضافية لطلب التغذية (اختياري)"
-                className="w-full min-h-[42px] rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold shadow-sm focus:border-[#D4AF37] focus:outline-none"
+                className="w-full min-h-[42px] rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold shadow-sm focus:border-[#2563EB] focus:outline-none"
               />
 
               <div className="rounded-xl bg-[#1A365D] text-white p-3 flex items-center justify-between text-xs font-extrabold tabular-nums">

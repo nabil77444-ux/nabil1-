@@ -40,7 +40,48 @@ public class TaibahAppSharePlugin extends Plugin {
     private static final String APK_MIME_TYPE = "application/vnd.android.package-archive";
     private static final int COPY_BUFFER_BYTES = 64 * 1024;
 
+    private static final long STALE_APK_MAX_AGE_MS = 24L * 60L * 60L * 1000L;
+
     private final ExecutorService shareExecutor = Executors.newSingleThreadExecutor();
+
+    @Override
+    public void load() {
+        super.load();
+        final Context ctx = getContext();
+        if (ctx != null) {
+            shareExecutor.execute(() -> cleanupStaleSharedApkCache(ctx));
+        }
+    }
+
+    private static void cleanupStaleSharedApkCache(Context ctx) {
+        try {
+            File shareDir = new File(ctx.getCacheDir(), SHARED_DIR_NAME);
+            if (!shareDir.exists() || !shareDir.isDirectory()) return;
+            File[] files = shareDir.listFiles();
+            if (files == null) return;
+            long now = System.currentTimeMillis();
+            String sourceDirPath = ctx.getApplicationInfo().sourceDir;
+            long sourceSize = -1L;
+            if (sourceDirPath != null && !sourceDirPath.trim().isEmpty()) {
+                File src = new File(sourceDirPath);
+                if (src.isFile()) sourceSize = src.length();
+            }
+            for (File f : files) {
+                if (f == null || !f.isFile()) continue;
+                String name = f.getName();
+                boolean isTemp = name.endsWith(".tmp") || name.endsWith(".part");
+                boolean isUnknownName = !SHARED_APK_NAME.equals(name);
+                boolean isStaleApk = SHARED_APK_NAME.equals(name)
+                        && ((sourceSize > 0L && f.length() != sourceSize) || (now - f.lastModified() > STALE_APK_MAX_AGE_MS));
+                if (isTemp || isUnknownName || isStaleApk) {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
+            }
+        } catch (Throwable ignored) {
+            // Non-fatal background cache hygiene
+        }
+    }
 
     @Override
     protected void handleOnDestroy() {
@@ -70,6 +111,7 @@ public class TaibahAppSharePlugin extends Plugin {
 
         shareExecutor.execute(() -> {
             try {
+                cleanupStaleSharedApkCache(ctx);
                 String sourceDirPath = ctx.getApplicationInfo().sourceDir;
                 if (sourceDirPath == null || sourceDirPath.trim().isEmpty()) {
                     call.reject("تعذر تحديد مسار ملف التطبيق المثبّت.");

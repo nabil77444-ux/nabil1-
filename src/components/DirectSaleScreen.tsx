@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Copy,
   FileDown,
@@ -54,6 +55,61 @@ interface DirectSaleScreenProps {
   hideNumbers: boolean;
 }
 
+interface RecentDirectSaleRecord {
+  phone: string;
+  buyerName: string;
+  packageIds: string[];
+  packageLabels: string[];
+  timestamp: number;
+}
+
+interface PendingRepeatConfirm {
+  kind: 'single' | 'batch';
+  pkg?: PackageDoc;
+  buyerLabel: string;
+  previousPackageLabel: string;
+  elapsedLabel: string;
+  reasonText: string;
+}
+
+const RECENT_DIRECT_SALES_KEY = 'taibah_recent_direct_sales_v1';
+const REPEAT_CUSTOMER_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
+const REPEAT_PACKAGE_WINDOW_MS = 60 * 1000; // 60 seconds
+
+function loadRecentDirectSales(): RecentDirectSaleRecord[] {
+  try {
+    const raw = localStorage.getItem(RECENT_DIRECT_SALES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const cutoff = Date.now() - 10 * 60 * 1000;
+    return parsed.filter(
+      (r): r is RecentDirectSaleRecord =>
+        Boolean(r && typeof r.timestamp === 'number' && r.timestamp >= cutoff)
+    );
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentDirectSales(records: RecentDirectSaleRecord[]): void {
+  try {
+    const cutoff = Date.now() - 10 * 60 * 1000;
+    const pruned = records.filter((r) => r.timestamp >= cutoff).slice(-30);
+    localStorage.setItem(RECENT_DIRECT_SALES_KEY, JSON.stringify(pruned));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function formatElapsedArabic(ms: number): string {
+  const sec = Math.max(1, Math.floor(ms / 1000));
+  if (sec < 60) return `قبل ${sec} ثانية`;
+  const mins = Math.floor(sec / 60);
+  const remSec = sec % 60;
+  return remSec > 0 ? `قبل ${mins} دقيقة و ${remSec} ثانية` : `قبل ${mins} دقيقة`;
+}
+
 export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers }) => {
   const {
     profile,
@@ -80,20 +136,27 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
     void refreshMyInventory(false);
   }, [isOnline, isRefreshingInventory, refreshMyInventory]);
 
-  // Unified Single Source of Truth: exact same `getSellableCardsForPackage(...)` used by «تأكيد البيع»!
+  // Unified Single Source of Truth + O(1) indexed Map per package
   const isEffectivelyOffline =
     !isOnline || (typeof navigator !== 'undefined' && !navigator.onLine);
 
-  const displayPackages = useMemo<PackageDoc[]>(() => {
+  const sellableCountByPkgMap = useMemo(() => {
     const base = packages.length > 0 ? packages : (EXCLUSIVE_PACKAGES as PackageDoc[]);
     const pendingIds = getPendingSoldCardIds();
+    const map = new Map<string, number>();
+    for (const pkg of base) {
+      map.set(
+        pkg.id,
+        getSellableCardsForPackage(localOfflineCards, pkg, profile, pendingIds).length
+      );
+    }
+    return map;
+  }, [packages, localOfflineCards, profile]);
+
+  const displayPackages = useMemo<PackageDoc[]>(() => {
+    const base = packages.length > 0 ? packages : (EXCLUSIVE_PACKAGES as PackageDoc[]);
     return base.map((pkg) => {
-      const localSellable = getSellableCardsForPackage(
-        localOfflineCards,
-        pkg,
-        profile,
-        pendingIds
-      ).length;
+      const localSellable = sellableCountByPkgMap.get(pkg.id) ?? 0;
       return {
         ...pkg,
         availableCount: isEffectivelyOffline
@@ -101,7 +164,7 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
           : Math.max(Number(pkg.availableCount) || 0, localSellable),
       };
     });
-  }, [packages, localOfflineCards, profile, isEffectivelyOffline]);
+  }, [packages, sellableCountByPkgMap, isEffectivelyOffline]);
 
   const directTotalAvailableCards = useMemo(
     () => displayPackages.reduce((sum, p) => sum + (Number(p.availableCount) || 0), 0),
@@ -111,6 +174,11 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
   // Consumer details (optional quick bar)
   const [buyerName, setBuyerName] = useState('');
   const [buyerPhone, setBuyerPhone] = useState('');
+
+  // Anti-double-click lock + Mandatory Repeat Sale Guard
+  const saleLockRef = useRef(false);
+  const recentSalesRef = useRef<RecentDirectSaleRecord[]>(loadRecentDirectSales());
+  const [pendingRepeatConfirm, setPendingRepeatConfirm] = useState<PendingRepeatConfirm | null>(null);
 
   // Multi-package cart counts
   const [cart, setCart] = useState<Record<string, number>>({});
@@ -197,19 +265,86 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
     setEditPkgValidity(pkg.validityLabel);
   }, []);
 
-  const handleQuickSingleSale = useCallback(
-    async (pkg: PackageDoc) => {
-      if ((pkg?.availableCount ?? 0) <= 0) {
-        notifyWarning(
-          'الرصيد غير متوفر لهذه الباقة',
-          `لا توجد كروت متاحة حالياً في مخزون باقة ${pkg?.price ?? 0} ريال — اضغط «تحديث مخزوني» أو اطلب تغذية.`
-        );
-        return;
+  const recordCompletedDirectSale = useCallback(
+    (phoneRaw: string, nameRaw: string, items: Array<{ id: string; label: string }>) => {
+      const cleanPhone = normalizeDigits(phoneRaw || '').replace(/[^\d]/g, '');
+      const cleanName = (nameRaw || '').trim();
+      const entry: RecentDirectSaleRecord = {
+        phone: cleanPhone,
+        buyerName: cleanName,
+        packageIds: items.map((i) => i.id),
+        packageLabels: items.map((i) => i.label),
+        timestamp: Date.now(),
+      };
+      const updated = [...recentSalesRef.current, entry].slice(-30);
+      recentSalesRef.current = updated;
+      saveRecentDirectSales(updated);
+    },
+    []
+  );
+
+  const checkRepeatSaleGuard = useCallback(
+    (
+      phoneRaw: string,
+      nameRaw: string,
+      pkgIds: string[]
+    ): Omit<PendingRepeatConfirm, 'kind' | 'pkg'> | null => {
+      const now = Date.now();
+      const cleanPhone = normalizeDigits(phoneRaw || '').replace(/[^\d]/g, '');
+      const cleanName = (nameRaw || '').trim();
+      const normalizedName =
+        cleanName && cleanName !== 'زبون مباشر' ? cleanName.toLowerCase() : '';
+      const records = recentSalesRef.current;
+
+      // Search newest to oldest
+      for (let i = records.length - 1; i >= 0; i--) {
+        const rec = records[i];
+        const elapsed = now - rec.timestamp;
+        if (elapsed < 0 || elapsed > REPEAT_CUSTOMER_WINDOW_MS) continue;
+
+        const samePhone = cleanPhone.length >= 6 && rec.phone === cleanPhone;
+        const sameName =
+          Boolean(normalizedName) &&
+          Boolean(rec.buyerName) &&
+          rec.buyerName !== 'زبون مباشر' &&
+          rec.buyerName.trim().toLowerCase() === normalizedName;
+
+        if (samePhone || sameName) {
+          return {
+            buyerLabel: cleanName || cleanPhone || rec.buyerName || rec.phone || 'نفس الزبون',
+            previousPackageLabel: rec.packageLabels.join(' + ') || 'باقة سابقة',
+            elapsedLabel: formatElapsedArabic(elapsed),
+            reasonText: samePhone
+              ? `تم البيع مسبقاً لنفس رقم الهاتف (${cleanPhone}) خلال آخر 5 دقائق.`
+              : `تم البيع مسبقاً لنفس الزبون (${cleanName}) خلال آخر 5 دقائق.`,
+          };
+        }
+
+        if (elapsed <= REPEAT_PACKAGE_WINDOW_MS) {
+          const matchingPkg = pkgIds.find((pid) => rec.packageIds.includes(pid));
+          if (matchingPkg) {
+            return {
+              buyerLabel: cleanName || cleanPhone || 'زبون مباشر',
+              previousPackageLabel: rec.packageLabels.join(' + ') || 'نفس الباقة',
+              elapsedLabel: formatElapsedArabic(elapsed),
+              reasonText: 'تم بيع نفس هذه الباقة قبل أقل من دقيقة واحدة.',
+            };
+          }
+        }
       }
-      const { cart: curCart, buyerName: curName, buyerPhone: curPhone } = latestRef.current;
-      const qty = curCart[pkg.id] || 1;
+      return null;
+    },
+    []
+  );
+
+  const executeSingleSaleNow = useCallback(
+    async (pkg: PackageDoc) => {
+      if (saleLockRef.current) return;
+      saleLockRef.current = true;
       setSubmitting(true);
       try {
+        const { cart: curCart, buyerName: curName, buyerPhone: curPhone } = latestRef.current;
+        const qty = curCart[pkg.id] || 1;
         const sale = await executeSaleTransaction({
           saleType: 'direct',
           buyerName: curName.trim() || 'زبون مباشر',
@@ -221,6 +356,9 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
           items: [{ packageId: pkg.id, quantity: qty, deliverNow: qty }],
         });
         if (sale) {
+          recordCompletedDirectSale(curPhone, curName, [
+            { id: pkg.id, label: `فئة ${pkg.price} ر.ي (${pkg.dataLabel})` },
+          ]);
           setCompletedSale(sale);
           setCart((prev) => {
             if (!prev[pkg.id]) return prev;
@@ -230,14 +368,16 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
           });
         }
       } finally {
+        saleLockRef.current = false;
         setSubmitting(false);
       }
     },
-    [executeSaleTransaction, notifyWarning]
+    [executeSaleTransaction, recordCompletedDirectSale]
   );
 
-  const handleConfirmMultiBatch = useCallback(async () => {
-    if (selectedItems.length === 0) return;
+  const executeMultiBatchNow = useCallback(async () => {
+    if (selectedItems.length === 0 || saleLockRef.current) return;
+    saleLockRef.current = true;
     setSubmitting(true);
     try {
       const { buyerName: curName, buyerPhone: curPhone } = latestRef.current;
@@ -256,13 +396,65 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
         })),
       });
       if (sale) {
+        recordCompletedDirectSale(
+          curPhone,
+          curName,
+          selectedItems.map((x) => ({
+            id: x.pkg.id,
+            label: `فئة ${x.pkg.price} ر.ي × ${x.qty}`,
+          }))
+        );
         setCompletedSale(sale);
         setCart({});
       }
     } finally {
+      saleLockRef.current = false;
       setSubmitting(false);
     }
-  }, [executeSaleTransaction, selectedItems, selectedTotalAmount]);
+  }, [executeSaleTransaction, recordCompletedDirectSale, selectedItems, selectedTotalAmount]);
+
+  const handleQuickSingleSale = useCallback(
+    async (pkg: PackageDoc) => {
+      if (saleLockRef.current) return;
+      if ((pkg?.availableCount ?? 0) <= 0) {
+        notifyWarning(
+          'الرصيد غير متوفر لهذه الباقة',
+          `لا توجد كروت متاحة حالياً في مخزون باقة ${pkg?.price ?? 0} ريال — اضغط «تحديث مخزوني» أو اطلب تغذية.`
+        );
+        return;
+      }
+      const { buyerName: curName, buyerPhone: curPhone } = latestRef.current;
+      const repeatMatch = checkRepeatSaleGuard(curPhone, curName, [pkg.id]);
+      if (repeatMatch) {
+        setPendingRepeatConfirm({
+          kind: 'single',
+          pkg,
+          ...repeatMatch,
+        });
+        return;
+      }
+      await executeSingleSaleNow(pkg);
+    },
+    [checkRepeatSaleGuard, executeSingleSaleNow, notifyWarning]
+  );
+
+  const handleConfirmMultiBatch = useCallback(async () => {
+    if (selectedItems.length === 0 || saleLockRef.current) return;
+    const { buyerName: curName, buyerPhone: curPhone } = latestRef.current;
+    const repeatMatch = checkRepeatSaleGuard(
+      curPhone,
+      curName,
+      selectedItems.map((x) => x.pkg.id)
+    );
+    if (repeatMatch) {
+      setPendingRepeatConfirm({
+        kind: 'batch',
+        ...repeatMatch,
+      });
+      return;
+    }
+    await executeMultiBatchNow();
+  }, [checkRepeatSaleGuard, executeMultiBatchNow, selectedItems]);
 
   const buildUnifiedDirectMessage = (
     sale: SaleDoc,
@@ -393,17 +585,17 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
   return (
     <div className="space-y-3 safe-bottom-clear">
       {/* Top Direct Sale Action Bar */}
-      <div className="royal-header-3d rounded-3xl border-2 border-[#D4AF37] p-3 shadow-lg space-y-2">
+      <div className="royal-header-3d rounded-3xl border-[1.5px] border-[#1E3A8A] dark:border-blue-500/40 p-3 shadow-lg space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-white/15 border-2 border-[#D4AF37] flex items-center justify-center text-[#FDE68A] shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-white/15 border border-blue-300/50 flex items-center justify-center text-blue-100 shrink-0">
               <Zap className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
                 البيع المباشر للمستهلك (100%)
               </h2>
-              <p className="text-[11px] font-bold text-[#FDE68A] tabular-nums">
+              <p className="text-[11px] font-bold text-blue-100 tabular-nums">
                 الكروت المتاحة: {formatCount(directTotalAvailableCards, hideNumbers)} كرت
               </p>
             </div>
@@ -413,9 +605,9 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
             type="button"
             disabled={isRefreshingInventory}
             onClick={() => void refreshMyInventory(true)}
-            className="min-h-[38px] px-3 rounded-xl gold-btn-3d border-2 border-[#92400E] text-[#0F172A] text-xs font-extrabold flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-65"
+            className="min-h-[38px] px-3 rounded-xl bg-white text-[#0F2147] border border-blue-200 text-xs font-extrabold flex items-center justify-center gap-1.5 shrink-0 shadow-xs active:scale-95 transition-transform disabled:opacity-65"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingInventory ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 text-[#1D4ED8] ${isRefreshingInventory ? 'animate-spin' : ''}`} />
             <span>{isRefreshingInventory ? 'جاري التحديث...' : 'تحديث مخزوني'}</span>
           </button>
         </div>
@@ -428,16 +620,16 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
               setTemplateText(resolveDirectSaleTemplate(appSettings.directSaleMessageTemplate));
               setShowTemplateModal(true);
             }}
-            className="w-full min-h-[36px] rounded-xl bg-white/15 hover:bg-white/25 border border-[#D4AF37]/80 text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+            className="w-full min-h-[36px] rounded-xl bg-white/15 hover:bg-white/25 border border-blue-300/45 text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
           >
-            <Settings2 className="w-3.5 h-3.5 text-[#FDE68A]" />
+            <Settings2 className="w-3.5 h-3.5 text-blue-200" />
             <span>تحرير صيغة رسالة البيع المباشر</span>
           </button>
         )}
       </div>
 
       {/* Optional Buyer Quick Bar with Full Official Phonebook Contact Picker */}
-      <div className="royal-card-frame rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <div className="royal-card-frame rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/80 dark:border-blue-500/40 p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
         <input
           type="text"
           inputMode="text"
@@ -445,7 +637,7 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
           value={buyerName}
           onChange={(e) => setBuyerName(e.target.value)}
           placeholder="اسم الزبون (اختياري — افتراضي: زبون مباشر)"
-          className="min-h-[40px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold text-slate-900 dark:text-white shadow-xs focus:border-[#D4AF37] focus:outline-none"
+          className="min-h-[40px] rounded-xl border-[1.5px] border-[#163269]/60 dark:border-blue-500/45 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold text-slate-900 dark:text-white shadow-xs focus:border-[#2563EB] focus:outline-none"
         />
         <div className="flex items-center gap-1.5">
           <input
@@ -463,7 +655,7 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
             onChange={(e) => setBuyerPhone(e.target.value)}
             onBlur={(e) => setBuyerPhone(normalizeDigits(e.currentTarget.value).replace(/[^\d+]/g, ''))}
             placeholder="رقم هاتف الزبون لإرسال الكرت..."
-            className="flex-1 min-h-[40px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold text-slate-900 dark:text-white tabular-nums text-right shadow-xs focus:border-[#D4AF37] focus:outline-none"
+            className="flex-1 min-h-[40px] rounded-xl border-[1.5px] border-[#163269]/60 dark:border-blue-500/45 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold text-slate-900 dark:text-white tabular-nums text-right shadow-xs focus:border-[#2563EB] focus:outline-none"
           />
           <ContactPickerButton
             title="فتح سجل أسماء الهاتف الرسمي"
@@ -505,19 +697,19 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
       {/* NORMAL-FLOW VERTICAL BATCH SUMMARY CARD — Directly below the 8th package (3000 YER) */}
       {selectedPackagesCount > 0 && (
         <div className="w-full !mt-[16px] !mb-[28px]">
-          <div className="rounded-2xl royal-header-3d border-2 border-[#D4AF37] p-[14px] shadow-2xl flex flex-col gap-[12px]">
+          <div className="rounded-2xl royal-header-3d border-[1.5px] border-[#2563EB] p-[14px] shadow-2xl flex flex-col gap-[12px]">
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs sm:text-sm font-extrabold text-white tabular-nums leading-snug min-w-0">
-                <span className="text-[#FDE68A]">
+                <span className="text-blue-200">
                   {selectedPackagesCount} باقات • {selectedTotalCards} كرت
                 </span>
-                <span className="mx-1.5 text-[#D4AF37]">|</span>
+                <span className="mx-1.5 text-blue-300">|</span>
                 <span>الإجمالي: {formatYER(selectedTotalAmount, hideNumbers)}</span>
               </div>
               <button
                 type="button"
                 onClick={() => setCart({})}
-                className="w-8 h-8 rounded-xl bg-white/15 hover:bg-red-600/80 border border-[#D4AF37]/70 text-white flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+                className="w-8 h-8 rounded-xl bg-white/15 hover:bg-red-600/80 border border-blue-300/50 text-white flex items-center justify-center shrink-0 active:scale-95 transition-transform"
                 aria-label="مسح التحديد"
                 title="مسح التحديد"
               >
@@ -529,11 +721,89 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
               type="button"
               disabled={submitting}
               onClick={handleConfirmMultiBatch}
-              className="w-full min-h-[44px] px-4 rounded-xl gold-btn-3d border-2 border-[#92400E] text-[#0F172A] text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 disabled:opacity-60"
+              className="w-full min-h-[44px] px-4 rounded-xl bg-white text-[#0F2147] border border-blue-200 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm disabled:opacity-60"
             >
-              <ShoppingCart className="w-4 h-4 shrink-0" />
+              <ShoppingCart className="w-4 h-4 shrink-0 text-[#1D4ED8]" />
               <span>تأكيد وإرسال الدفعة المحددة</span>
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* MANDATORY ANTI-DUPLICATE / REPEAT SALE APPROVAL MODAL */}
+      {pendingRepeatConfirm && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4">
+          <div
+            dir="rtl"
+            className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] dark:border-blue-500/50 shadow-2xl overflow-hidden"
+          >
+            <div className="bg-[#0F2147] px-4 py-3.5 flex items-center gap-2.5 border-b-2 border-[#2563EB]">
+              <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/60 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5 text-amber-300" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-black text-white">تنبيه: تأكيد بيع متكرر</h3>
+                <p className="text-[11px] font-bold text-blue-200">{pendingRepeatConfirm.elapsedLabel}</p>
+              </div>
+            </div>
+
+            <div className="p-4 space-y-3">
+              <p className="text-xs font-extrabold text-slate-800 dark:text-slate-100 leading-relaxed">
+                {pendingRepeatConfirm.reasonText}
+              </p>
+
+              <div className="rounded-xl bg-blue-50/80 dark:bg-slate-800 border border-blue-200 dark:border-blue-500/35 p-3 space-y-1.5 text-xs font-bold">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">الزبون:</span>
+                  <span className="font-extrabold text-[#0F2147] dark:text-white truncate">
+                    {pendingRepeatConfirm.buyerLabel}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">الباقة السابقة:</span>
+                  <span className="font-extrabold text-[#1D4ED8] dark:text-blue-300 truncate">
+                    {pendingRepeatConfirm.previousPackageLabel}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">الوقت المنقضي:</span>
+                  <span className="font-extrabold text-slate-800 dark:text-slate-200">
+                    {pendingRepeatConfirm.elapsedLabel}
+                  </span>
+                </div>
+              </div>
+
+              <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300 leading-relaxed">
+                في حال الموافقة، سيتم سحب كرت جديد ومختلف تماماً من المخزون (يُمنع منعاً باتاً تكرار نفس رقم الكرت).
+              </p>
+
+              <div className="flex flex-col gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={async () => {
+                    const target = pendingRepeatConfirm;
+                    setPendingRepeatConfirm(null);
+                    if (target.kind === 'single' && target.pkg) {
+                      await executeSingleSaleNow(target.pkg);
+                    } else if (target.kind === 'batch') {
+                      await executeMultiBatchNow();
+                    }
+                  }}
+                  className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-60"
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>نعم، أوافق على البيع المتكرر</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingRepeatConfirm(null)}
+                  className="w-full min-h-[42px] rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-600 text-xs font-extrabold"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -541,13 +811,13 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
       {/* POST-SALE UNIFIED MESSAGE & INVOICE MODAL */}
       {completedSale && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 safe-top safe-bottom overflow-y-auto">
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] shadow-2xl overflow-hidden my-auto">
+          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] dark:border-blue-500/45 shadow-2xl overflow-hidden my-auto">
             <div className="royal-header-3d px-4 py-3.5 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-6 h-6 text-emerald-400" />
                 <div>
                   <h3 className="text-sm font-extrabold text-white">تفاصيل الكرت والبيع المباشر</h3>
-                  <p className="text-[11px] font-bold text-[#FDE68A]">
+                  <p className="text-[11px] font-bold text-blue-200">
                     فاتورة {completedSale.invoiceNumber} · {completedSale.totalCards} كرت
                   </p>
                 </div>
@@ -562,8 +832,8 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
             </div>
 
             <div className="p-4 space-y-3">
-              <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border-2 border-[#D4AF37]/75 p-2.5 space-y-1">
-                <div className="text-[11px] font-extrabold text-[#1A365D] dark:text-[#FDE68A]">
+              <div className="rounded-xl bg-blue-50/70 dark:bg-blue-950/25 border-[1.5px] border-[#1D4ED8]/45 p-2.5 space-y-1">
+                <div className="text-[11px] font-extrabold text-[#0F2147] dark:text-blue-200">
                   تفصيل الفئات المباعة (سعر الزبون 100%):
                 </div>
                 {buildSingleSaleBreakdown(completedSale, appSettings).map((b) => (
@@ -572,7 +842,7 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
                     className="flex items-center justify-between gap-2 text-[11px] font-extrabold tabular-nums"
                   >
                     <span className="text-slate-700 dark:text-slate-200">فئة {formatNumEn(b.denomination)} ريال</span>
-                    <span className="text-[#1A365D] dark:text-[#FDE68A]">{b.formulaText}</span>
+                    <span className="text-[#1D4ED8] dark:text-blue-300">{b.formulaText}</span>
                   </div>
                 ))}
               </div>
@@ -656,7 +926,7 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
                 <button
                   type="button"
                   onClick={() => void printRoyalDocument(buildDirectPrintable(completedSale))}
-                  className="min-h-[40px] rounded-xl bg-[#1A365D] border border-[#D4AF37] text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+                  className="min-h-[40px] rounded-xl bg-[#1A365D] border border-[#163269] text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
                 >
                   <Printer className="w-4 h-4 text-[#FDE68A]" />
                   طباعة
@@ -670,7 +940,7 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
       {/* MESSAGE TEMPLATE EDITOR MODAL */}
       {showTemplateModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4">
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-5 shadow-2xl space-y-3">
+          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-5 shadow-2xl space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-[#1A365D] dark:text-[#FDE68A]">
                 تحرير صيغة رسالة البيع المباشر
@@ -690,7 +960,7 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
               rows={5}
               value={templateText}
               onChange={(e) => setTemplateText(e.target.value)}
-              className="w-full rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 p-3 text-xs font-bold focus:border-[#D4AF37] focus:outline-none"
+              className="w-full rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 p-3 text-xs font-bold focus:border-[#2563EB] focus:outline-none"
             />
             <button
               type="button"
@@ -702,7 +972,7 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
                 }
                 setShowTemplateModal(false);
               }}
-              className="w-full min-h-[44px] royal-btn-3d border-2 border-[#D4AF37] text-white text-sm font-extrabold rounded-xl flex items-center justify-center gap-2"
+              className="w-full min-h-[44px] royal-btn-3d border-2 border-[#163269] text-white text-sm font-extrabold rounded-xl flex items-center justify-center gap-2"
             >
               <Save className="w-4 h-4 text-[#FDE68A]" />
               حفظ صيغة الرسالة
@@ -724,7 +994,7 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
               });
               setEditingPkg(null);
             }}
-            className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-5 shadow-2xl space-y-3"
+            className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-5 shadow-2xl space-y-3"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold">تعديل باقة {editingPkg.price} ر.ي</h3>
@@ -765,7 +1035,7 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
                 className="w-full min-h-[42px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold"
               />
             </div>
-            <button type="submit" className="w-full min-h-[44px] royal-btn-3d border-2 border-[#D4AF37] text-white text-sm font-extrabold rounded-xl">
+            <button type="submit" className="w-full min-h-[44px] royal-btn-3d border-2 border-[#163269] text-white text-sm font-extrabold rounded-xl">
               حفظ تعديل الباقة
             </button>
           </form>

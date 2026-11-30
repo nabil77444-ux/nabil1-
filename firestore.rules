@@ -805,12 +805,14 @@ service cloud.firestore {
       allow get: if isValidId(cardId) && isSignedIn() && (
         isSuperAdmin() ||
         existing().ownerId == request.auth.uid ||
+        (('agentId' in existing()) && existing().agentId == request.auth.uid) ||
         isParentAgentOfOwner(existing().ownerId)
       );
       allow list: if isSignedIn() && (
         isSuperAdmin() ||
         resource.data.ownerId == request.auth.uid ||
-        (('previousOwnerId' in resource.data) && resource.data.previousOwnerId == request.auth.uid)
+        (('previousOwnerId' in resource.data) && resource.data.previousOwnerId == request.auth.uid) ||
+        (('agentId' in resource.data) && resource.data.agentId == request.auth.uid)
       );
       allow create: if isValidId(cardId) && isValidCardDoc(incoming()) && isSuperAdmin() &&
         incoming().createdAt == request.time &&

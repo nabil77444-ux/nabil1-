@@ -356,9 +356,9 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
   return (
     <div className="space-y-3 safe-bottom-clear">
       {/* Header Banner */}
-      <div className="royal-header-3d rounded-3xl border-2 border-[#D4AF37] p-4 shadow-xl flex items-center justify-between gap-3">
+      <div className="royal-header-3d rounded-3xl border-2 border-[#163269] p-4 shadow-xl flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-11 h-11 rounded-2xl bg-white/15 border border-[#D4AF37] flex items-center justify-center text-[#FDE68A] shrink-0">
+          <div className="w-11 h-11 rounded-2xl bg-white/15 border border-[#163269] flex items-center justify-center text-[#FDE68A] shrink-0">
             <BookOpen className="w-6 h-6" />
           </div>
           <div className="min-w-0">
@@ -368,7 +368,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
             </p>
           </div>
         </div>
-        <div className="w-11 h-11 rounded-full bg-[#061124] p-0.5 border-2 border-[#D4AF37] shrink-0 overflow-hidden shadow">
+        <div className="w-11 h-11 rounded-full bg-[#061124] p-0.5 border-2 border-[#163269] shrink-0 overflow-hidden shadow">
           <img
             src={TAIBAH_ASSETS.logo}
             alt="شعار طيبة نت"
@@ -389,7 +389,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
 
       {/* 4 Live Financial Summary Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/60 p-3 text-center shadow-sm">
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#163269]/60 p-3 text-center shadow-sm">
           <div className="text-[11px] font-bold text-slate-500">عدد الحسابات</div>
           <div className="text-base font-extrabold text-[#1A365D] dark:text-[#FDE68A] tabular-nums mt-0.5">
             {formatCount(summary.count, hideNumbers)}
@@ -407,7 +407,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
             {formatYER(summary.creditTo, hideNumbers)}
           </div>
         </div>
-        <div className="rounded-2xl bg-[#1A365D] border-2 border-[#D4AF37] p-3 text-center shadow-sm">
+        <div className="rounded-2xl bg-[#1A365D] border-2 border-[#163269] p-3 text-center shadow-sm">
           <div className="text-[11px] font-bold text-slate-200">صافي الرصيد العام</div>
           <div className="text-base font-extrabold text-[#FDE68A] tabular-nums mt-0.5">
             {formatYER(summary.net, hideNumbers)}
@@ -416,7 +416,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
       </div>
 
       {/* Search & Category Filter */}
-      <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/80 p-3 space-y-2.5 shadow-sm">
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#163269]/80 p-3 space-y-2.5 shadow-sm">
         <div className="relative">
           <Search className="w-4 h-4 text-[#1A365D] dark:text-[#FDE68A] absolute right-3 top-1/2 -translate-y-1/2" />
           <input
@@ -433,7 +433,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="بحث باسم العميل أو رقم الهاتف..."
-            className="w-full min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 pr-9 pl-3 text-base sm:text-sm font-extrabold shadow-xs focus:border-[#D4AF37] focus:outline-none"
+            className="w-full min-h-[42px] rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 pr-9 pl-3 text-base sm:text-sm font-extrabold shadow-xs focus:border-[#2563EB] focus:outline-none"
           />
         </div>
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
@@ -444,7 +444,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
               onClick={() => setCategoryFilter(cat)}
               className={`min-h-[34px] px-3 rounded-xl text-xs font-extrabold whitespace-nowrap transition-all ${
                 categoryFilter === cat
-                  ? 'bg-[#1A365D] text-[#FDE68A] border border-[#D4AF37]'
+                  ? 'bg-[#1A365D] text-[#FDE68A] border border-[#163269]'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
               }`}
             >
@@ -456,7 +456,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
 
       {/* Numbered 3D Customer Cards */}
       {filteredCustomers.length === 0 ? (
-        <div className="rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/60 p-8 text-center">
+        <div className="rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269]/60 p-8 text-center">
           <Users className="w-10 h-10 mx-auto text-[#D4AF37] mb-2" />
           <h3 className="text-sm font-extrabold">لا توجد حسابات عملاء مسجلة حالياً (0)</h3>
           <p className="text-xs text-slate-500 mt-1">
@@ -471,7 +471,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
             return (
               <div
                 key={c.id}
-                className="royal-tile-3d rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37]/75 p-3.5 shadow-md"
+                className="royal-tile-3d rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#163269]/75 p-3.5 shadow-md"
               >
                 <div className="flex items-center justify-between gap-2.5">
                   <button
@@ -479,7 +479,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
                     onClick={() => setSelectedCustomerId(c.id)}
                     className="flex-1 min-w-0 flex items-center gap-2.5 text-right"
                   >
-                    <span className="w-8 h-8 rounded-full bg-slate-950 border-2 border-[#D4AF37] text-[#FDE68A] text-xs font-extrabold flex items-center justify-center shrink-0 tabular-nums">
+                    <span className="w-8 h-8 rounded-full bg-slate-950 border-2 border-[#163269] text-[#FDE68A] text-xs font-extrabold flex items-center justify-center shrink-0 tabular-nums">
                       {idx + 1}
                     </span>
                     <div className="min-w-0 flex-1">
@@ -529,7 +529,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
                   <button
                     type="button"
                     onClick={() => openEditModal(c)}
-                    className="min-h-[36px] rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-[#D4AF37] text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold flex items-center justify-center gap-1"
+                    className="min-h-[36px] rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-[#163269] text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold flex items-center justify-center gap-1"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
                     تعديل
@@ -551,7 +551,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
             <button
               type="button"
               onClick={loadMoreCustomers}
-              className="w-full min-h-[44px] rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold shadow-sm hover:bg-amber-50 dark:hover:bg-slate-800 transition-colors"
+              className="w-full min-h-[44px] rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#163269] text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold shadow-sm hover:bg-amber-50 dark:hover:bg-slate-800 transition-colors"
             >
               تحميل المزيد من الحسابات...
             </button>
@@ -562,10 +562,10 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
       {/* DETAILED CUSTOMER STATEMENT MODAL */}
       {selectedCustomer && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 overflow-y-auto">
-          <div className="w-full max-w-xl rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] shadow-2xl overflow-hidden my-auto max-h-[93dvh] flex flex-col">
+          <div className="w-full max-w-xl rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] shadow-2xl overflow-hidden my-auto max-h-[93dvh] flex flex-col">
             <div className="royal-header-3d px-4 py-3 flex items-center justify-between">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-full bg-[#061124] p-0.5 border-2 border-[#D4AF37] shrink-0 overflow-hidden">
+                <div className="w-9 h-9 rounded-full bg-[#061124] p-0.5 border-2 border-[#163269] shrink-0 overflow-hidden">
                   <img
                     src={TAIBAH_ASSETS.logo}
                     alt="طيبة نت"
@@ -603,7 +603,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
                     {formatYER(selectedCustomer.totalCredit, hideNumbers)}
                   </div>
                 </div>
-                <div className="rounded-xl bg-[#1A365D] border border-[#D4AF37] p-2.5">
+                <div className="rounded-xl bg-[#1A365D] border border-[#163269] p-2.5">
                   <div className="text-[10px] font-bold text-slate-200">الصافي</div>
                   <div className="text-sm font-extrabold text-[#FDE68A] tabular-nums">
                     {selectedCustomer.balance > 0
@@ -618,7 +618,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
               {/* Add New Ledger Entry / Payment Form */}
               <form
                 onSubmit={handleAddLedgerEntry}
-                className="rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-[#D4AF37]/60 p-3 space-y-2.5"
+                className="rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-[#163269]/60 p-3 space-y-2.5"
               >
                 <div className="text-xs font-extrabold text-[#1A365D] dark:text-[#FDE68A]">
                   إضافة قيد جديد / سند قبض / تصحيح
@@ -672,7 +672,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
                     onFocus={(e) => e.currentTarget.select()}
                     onChange={(e) => setEntryAmount(normalizeDigits(e.target.value).replace(/[^\d]/g, ''))}
                     placeholder="المبلغ بالريال اليمني"
-                    className="min-h-[40px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 text-xs font-extrabold tabular-nums text-right focus:border-[#D4AF37] focus:outline-none"
+                    className="min-h-[40px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 text-xs font-extrabold tabular-nums text-right focus:border-[#2563EB] focus:outline-none"
                   />
                   <input
                     type="text"
@@ -680,7 +680,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
                     value={entryDesc}
                     onChange={(e) => setEntryDesc(e.target.value)}
                     placeholder="البيان / سبب القيد (مثال: تسليم نقدي أو رصيد)"
-                    className="min-h-[40px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 text-xs font-bold focus:border-[#D4AF37] focus:outline-none"
+                    className="min-h-[40px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 text-xs font-bold focus:border-[#2563EB] focus:outline-none"
                   />
                 </div>
 
@@ -849,7 +849,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <form
             onSubmit={handleSaveCustomer}
-            className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-5 shadow-2xl space-y-3"
+            className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-5 shadow-2xl space-y-3"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-[#1A365D] dark:text-[#FDE68A]">
@@ -874,7 +874,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
                 value={formName}
                 onChange={(e) => setFormName(e.target.value)}
                 placeholder="مثال: بقالة النور / حساب خاص"
-                className="w-full min-h-[42px] rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold shadow-sm focus:border-[#D4AF37] focus:outline-none"
+                className="w-full min-h-[42px] rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold shadow-sm focus:border-[#2563EB] focus:outline-none"
               />
             </div>
 
@@ -891,7 +891,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
                   onChange={(e) => setFormPhone(normalizeDigits(e.target.value))}
                   onBlur={() => setFormPhone((v) => normalizeDigits(v))}
                   placeholder="77xxxxxxx"
-                  className="flex-1 min-h-[42px] rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold tabular-nums text-right shadow-sm focus:border-[#D4AF37] focus:outline-none"
+                  className="flex-1 min-h-[42px] rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold tabular-nums text-right shadow-sm focus:border-[#2563EB] focus:outline-none"
                 />
                 <ContactPickerButton
                   onSelect={(c) => {
@@ -907,7 +907,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
               <select
                 value={formCategory}
                 onChange={(e) => setFormCategory(e.target.value)}
-                className="w-full min-h-[42px] rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold shadow-sm focus:border-[#D4AF37] focus:outline-none"
+                className="w-full min-h-[42px] rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold shadow-sm focus:border-[#2563EB] focus:outline-none"
               >
                 {ACCOUNT_CATEGORIES.filter((c) => c !== 'الكل').map((cat) => (
                   <option key={cat} value={cat}>
@@ -931,7 +931,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
                     onFocus={(e) => e.currentTarget.select()}
                     onChange={(e) => setFormInitialDebit(normalizeDigits(e.target.value).replace(/[^\d]/g, ''))}
                     placeholder="0"
-                    className="w-full min-h-[40px] rounded-xl border-2 border-red-500/70 dark:border-red-400/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold tabular-nums text-right shadow-sm focus:border-[#D4AF37] focus:outline-none"
+                    className="w-full min-h-[40px] rounded-xl border-2 border-red-500/70 dark:border-red-400/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold tabular-nums text-right shadow-sm focus:border-[#2563EB] focus:outline-none"
                   />
                 </div>
                 <div>
@@ -946,7 +946,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
                     onFocus={(e) => e.currentTarget.select()}
                     onChange={(e) => setFormInitialCredit(normalizeDigits(e.target.value).replace(/[^\d]/g, ''))}
                     placeholder="0"
-                    className="w-full min-h-[40px] rounded-xl border-2 border-emerald-600/70 dark:border-emerald-400/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold tabular-nums text-right shadow-sm focus:border-[#D4AF37] focus:outline-none"
+                    className="w-full min-h-[40px] rounded-xl border-2 border-emerald-600/70 dark:border-emerald-400/70 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold tabular-nums text-right shadow-sm focus:border-[#2563EB] focus:outline-none"
                   />
                 </div>
               </div>
@@ -961,7 +961,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
                 value={formNotes}
                 onChange={(e) => setFormNotes(e.target.value)}
                 placeholder="ملاحظات إضافية (اختياري)"
-                className="w-full min-h-[40px] rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold shadow-sm focus:border-[#D4AF37] focus:outline-none"
+                className="w-full min-h-[40px] rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold shadow-sm focus:border-[#2563EB] focus:outline-none"
               />
             </div>
 
@@ -1010,7 +1010,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
       {/* INSTANT CUSTOMER OPERATION NOTIFICATION SHARE MODAL (WhatsApp / SMS / Copy) */}
       {recentNotification && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4 safe-top safe-bottom">
-          <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] shadow-2xl overflow-hidden">
+          <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] shadow-2xl overflow-hidden">
             <div className="royal-header-3d px-4 py-3 flex items-center justify-between">
               <div className="min-w-0">
                 <h3 className="text-sm font-extrabold text-white truncate">إشعار العميل جاهز للإرسال ✅</h3>

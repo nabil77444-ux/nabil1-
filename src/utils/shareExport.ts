@@ -184,7 +184,7 @@ export function openSmsShare(phone: string | undefined, message: string): void {
 }
 
 function escapeHtml(text: string): string {
-  return String(text ?? '')
+  return normalizeDigits(String(text ?? ''))
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -192,7 +192,7 @@ function escapeHtml(text: string): string {
 }
 
 function buildRoyalDocumentHTML(payload: PrintableDocumentPayload, logoSrc: string): string {
-  const nowStr = formatDateTimeAr(new Date());
+  const nowStr = normalizeDigits(formatDateTimeAr(new Date()));
   const headerTitle = payload.pdfHeaderTitle?.trim() || activeBrandTemplates.pdfHeaderTitle;
   const headerSubtitle = payload.pdfHeaderSubtitle?.trim() || activeBrandTemplates.pdfHeaderSubtitle;
   const footerText = payload.pdfFooterText?.trim() || activeBrandTemplates.pdfFooterText;
@@ -200,9 +200,9 @@ function buildRoyalDocumentHTML(payload: PrintableDocumentPayload, logoSrc: stri
   const metaHtml = payload.metaRows
     .map(
       (m) => `
-      <div style="background:#f8fafc;border:1.5px solid #cbd5e1;border-right:4px solid #D4AF37;border-radius:10px;padding:9px 12px;display:flex;justify-content:space-between;align-items:center;gap:8px;box-sizing:border-box;">
-        <span style="color:#475569;font-size:11.5px;font-weight:700;">${escapeHtml(m.label)}</span>
-        <span style="color:#0f172a;font-size:13px;font-weight:800;">${escapeHtml(m.value)}</span>
+      <div style="background:#f8fafc;border:1.5px solid #cbd5e1;border-right:4px solid #1D4ED8;border-radius:10px;padding:9px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;height:auto;min-height:42px;line-height:1.55;box-sizing:border-box;break-inside:avoid;page-break-inside:avoid;">
+        <span style="color:#475569;font-size:11.5px;font-weight:700;line-height:1.55;flex-shrink:0;">${escapeHtml(m.label)}</span>
+        <span style="color:#0F2147;font-size:13px;font-weight:800;line-height:1.55;text-align:left;word-break:break-word;">${escapeHtml(m.value)}</span>
       </div>`
     )
     .join('');
@@ -210,22 +210,32 @@ function buildRoyalDocumentHTML(payload: PrintableDocumentPayload, logoSrc: stri
   const theadHtml = payload.tableHeaders
     .map(
       (h) =>
-        `<th style="padding:10px 9px;background:#1A365D;color:#FDE68A;font-size:12px;font-weight:800;text-align:right;border:1px solid #D4AF37;">${escapeHtml(h)}</th>`
+        `<th style="padding:10px 10px;background:#0F2147;color:#ffffff;font-size:12px;font-weight:800;text-align:right;line-height:1.55;border:1px solid #1E3A8A;white-space:nowrap;">${escapeHtml(h)}</th>`
     )
     .join('');
 
+  const isAmountLike = (val: string): boolean => {
+    const clean = normalizeDigits(String(val ?? '')).trim();
+    return (
+      clean.includes('ر.ي') ||
+      clean.includes('كرت') ||
+      clean.includes('%') ||
+      /^[+-]?[\d,.\s]+$/.test(clean)
+    );
+  };
+
   const tbodyHtml =
     payload.tableRows.length === 0
-      ? `<tr><td colspan="${payload.tableHeaders.length}" style="padding:20px;text-align:center;color:#64748b;font-weight:700;">لا توجد سجلات</td></tr>`
+      ? `<tr><td colspan="${payload.tableHeaders.length}" style="padding:22px;text-align:center;color:#64748b;font-weight:700;line-height:1.55;">لا توجد سجلات</td></tr>`
       : payload.tableRows
           .map(
             (row, idx) => `
-        <tr style="background:${idx % 2 === 0 ? '#ffffff' : '#f1f5f9'};">
+        <tr style="background:${idx % 2 === 0 ? '#ffffff' : '#f1f5f9'};break-inside:avoid;page-break-inside:avoid;">
           ${row
-            .map(
-              (cell) =>
-                `<td style="padding:8px 9px;font-size:12px;font-weight:700;color:#0f172a;border:1px solid #cbd5e1;text-align:right;line-height:1.45;">${escapeHtml(cell)}</td>`
-            )
+            .map((cell) => {
+              const nowrap = isAmountLike(cell) ? 'white-space:nowrap;' : 'word-break:break-word;';
+              return `<td style="padding:9px 10px;font-size:12px;font-weight:700;color:#0F2147;border:1px solid #cbd5e1;text-align:right;line-height:1.55;height:auto;vertical-align:middle;${nowrap}">${escapeHtml(cell)}</td>`;
+            })
             .join('')}
         </tr>`
           )
@@ -234,13 +244,15 @@ function buildRoyalDocumentHTML(payload: PrintableDocumentPayload, logoSrc: stri
   const summaryHtml = (payload.summaryRows || [])
     .map(
       (s) => `
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-radius:12px;background:${
-        s.highlight ? '#1A365D' : '#f8fafc'
-      };border:${s.highlight ? '2px solid #D4AF37' : '1.5px solid #cbd5e1'};color:${
-        s.highlight ? '#FDE68A' : '#0f172a'
-      };box-sizing:border-box;">
-        <span style="font-size:12.5px;font-weight:800;">${escapeHtml(s.label)}</span>
-        <span style="font-size:15px;font-weight:900;">${escapeHtml(s.value)}</span>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:11px 15px;border-radius:12px;min-height:48px;height:auto;line-height:1.55;background:${
+        s.highlight ? 'linear-gradient(135deg,#0F2147 0%,#1D4ED8 100%)' : '#f8fafc'
+      };border:${s.highlight ? '2px solid #0F2147' : '1.5px solid #cbd5e1'};color:${
+        s.highlight ? '#ffffff' : '#0F2147'
+      };box-sizing:border-box;break-inside:avoid;page-break-inside:avoid;">
+        <span style="font-size:12.5px;font-weight:800;line-height:1.55;">${escapeHtml(s.label)}</span>
+        <span style="font-size:15px;font-weight:900;line-height:1.55;white-space:nowrap;color:${
+          s.highlight ? '#ffffff' : '#1D4ED8'
+        };">${escapeHtml(s.value)}</span>
       </div>`
     )
     .join('');
@@ -248,18 +260,18 @@ function buildRoyalDocumentHTML(payload: PrintableDocumentPayload, logoSrc: stri
   const breakdownHtml =
     payload.breakdownItems && payload.breakdownItems.length > 0
       ? `
-      <div style="margin-top:14px;background:#f8fafc;border:2px solid #1A365D;border-radius:14px;overflow:hidden;box-sizing:border-box;">
-        <div style="background:#1A365D;color:#FDE68A;padding:8px 14px;font-size:12.5px;font-weight:800;display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #D4AF37;">
+      <div style="margin-top:14px;background:#f8fafc;border:1.5px solid #1E3A8A;border-radius:14px;box-sizing:border-box;break-inside:avoid;page-break-inside:avoid;">
+        <div style="background:#0F2147;color:#ffffff;padding:9px 14px;border-radius:12px 12px 0 0;font-size:12.5px;font-weight:800;line-height:1.55;display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #1D4ED8;">
           <span>${escapeHtml(payload.breakdownTitle || 'تفصيل الفئات المباعة (العدد × سعر الفئة = الإجمالي)')}</span>
-          <span style="font-size:11px;color:#ffffff;">${payload.breakdownItems.length} فئة</span>
+          <span style="font-size:11px;color:#DBEAFE;white-space:nowrap;">${payload.breakdownItems.length} فئة</span>
         </div>
         <div style="padding:10px 12px;display:grid;grid-template-columns:repeat(2,1fr);gap:8px;">
           ${payload.breakdownItems
             .map(
               (item) => `
-            <div style="background:#ffffff;border:1.5px solid #cbd5e1;border-right:4px solid #D4AF37;border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:3px;box-sizing:border-box;">
-              <span style="font-size:11.5px;font-weight:800;color:#1A365D;">${escapeHtml(item.label)}</span>
-              <span style="font-size:13px;font-weight:900;color:#0f172a;direction:rtl;">${escapeHtml(item.formula)}</span>
+            <div style="background:#ffffff;border:1.5px solid #cbd5e1;border-right:4px solid #1D4ED8;border-radius:10px;padding:8px 11px;display:flex;flex-direction:column;gap:3px;height:auto;line-height:1.55;box-sizing:border-box;break-inside:avoid;page-break-inside:avoid;">
+              <span style="font-size:11.5px;font-weight:800;color:#1E3A8A;line-height:1.55;">${escapeHtml(item.label)}</span>
+              <span style="font-size:13px;font-weight:900;color:#0F2147;direction:rtl;white-space:nowrap;line-height:1.55;">${escapeHtml(item.formula)}</span>
             </div>`
             )
             .join('')}
@@ -270,16 +282,16 @@ function buildRoyalDocumentHTML(payload: PrintableDocumentPayload, logoSrc: stri
   const extraHtml =
     payload.extraLines && payload.extraLines.length > 0
       ? `
-      <div style="margin-top:16px;background:#fffbeb;border:2px solid #D4AF37;border-radius:14px;padding:12px 14px;box-sizing:border-box;">
-        <div style="font-size:13px;font-weight:800;color:#1A365D;margin-bottom:9px;display:flex;justify-content:space-between;align-items:center;">
+      <div style="margin-top:14px;background:#EFF6FF;border:1.5px solid #1D4ED8;border-radius:14px;padding:12px 14px;box-sizing:border-box;break-inside:avoid;page-break-inside:avoid;">
+        <div style="font-size:13px;font-weight:800;color:#0F2147;margin-bottom:9px;display:flex;justify-content:space-between;align-items:center;line-height:1.55;">
           <span>${escapeHtml(payload.extraSectionTitle || 'أرقام الكروت')}</span>
-          <span style="font-size:11px;background:#1A365D;color:#FDE68A;padding:2px 10px;border-radius:999px;">العدد: ${payload.extraLines.length}</span>
+          <span style="font-size:11px;background:#0F2147;color:#ffffff;padding:3px 10px;border-radius:999px;white-space:nowrap;">العدد: ${payload.extraLines.length}</span>
         </div>
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:7px;">
           ${payload.extraLines
             .map(
               (line) =>
-                `<div style="background:#ffffff;border:1.5px solid #cbd5e1;border-radius:9px;padding:7px 8px;text-align:center;font-family:monospace;font-size:13.5px;font-weight:800;color:#0f172a;direction:ltr;letter-spacing:0.6px;">${escapeHtml(
+                `<div style="background:#ffffff;border:1.5px solid #BFDBFE;border-radius:9px;padding:7px 8px;text-align:center;font-family:monospace;font-size:13.5px;font-weight:800;color:#0F2147;direction:ltr;letter-spacing:0.6px;white-space:nowrap;line-height:1.45;break-inside:avoid;">${escapeHtml(
                   line
                 )}</div>`
             )
@@ -289,39 +301,39 @@ function buildRoyalDocumentHTML(payload: PrintableDocumentPayload, logoSrc: stri
       : '';
 
   const logoElement = logoSrc
-    ? `<div style="width:70px;height:70px;border-radius:50%;background:#061124;border:3px solid #D4AF37;padding:5px;display:flex;align-items:center;justify-content:center;flex-shrink:0;overflow:hidden;box-sizing:border-box;">
+    ? `<div style="width:66px;height:66px;border-radius:50%;background:#061124;border:2.5px solid #60A5FA;padding:5px;display:flex;align-items:center;justify-content:center;flex-shrink:0;box-sizing:border-box;">
          <img src="${logoSrc}" style="width:100%;height:100%;object-fit:contain;border-radius:50%;display:block;" />
        </div>`
-    : `<div style="width:70px;height:70px;border-radius:50%;background:#061124;border:3px solid #D4AF37;color:#FDE68A;font-size:24px;font-weight:900;display:flex;align-items:center;justify-content:center;flex-shrink:0;">T</div>`;
+    : `<div style="width:66px;height:66px;border-radius:50%;background:#061124;border:2.5px solid #60A5FA;color:#ffffff;font-size:24px;font-weight:900;display:flex;align-items:center;justify-content:center;flex-shrink:0;">T</div>`;
 
   return `
-    <div id="taibah-export-root" dir="rtl" style="width:794px;background:#ffffff;font-family:'Cairo',system-ui,sans-serif;color:#0f172a;border:3px solid #D4AF37;border-radius:18px;overflow:hidden;box-sizing:border-box;">
-      <div style="background:#1A365D;padding:20px 24px;display:flex;align-items:center;justify-content:space-between;gap:14px;border-bottom:4px solid #D4AF37;box-sizing:border-box;">
-        <div style="display:flex;align-items:center;gap:14px;min-width:0;">
+    <div id="taibah-export-root" dir="rtl" style="width:794px;background:#ffffff;font-family:'Cairo',system-ui,sans-serif;color:#0F2147;border:2px solid #163269;border-radius:16px;box-sizing:border-box;">
+      <div style="background:linear-gradient(135deg,#0F2147 0%,#163269 62%,#1D4ED8 100%);padding:18px 22px;border-radius:14px 14px 0 0;display:flex;align-items:center;justify-content:space-between;gap:16px;border-bottom:3px solid #2563EB;box-sizing:border-box;">
+        <div style="display:flex;align-items:center;gap:14px;flex:1;min-width:0;">
           ${logoElement}
-          <div>
-            <div style="font-size:21px;font-weight:900;color:#ffffff;line-height:1.25;">${escapeHtml(headerTitle)}</div>
-            <div style="font-size:12px;font-weight:700;color:#FDE68A;margin-top:3px;">${escapeHtml(headerSubtitle)}</div>
-            <div style="font-size:11px;font-weight:700;color:#cbd5e1;margin-top:2px;">الإدارة: ${SUPER_ADMIN_CONFIG.name} • هاتف: ${SUPER_ADMIN_CONFIG.phone}</div>
+          <div style="min-width:0;flex:1;">
+            <div style="font-size:20px;font-weight:900;color:#ffffff;line-height:1.45;word-break:break-word;">${escapeHtml(headerTitle)}</div>
+            <div style="font-size:12px;font-weight:700;color:#DBEAFE;margin-top:2px;line-height:1.5;">${escapeHtml(headerSubtitle)}</div>
+            <div style="font-size:11px;font-weight:700;color:#CBD5E1;margin-top:2px;line-height:1.5;">الإدارة: ${escapeHtml(SUPER_ADMIN_CONFIG.name)} • هاتف: ${escapeHtml(SUPER_ADMIN_CONFIG.phone)}</div>
           </div>
         </div>
-        <div style="text-align:left;background:#0F172A;border:1.5px solid #D4AF37;border-radius:12px;padding:9px 14px;flex-shrink:0;">
-          <div style="font-size:15px;font-weight:900;color:#FDE68A;">${escapeHtml(payload.title)}</div>
+        <div style="text-align:center;background:rgba(15,23,42,0.58);border:1.5px solid rgba(147,197,253,0.65);border-radius:12px;padding:10px 14px;width:248px;flex-shrink:0;box-sizing:border-box;">
+          <div style="font-size:14.5px;font-weight:900;color:#ffffff;line-height:1.45;word-break:break-word;">${escapeHtml(payload.title)}</div>
           ${
             payload.subtitle
-              ? `<div style="font-size:11px;font-weight:700;color:#e2e8f0;margin-top:2px;">${escapeHtml(payload.subtitle)}</div>`
+              ? `<div style="font-size:11px;font-weight:700;color:#BFDBFE;margin-top:3px;line-height:1.45;word-break:break-word;">${escapeHtml(payload.subtitle)}</div>`
               : ''
           }
-          <div style="font-size:11px;font-weight:700;color:#ffffff;margin-top:4px;direction:ltr;">${escapeHtml(nowStr)}</div>
+          <div style="font-size:11px;font-weight:700;color:#E2E8F0;margin-top:4px;direction:ltr;white-space:nowrap;">${escapeHtml(nowStr)}</div>
         </div>
       </div>
 
-      <div style="padding:20px 24px;background:#ffffff;box-sizing:border-box;">
-        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:9px;margin-bottom:16px;">
+      <div style="padding:18px 22px;background:#ffffff;box-sizing:border-box;">
+        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:9px;margin-bottom:15px;">
           ${metaHtml}
         </div>
 
-        <div style="border-radius:12px;overflow:hidden;border:1.5px solid #1A365D;">
+        <div style="border-radius:12px;border:1.5px solid #163269;box-sizing:border-box;">
           <table style="width:100%;border-collapse:collapse;">
             <thead><tr>${theadHtml}</tr></thead>
             <tbody>${tbodyHtml}</tbody>
@@ -334,14 +346,14 @@ function buildRoyalDocumentHTML(payload: PrintableDocumentPayload, logoSrc: stri
 
         ${
           summaryHtml
-            ? `<div style="margin-top:16px;display:grid;grid-template-columns:repeat(2,1fr);gap:9px;">${summaryHtml}</div>`
+            ? `<div style="margin-top:15px;display:grid;grid-template-columns:repeat(2,1fr);gap:9px;">${summaryHtml}</div>`
             : ''
         }
       </div>
 
-      <div style="background:#0F172A;color:#FDE68A;padding:11px 24px;display:flex;justify-content:space-between;align-items:center;font-size:11.5px;font-weight:800;border-top:3px solid #D4AF37;box-sizing:border-box;">
+      <div style="background:#0F2147;color:#DBEAFE;padding:11px 22px;border-radius:0 0 14px 14px;display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:11.5px;font-weight:800;line-height:1.5;border-top:2.5px solid #1D4ED8;box-sizing:border-box;break-inside:avoid;page-break-inside:avoid;">
         <span>${escapeHtml(footerText)}</span>
-        <span style="color:#e2e8f0;">${SUPER_ADMIN_CONFIG.developerCredit}</span>
+        <span style="color:#ffffff;white-space:nowrap;">${escapeHtml(SUPER_ADMIN_CONFIG.developerCredit)}</span>
       </div>
     </div>
   `;
@@ -379,17 +391,17 @@ async function renderRoyalCanvasFallback2D(
 
   ctx.direction = 'rtl';
 
-  // White card with gold frame
+  // White card with Royal Navy frame
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, width, height);
-  ctx.strokeStyle = '#D4AF37';
-  ctx.lineWidth = 6;
+  ctx.strokeStyle = '#163269';
+  ctx.lineWidth = 5;
   ctx.strokeRect(3, 3, width - 6, height - 6);
 
   // Royal Navy Header
-  ctx.fillStyle = '#1A365D';
+  ctx.fillStyle = '#0F2147';
   ctx.fillRect(6, 6, width - 12, headerH);
-  ctx.fillStyle = '#D4AF37';
+  ctx.fillStyle = '#1D4ED8';
   ctx.fillRect(6, headerH, width - 12, 6);
 
   // Circular Logo Medallion on right
@@ -397,11 +409,11 @@ async function renderRoyalCanvasFallback2D(
   const logoCy = 6 + headerH / 2;
   ctx.save();
   ctx.beginPath();
-  ctx.arc(logoCx, logoCy, 52, 0, Math.PI * 2);
+  ctx.arc(logoCx, logoCy, 50, 0, Math.PI * 2);
   ctx.fillStyle = '#061124';
   ctx.fill();
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = '#D4AF37';
+  ctx.lineWidth = 3.5;
+  ctx.strokeStyle = '#60A5FA';
   ctx.stroke();
   ctx.clip();
   if (logoSrc) {
@@ -412,46 +424,46 @@ async function renderRoyalCanvasFallback2D(
         el.onerror = reject;
         el.src = logoSrc;
       });
-      ctx.drawImage(img, logoCx - 44, logoCy - 44, 88, 88);
+      ctx.drawImage(img, logoCx - 42, logoCy - 42, 84, 84);
     } catch {
       // keep clean circle
     }
   }
   ctx.restore();
 
-  const headerTitle = payload.pdfHeaderTitle?.trim() || activeBrandTemplates.pdfHeaderTitle;
-  const headerSubtitle = payload.pdfHeaderSubtitle?.trim() || activeBrandTemplates.pdfHeaderSubtitle;
-  const footerText = payload.pdfFooterText?.trim() || activeBrandTemplates.pdfFooterText;
+  const headerTitle = normalizeDigits(payload.pdfHeaderTitle?.trim() || activeBrandTemplates.pdfHeaderTitle);
+  const headerSubtitle = normalizeDigits(payload.pdfHeaderSubtitle?.trim() || activeBrandTemplates.pdfHeaderSubtitle);
+  const footerText = normalizeDigits(payload.pdfFooterText?.trim() || activeBrandTemplates.pdfFooterText);
 
   ctx.textAlign = 'right';
   ctx.fillStyle = '#ffffff';
-  ctx.font = '800 30px Cairo, sans-serif';
-  ctx.fillText(headerTitle, width - pad - 125, 68);
-  ctx.fillStyle = '#FDE68A';
-  ctx.font = '700 18px Cairo, sans-serif';
-  ctx.fillText(headerSubtitle, width - pad - 125, 102);
-  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '800 28px Cairo, sans-serif';
+  ctx.fillText(headerTitle, width - pad - 124, 68);
+  ctx.fillStyle = '#DBEAFE';
+  ctx.font = '700 17px Cairo, sans-serif';
+  ctx.fillText(headerSubtitle, width - pad - 124, 102);
+  ctx.fillStyle = '#CBD5E1';
   ctx.font = '700 15px Cairo, sans-serif';
-  ctx.fillText(`الإدارة: ${SUPER_ADMIN_CONFIG.name} • ${SUPER_ADMIN_CONFIG.phone}`, width - pad - 125, 134);
+  ctx.fillText(`الإدارة: ${SUPER_ADMIN_CONFIG.name} • ${SUPER_ADMIN_CONFIG.phone}`, width - pad - 124, 134);
 
-  // Document Title Badge on left
-  ctx.fillStyle = '#0F172A';
-  ctx.fillRect(pad, 36, 330, 104);
-  ctx.strokeStyle = '#D4AF37';
+  // Document Title Badge on left (balanced 2-column protected width)
+  ctx.fillStyle = '#0B1733';
+  ctx.fillRect(pad, 34, 340, 108);
+  ctx.strokeStyle = '#60A5FA';
   ctx.lineWidth = 2;
-  ctx.strokeRect(pad, 36, 330, 104);
+  ctx.strokeRect(pad, 34, 340, 108);
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#FDE68A';
-  ctx.font = '800 21px Cairo, sans-serif';
-  ctx.fillText(payload.title.slice(0, 32), pad + 165, 74);
-  if (payload.subtitle) {
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = '700 15px Cairo, sans-serif';
-    ctx.fillText(payload.subtitle.slice(0, 36), pad + 165, 102);
-  }
   ctx.fillStyle = '#ffffff';
+  ctx.font = '800 20px Cairo, sans-serif';
+  ctx.fillText(normalizeDigits(payload.title).slice(0, 32), pad + 170, 72);
+  if (payload.subtitle) {
+    ctx.fillStyle = '#BFDBFE';
+    ctx.font = '700 15px Cairo, sans-serif';
+    ctx.fillText(normalizeDigits(payload.subtitle).slice(0, 36), pad + 170, 100);
+  }
+  ctx.fillStyle = '#E2E8F0';
   ctx.font = '700 14px Cairo, sans-serif';
-  ctx.fillText(formatDateTimeAr(new Date()), pad + 165, 128);
+  ctx.fillText(normalizeDigits(formatDateTimeAr(new Date())), pad + 170, 128);
 
   let y = headerH + 28;
 
@@ -467,16 +479,16 @@ async function renderRoyalCanvasFallback2D(
     ctx.strokeStyle = '#cbd5e1';
     ctx.lineWidth = 1.5;
     ctx.strokeRect(rx, ry, colW, 46);
-    ctx.fillStyle = '#D4AF37';
+    ctx.fillStyle = '#1D4ED8';
     ctx.fillRect(rx + colW - 5, ry, 5, 46);
     ctx.textAlign = 'right';
     ctx.fillStyle = '#475569';
     ctx.font = '700 16px Cairo, sans-serif';
-    ctx.fillText(m.label, rx + colW - 18, ry + 29);
+    ctx.fillText(normalizeDigits(m.label), rx + colW - 18, ry + 29);
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = '#0F2147';
     ctx.font = '800 17px Cairo, sans-serif';
-    ctx.fillText(m.value, rx + 14, ry + 29);
+    ctx.fillText(normalizeDigits(m.value), rx + 14, ry + 29);
   });
   y += metaH;
 
@@ -485,14 +497,14 @@ async function renderRoyalCanvasFallback2D(
   const cols = Math.max(1, payload.tableHeaders.length);
   const cellW = tableW / cols;
 
-  ctx.fillStyle = '#1A365D';
+  ctx.fillStyle = '#0F2147';
   ctx.fillRect(pad, y, tableW, 48);
   ctx.font = '800 17px Cairo, sans-serif';
-  ctx.fillStyle = '#FDE68A';
+  ctx.fillStyle = '#ffffff';
   payload.tableHeaders.forEach((h, i) => {
     const cx = width - pad - i * cellW - 14;
     ctx.textAlign = 'right';
-    ctx.fillText(h.slice(0, 22), cx, y + 31);
+    ctx.fillText(normalizeDigits(h).slice(0, 22), cx, y + 31);
   });
   y += 48;
 
@@ -503,12 +515,12 @@ async function renderRoyalCanvasFallback2D(
     ctx.strokeStyle = '#cbd5e1';
     ctx.lineWidth = 1;
     ctx.strokeRect(pad, y, tableW, 44);
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = '#0F2147';
     ctx.font = '700 16px Cairo, sans-serif';
     row.forEach((cell, cIdx) => {
       const cx = width - pad - cIdx * cellW - 14;
       ctx.textAlign = 'right';
-      ctx.fillText(String(cell ?? '').slice(0, 28), cx, y + 28);
+      ctx.fillText(normalizeDigits(String(cell ?? '')).slice(0, 28), cx, y + 28);
     });
     y += 44;
   });
@@ -519,16 +531,16 @@ async function renderRoyalCanvasFallback2D(
     const bBoxH = 48 + breakdownRowsCount * 58 + 14;
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(pad, y, tableW, bBoxH);
-    ctx.strokeStyle = '#1A365D';
+    ctx.strokeStyle = '#1E3A8A';
     ctx.lineWidth = 2;
     ctx.strokeRect(pad, y, tableW, bBoxH);
-    ctx.fillStyle = '#1A365D';
+    ctx.fillStyle = '#0F2147';
     ctx.fillRect(pad, y, tableW, 42);
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#FDE68A';
+    ctx.fillStyle = '#ffffff';
     ctx.font = '800 17px Cairo, sans-serif';
     ctx.fillText(
-      payload.breakdownTitle || 'تفصيل الفئات المباعة (العدد × سعر الفئة = الإجمالي)',
+      normalizeDigits(payload.breakdownTitle || 'تفصيل الفئات المباعة (العدد × سعر الفئة = الإجمالي)'),
       width - pad - 16,
       y + 27
     );
@@ -544,15 +556,15 @@ async function renderRoyalCanvasFallback2D(
       ctx.strokeStyle = '#cbd5e1';
       ctx.lineWidth = 1.5;
       ctx.strokeRect(bx, by, bItemW, 48);
-      ctx.fillStyle = '#D4AF37';
+      ctx.fillStyle = '#1D4ED8';
       ctx.fillRect(bx + bItemW - 5, by, 5, 48);
       ctx.textAlign = 'right';
-      ctx.fillStyle = '#1A365D';
+      ctx.fillStyle = '#1E3A8A';
       ctx.font = '800 14px Cairo, sans-serif';
-      ctx.fillText(item.label.slice(0, 34), bx + bItemW - 14, by + 19);
-      ctx.fillStyle = '#0f172a';
+      ctx.fillText(normalizeDigits(item.label).slice(0, 34), bx + bItemW - 14, by + 19);
+      ctx.fillStyle = '#0F2147';
       ctx.font = '900 16px Cairo, sans-serif';
-      ctx.fillText(item.formula.slice(0, 38), bx + bItemW - 14, by + 40);
+      ctx.fillText(normalizeDigits(item.formula).slice(0, 38), bx + bItemW - 14, by + 40);
     });
     y += bBoxH + 18;
   }
@@ -560,16 +572,16 @@ async function renderRoyalCanvasFallback2D(
   // Extra lines (Voucher numbers)
   if (payload.extraLines && payload.extraLines.length > 0) {
     const boxH = 50 + extraRowsCount * 44;
-    ctx.fillStyle = '#fffbeb';
+    ctx.fillStyle = '#EFF6FF';
     ctx.fillRect(pad, y, tableW, boxH);
-    ctx.strokeStyle = '#D4AF37';
+    ctx.strokeStyle = '#1D4ED8';
     ctx.lineWidth = 2;
     ctx.strokeRect(pad, y, tableW, boxH);
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#1A365D';
+    ctx.fillStyle = '#0F2147';
     ctx.font = '800 18px Cairo, sans-serif';
     ctx.fillText(
-      `${payload.extraSectionTitle || 'أرقام الكروت'} (${payload.extraLines.length})`,
+      `${normalizeDigits(payload.extraSectionTitle || 'أرقام الكروت')} (${payload.extraLines.length})`,
       width - pad - 18,
       y + 32
     );
@@ -581,12 +593,12 @@ async function renderRoyalCanvasFallback2D(
       const cy = y + 46 + r * 42;
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(cx, cy, chipW, 34);
-      ctx.strokeStyle = '#cbd5e1';
+      ctx.strokeStyle = '#BFDBFE';
       ctx.strokeRect(cx, cy, chipW, 34);
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#0f172a';
+      ctx.fillStyle = '#0F2147';
       ctx.font = '800 17px monospace';
-      ctx.fillText(line, cx + chipW / 2, cy + 23);
+      ctx.fillText(normalizeDigits(line), cx + chipW / 2, cy + 23);
     });
     y += boxH + 20;
   }
@@ -598,35 +610,36 @@ async function renderRoyalCanvasFallback2D(
       const row = Math.floor(idx / 2);
       const rx = col === 0 ? width - pad - colW : pad;
       const ry = y + row * 60;
-      ctx.fillStyle = s.highlight ? '#1A365D' : '#f8fafc';
+      ctx.fillStyle = s.highlight ? '#0F2147' : '#f8fafc';
       ctx.fillRect(rx, ry, colW, 50);
-      ctx.strokeStyle = s.highlight ? '#D4AF37' : '#cbd5e1';
+      ctx.strokeStyle = s.highlight ? '#1D4ED8' : '#cbd5e1';
       ctx.lineWidth = s.highlight ? 2.5 : 1.5;
       ctx.strokeRect(rx, ry, colW, 50);
       ctx.textAlign = 'right';
-      ctx.fillStyle = s.highlight ? '#FDE68A' : '#0f172a';
+      ctx.fillStyle = s.highlight ? '#ffffff' : '#0F2147';
       ctx.font = '800 17px Cairo, sans-serif';
-      ctx.fillText(s.label, rx + colW - 16, ry + 31);
+      ctx.fillText(normalizeDigits(s.label), rx + colW - 16, ry + 31);
       ctx.textAlign = 'left';
+      ctx.fillStyle = s.highlight ? '#ffffff' : '#1D4ED8';
       ctx.font = '900 19px Cairo, sans-serif';
-      ctx.fillText(s.value, rx + 16, ry + 31);
+      ctx.fillText(normalizeDigits(s.value), rx + 16, ry + 31);
     });
   }
 
   // Footer
   const fy = height - footerH - 6;
-  ctx.fillStyle = '#0F172A';
+  ctx.fillStyle = '#0F2147';
   ctx.fillRect(6, fy, width - 12, footerH);
-  ctx.fillStyle = '#D4AF37';
+  ctx.fillStyle = '#1D4ED8';
   ctx.fillRect(6, fy, width - 12, 4);
   ctx.textAlign = 'right';
-  ctx.fillStyle = '#FDE68A';
+  ctx.fillStyle = '#DBEAFE';
   ctx.font = '800 16px Cairo, sans-serif';
   ctx.fillText(footerText, width - pad, fy + 38);
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#e2e8f0';
+  ctx.fillStyle = '#ffffff';
   ctx.font = '700 15px Cairo, sans-serif';
-  ctx.fillText(SUPER_ADMIN_CONFIG.developerCredit, pad, fy + 38);
+  ctx.fillText(normalizeDigits(SUPER_ADMIN_CONFIG.developerCredit), pad, fy + 38);
 
   return canvas;
 }
@@ -902,7 +915,8 @@ export async function exportAsHDImage(payload: PrintableDocumentPayload): Promis
 }
 
 /**
- * Generate and share/download a crisp Arabic RTL multi-page A4 PDF with circular official logo.
+ * Generate and share/download a crisp Arabic RTL A4 PDF with smart auto-fit
+ * so short/medium invoices fit cleanly on a single A4 page with zero trailing blank pages.
  */
 export async function exportAsArabicPDF(payload: PrintableDocumentPayload): Promise<ExportShareResult> {
   const [canvas, { jsPDF }] = await Promise.all([renderRoyalCanvas(payload), import('jspdf')]);
@@ -912,19 +926,30 @@ export async function exportAsArabicPDF(payload: PrintableDocumentPayload): Prom
   const pageHeight = pdf.internal.pageSize.getHeight();
   const margin = 8;
   const usableWidth = pageWidth - margin * 2;
-  const imgHeight = (canvas.height * usableWidth) / canvas.width;
+  const usableHeight = pageHeight - margin * 2;
+  const rawImgHeight = (canvas.height * usableWidth) / canvas.width;
 
-  let heightLeft = imgHeight;
-  let position = margin;
+  // Smart Auto-Fit: if content fits on 1 page OR overflows by <= 22%, scale smoothly to fit 1 crisp A4 page
+  if (rawImgHeight <= usableHeight * 1.22) {
+    const scaleDown = rawImgHeight > usableHeight ? usableHeight / rawImgHeight : 1;
+    const renderW = usableWidth * scaleDown;
+    const renderH = rawImgHeight * scaleDown;
+    const xOffset = margin + (usableWidth - renderW) / 2;
+    pdf.addImage(imgData, 'JPEG', xOffset, margin, renderW, renderH);
+  } else {
+    let heightLeft = rawImgHeight;
+    let position = margin;
 
-  pdf.addImage(imgData, 'JPEG', margin, position, usableWidth, imgHeight);
-  heightLeft -= pageHeight - margin * 2;
+    pdf.addImage(imgData, 'JPEG', margin, position, usableWidth, rawImgHeight);
+    heightLeft -= usableHeight;
 
-  while (heightLeft > 0) {
-    position = heightLeft - imgHeight + margin;
-    pdf.addPage();
-    pdf.addImage(imgData, 'JPEG', margin, position, usableWidth, imgHeight);
-    heightLeft -= pageHeight - margin * 2;
+    // Require > 5mm remaining content before adding a new page (prevents stray empty trailing pages)
+    while (heightLeft > 5) {
+      position = heightLeft - rawImgHeight + margin;
+      pdf.addPage();
+      pdf.addImage(imgData, 'JPEG', margin, position, usableWidth, rawImgHeight);
+      heightLeft -= usableHeight;
+    }
   }
 
   const safeName = `${payload.fileName.replace(/[^\w\u0600-\u06FF-]+/g, '_')}.pdf`;
@@ -955,7 +980,7 @@ export async function printRoyalDocument(payload: PrintableDocumentPayload): Pro
   doc.write(
     `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8" /><title>${escapeHtml(
       payload.title
-    )}</title><link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;800;900&display=swap" rel="stylesheet" /><style>body{margin:0;padding:12px;display:flex;justify-content:center;font-family:'Cairo',sans-serif;}@media print{body{padding:0;}}</style></head><body>${buildRoyalDocumentHTML(
+    )}</title><link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;800;900&display=swap" rel="stylesheet" /><style>@page{size:A4 portrait;margin:8mm;}*{box-sizing:border-box;}body{margin:0;padding:12px;display:flex;justify-content:center;font-family:'Cairo',sans-serif;background:#fff;}@media print{body{padding:0;}tr,td,div{break-inside:avoid;page-break-inside:avoid;}}</style></head><body>${buildRoyalDocumentHTML(
       payload,
       logoSrc
     )}</body></html>`

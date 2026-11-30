@@ -112,10 +112,94 @@ public class TaibahUpdateNotifierPlugin extends Plugin {
     public void load() {
         super.load();
         restoreActiveOtaBundleOnBoot();
+        scheduleStartupOtaCleanup();
         Activity activity = getActivity();
         if (activity != null) {
             captureUpdateIntent(activity.getIntent(), false);
         }
+    }
+
+    /**
+     * Safely prunes inactive old OTA bundle folders and orphaned/corrupt .tmp/.part/.zip files
+     * on startup in a background thread while strictly preserving the currently active OTA bundle.
+     */
+    private void scheduleStartupOtaCleanup() {
+        final Context ctx = getContext();
+        if (ctx == null) return;
+        downloadExecutor.execute(() -> {
+            if (downloadInProgress.get()) return;
+            try {
+                SharedPreferences prefs = ctx.getSharedPreferences(UpdateCheckWorker.PREFS_NAME, Context.MODE_PRIVATE);
+                String activePath = prefs.getString(KEY_ACTIVE_OTA_PATH, "");
+                String canonicalActive = "";
+                if (activePath != null && !activePath.trim().isEmpty()) {
+                    try {
+                        canonicalActive = new File(activePath).getCanonicalPath();
+                    } catch (Throwable ignored) {
+                        canonicalActive = activePath;
+                    }
+                }
+
+                // 1. Clean inactive folders & stray zip/tmp files inside filesDir/taibah_ota
+                File otaRoot = new File(ctx.getFilesDir(), "taibah_ota");
+                if (otaRoot.isDirectory()) {
+                    File[] topChildren = otaRoot.listFiles();
+                    if (topChildren != null) {
+                        for (File child : topChildren) {
+                            if (child == null) continue;
+                            String name = child.getName();
+                            if (child.isFile()) {
+                                if (name.endsWith(".tmp") || name.endsWith(".part") || name.endsWith(".zip")) {
+                                    deleteQuietly(child);
+                                }
+                            } else if (child.isDirectory()) {
+                                // Handle nested bundles/ dir or direct bundle directories
+                                if ("bundles".equals(name)) {
+                                    File[] bundles = child.listFiles();
+                                    if (bundles != null) {
+                                        for (File b : bundles) {
+                                            if (b == null) continue;
+                                            String bCanon = b.getAbsolutePath();
+                                            try { bCanon = b.getCanonicalPath(); } catch (Throwable ignored) {}
+                                            boolean isActive = !canonicalActive.isEmpty()
+                                                    && (canonicalActive.equals(bCanon) || canonicalActive.startsWith(bCanon + File.separator));
+                                            if (!isActive) {
+                                                deleteRecursive(b);
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    String cCanon = child.getAbsolutePath();
+                                    try { cCanon = child.getCanonicalPath(); } catch (Throwable ignored) {}
+                                    boolean isActive = !canonicalActive.isEmpty()
+                                            && (canonicalActive.equals(cCanon) || canonicalActive.startsWith(cCanon + File.separator));
+                                    if (!isActive) {
+                                        deleteRecursive(child);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. Clean orphaned OTA temp files inside cacheDir/taibah_ota_cache
+                File otaCache = new File(ctx.getCacheDir(), "taibah_ota_cache");
+                if (otaCache.isDirectory()) {
+                    File[] cached = otaCache.listFiles();
+                    if (cached != null) {
+                        for (File f : cached) {
+                            if (f == null) continue;
+                            String name = f.getName();
+                            if (name.endsWith(".tmp") || name.endsWith(".part") || name.endsWith(".zip")) {
+                                deleteQuietly(f);
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                // Non-fatal background cache hygiene
+            }
+        });
     }
 
     @Override

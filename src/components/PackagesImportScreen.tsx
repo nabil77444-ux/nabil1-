@@ -253,9 +253,9 @@ export const PackagesImportScreen: React.FC<PackagesImportScreenProps> = ({ hide
   return (
     <div className="space-y-3 safe-bottom-clear">
       {/* Header Banner */}
-      <div className="royal-header-3d rounded-3xl border-2 border-[#D4AF37] p-4 shadow-xl flex items-center justify-between gap-3">
+      <div className="royal-header-3d rounded-3xl border-2 border-[#163269] p-4 shadow-xl flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-11 h-11 rounded-2xl bg-white/15 border border-[#D4AF37] flex items-center justify-center text-[#FDE68A] shrink-0">
+          <div className="w-11 h-11 rounded-2xl bg-white/15 border border-[#163269] flex items-center justify-center text-[#FDE68A] shrink-0">
             <Layers className="w-6 h-6" />
           </div>
           <div className="min-w-0">
@@ -265,7 +265,7 @@ export const PackagesImportScreen: React.FC<PackagesImportScreenProps> = ({ hide
             </p>
           </div>
         </div>
-        <div className="w-11 h-11 rounded-full bg-[#061124] p-0.5 border-2 border-[#D4AF37] shrink-0 overflow-hidden shadow">
+        <div className="w-11 h-11 rounded-full bg-[#061124] p-0.5 border-2 border-[#163269] shrink-0 overflow-hidden shadow">
           <img
             src={TAIBAH_ASSETS.logo}
             alt="شعار طيبة نت"
@@ -291,7 +291,7 @@ export const PackagesImportScreen: React.FC<PackagesImportScreenProps> = ({ hide
             >
               <div className={`bg-gradient-to-l ${theme.headerBg} px-3.5 py-2.5 text-white flex items-center justify-between gap-2`}>
                 <div className="flex items-center gap-2.5">
-                  <span className="w-7 h-7 rounded-full bg-slate-950 border-2 border-[#D4AF37] text-[#FDE68A] text-xs font-extrabold flex items-center justify-center tabular-nums shrink-0">
+                  <span className="w-7 h-7 rounded-full bg-slate-950 border-2 border-[#163269] text-[#FDE68A] text-xs font-extrabold flex items-center justify-center tabular-nums shrink-0">
                     {idx + 1}
                   </span>
                   <div>
@@ -344,10 +344,10 @@ export const PackagesImportScreen: React.FC<PackagesImportScreenProps> = ({ hide
       {/* DIRECT CARD IMPORTER MODAL (4,000+ Cards Batch Engine) */}
       {selectedPkg && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 overflow-y-auto">
-          <div className="w-full max-w-lg rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] shadow-2xl overflow-hidden my-auto max-h-[92dvh] flex flex-col">
+          <div className="w-full max-w-lg rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] shadow-2xl overflow-hidden my-auto max-h-[92dvh] flex flex-col">
             <div className="royal-header-3d px-4 py-3.5 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-full bg-[#061124] p-0.5 border-2 border-[#D4AF37] shrink-0 overflow-hidden">
+                <div className="w-9 h-9 rounded-full bg-[#061124] p-0.5 border-2 border-[#163269] shrink-0 overflow-hidden">
                   <img
                     src={TAIBAH_ASSETS.logo}
                     alt="طيبة نت"
@@ -388,7 +388,7 @@ export const PackagesImportScreen: React.FC<PackagesImportScreenProps> = ({ hide
                   type="button"
                   disabled={parsingFile || importing}
                   onClick={() => fileInputRef.current?.click()}
-                  className="min-h-[46px] rounded-xl border-2 border-[#D4AF37] bg-amber-50 dark:bg-amber-950/30 text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold flex flex-col items-center justify-center gap-0.5 p-2"
+                  className="min-h-[46px] rounded-xl border-2 border-[#163269] bg-amber-50 dark:bg-amber-950/30 text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold flex flex-col items-center justify-center gap-0.5 p-2"
                 >
                   <FileText className="w-4 h-4" />
                   <span>PDF / TXT</span>
@@ -431,7 +431,7 @@ export const PackagesImportScreen: React.FC<PackagesImportScreenProps> = ({ hide
                   value={rawText}
                   onChange={(e) => setRawText(e.target.value)}
                   placeholder={'1234567890\n98765432101\n...'}
-                  className="w-full rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 p-3 font-mono text-xs font-bold shadow-xs focus:border-[#D4AF37] focus:outline-none"
+                  className="w-full rounded-xl border-2 border-[#1A365D]/70 dark:border-[#60A5FA]/70 bg-slate-50 dark:bg-slate-800 p-3 font-mono text-xs font-bold shadow-xs focus:border-[#2563EB] focus:outline-none"
                 />
               </div>
 

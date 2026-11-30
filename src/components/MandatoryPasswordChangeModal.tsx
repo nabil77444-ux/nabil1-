@@ -46,10 +46,10 @@ export const MandatoryPasswordChangeModal: React.FC = () => {
       dir="rtl"
       className="taibah-app-frame min-h-[100dvh] w-full overflow-y-auto flex flex-col items-center justify-center bg-gradient-to-b from-[#0F172A] via-[#1A365D] to-[#0F172A] p-4 safe-top safe-bottom"
     >
-      <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] dark:border-blue-500/45 shadow-2xl overflow-hidden">
         {/* Royal Brand Header */}
-        <div className="bg-[#1A365D] px-5 pt-5 pb-4 text-center border-b-2 border-[#D4AF37]">
-          <div className="w-16 h-16 rounded-full mx-auto p-0.5 bg-[#D4AF37] shadow">
+        <div className="bg-[#0F2147] px-5 pt-5 pb-4 text-center border-b-2 border-[#2563EB]/70">
+          <div className="w-16 h-16 rounded-full mx-auto p-0.5 bg-gradient-to-tr from-[#0F2147] via-[#60A5FA] to-[#1D4ED8] shadow">
             <div className="w-full h-full rounded-full bg-[#061124] flex items-center justify-center overflow-hidden p-1">
               <img
                 src={TAIBAH_ASSETS.logo}
@@ -59,7 +59,7 @@ export const MandatoryPasswordChangeModal: React.FC = () => {
               />
             </div>
           </div>
-          <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#D4AF37]/20 border border-[#D4AF37] text-[#FDE68A] text-[11px] font-extrabold">
+          <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1D4ED8]/35 border border-blue-400/60 text-blue-100 text-[11px] font-extrabold">
             <ShieldCheck className="w-3.5 h-3.5" />
             <span>إجراء أمني إجباري — روبوت طيبة نت</span>
           </div>
@@ -95,7 +95,7 @@ export const MandatoryPasswordChangeModal: React.FC = () => {
                 enterKeyHint="next"
                 data-lpignore="true"
                 data-form-type="other"
-                className="w-full min-h-[46px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 pr-9 pl-10 text-base font-bold text-slate-900 dark:text-white focus:border-[#D4AF37] focus:outline-none"
+                className="w-full min-h-[46px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 pr-9 pl-10 text-base font-bold text-slate-900 dark:text-white focus:border-[#2563EB] focus:outline-none"
               />
               <button
                 type="button"
@@ -130,7 +130,7 @@ export const MandatoryPasswordChangeModal: React.FC = () => {
                 enterKeyHint="done"
                 data-lpignore="true"
                 data-form-type="other"
-                className="w-full min-h-[46px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 pr-9 pl-10 text-base font-bold text-slate-900 dark:text-white focus:border-[#D4AF37] focus:outline-none"
+                className="w-full min-h-[46px] rounded-xl border-2 border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 pr-9 pl-10 text-base font-bold text-slate-900 dark:text-white focus:border-[#2563EB] focus:outline-none"
               />
               <button
                 type="button"
@@ -146,9 +146,9 @@ export const MandatoryPasswordChangeModal: React.FC = () => {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full min-h-[46px] rounded-xl bg-gradient-to-b from-[#1E3A8A] via-[#1A365D] to-[#0F172A] border-2 border-[#D4AF37] text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-md disabled:opacity-60"
+            className="w-full min-h-[46px] rounded-xl bg-gradient-to-b from-[#1D4ED8] via-[#163269] to-[#0F2147] border-[1.5px] border-[#2563EB] text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-md disabled:opacity-60"
           >
-            <CheckCircle2 className="w-4 h-4 text-[#FDE68A]" />
+            <CheckCircle2 className="w-4 h-4 text-blue-200" />
             <span>{submitting ? 'جاري حفظ كلمة المرور...' : 'حفظ كلمة المرور والدخول للتطبيق'}</span>
           </button>
 

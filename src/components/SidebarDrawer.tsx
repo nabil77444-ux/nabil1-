@@ -188,12 +188,12 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
       />
 
       {/* Drawer Panel (slides from right in RTL) */}
-      <aside className="relative z-10 w-[85vw] max-w-[336px] h-[100dvh] bg-slate-50 dark:bg-[#0B1220] border-l-2 border-[#D4AF37] shadow-2xl flex flex-col overflow-hidden">
+      <aside className="relative z-10 w-[85vw] max-w-[336px] h-[100dvh] bg-slate-50 dark:bg-[#0B1220] border-l-2 border-[#1D4ED8]/70 shadow-2xl flex flex-col overflow-hidden">
         {/* Royal Profile Header with Safe Area Top */}
-        <div className="royal-header-3d safe-top px-4 pb-3.5 pt-3 shrink-0 border-b-2 border-[#D4AF37]">
+        <div className="royal-header-3d safe-top px-4 pb-3.5 pt-3 shrink-0 border-b-2 border-[#2563EB]/70">
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-12 h-12 rounded-full p-0.5 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shrink-0 shadow-lg">
+              <div className="w-12 h-12 rounded-full p-0.5 bg-gradient-to-tr from-[#0F2147] via-[#60A5FA] to-[#1D4ED8] shrink-0 shadow-lg">
                 <div className="w-full h-full rounded-full bg-[#061124] flex items-center justify-center overflow-hidden p-1">
                   <img
                     src={TAIBAH_ASSETS.logo}
@@ -205,7 +205,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
               </div>
               <div className="min-w-0">
                 <h2 className="text-sm font-extrabold text-white truncate">{profile.name}</h2>
-                <p className="text-[11px] font-bold text-[#FDE68A]">
+                <p className="text-[11px] font-bold text-blue-200">
                   {getRoleArabicLabel(profile.role)}
                 </p>
               </div>
@@ -214,15 +214,15 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
               type="button"
               onClick={onClose}
               aria-label="إغلاق القائمة"
-              className="w-9 h-9 rounded-full bg-white/15 border-2 border-[#D4AF37]/80 text-white flex items-center justify-center hover:bg-white/25 shrink-0"
+              className="w-9 h-9 rounded-full bg-white/15 border border-blue-300/70 text-white flex items-center justify-center hover:bg-white/25 shrink-0"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
 
-          <div className="rounded-xl bg-[#0F172A]/75 border-2 border-[#D4AF37]/75 px-3 py-2 flex items-center justify-between text-xs text-white shadow-inner">
+          <div className="rounded-xl bg-[#0F2147]/80 border border-blue-400/50 px-3 py-2 flex items-center justify-between text-xs text-white shadow-inner">
             <span className="font-bold text-slate-100 tabular-nums">{profile.phone}</span>
-            <span className="font-extrabold text-[#FDE68A] tabular-nums">
+            <span className="font-extrabold text-blue-200 tabular-nums">
               الرصيد: {formatYER(profile.balance || 0, hideNumbers)}
             </span>
           </div>
@@ -245,15 +245,15 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
                   }}
                   className={`w-full min-h-[46px] rounded-2xl px-2.5 py-1.5 flex items-center justify-between text-sm font-extrabold transition-all ${
                     active
-                      ? 'bg-gradient-to-l from-[#1A365D] to-[#0F172A] text-white border-2 border-[#D4AF37] shadow-md'
-                      : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-slate-200 dark:border-slate-700/90 hover:border-[#D4AF37] shadow-xs'
+                      ? 'bg-gradient-to-l from-[#0F2147] to-[#1D4ED8] text-white border-[1.5px] border-[#2563EB] shadow-md'
+                      : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-[1.5px] border-slate-200 dark:border-slate-700/90 hover:border-[#2563EB] shadow-xs'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
                     <span
                       className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 shadow-sm border ${
                         active
-                          ? 'bg-[#D4AF37] text-[#0F172A] border-[#FDE68A]'
+                          ? 'bg-white text-[#0F2147] border-blue-200'
                           : `${item.iconBg} border-white/25`
                       }`}
                     >
@@ -271,7 +271,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
             })}
 
           {/* Share Installed APK & Sign Out Framed Cards */}
-          <div className="pt-2.5 mt-2.5 border-t-2 border-[#D4AF37]/40 space-y-2">
+          <div className="pt-2.5 mt-2.5 border-t-2 border-[#163269]/40 space-y-2">
             <button
               type="button"
               onClick={async () => {
@@ -311,8 +311,8 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
         </div>
 
         {/* Official Developer Footer with Safe Area Bottom */}
-        <footer className="shrink-0 bg-[#0F172A] border-t-2 border-[#D4AF37] safe-bottom px-4 py-2 text-center">
-          <p className="text-xs font-extrabold text-[#FDE68A]">
+        <footer className="shrink-0 bg-[#0F2147] border-t-2 border-[#2563EB]/70 safe-bottom px-4 py-2 text-center">
+          <p className="text-xs font-extrabold text-blue-100">
             {SUPER_ADMIN_CONFIG.developerCredit}
           </p>
         </footer>

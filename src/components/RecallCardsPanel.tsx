@@ -272,7 +272,7 @@ export const RecallCardsPanel: React.FC<RecallCardsPanelProps> = React.memo(
   }
 
   return (
-    <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-3.5 shadow-sm" dir="rtl">
+    <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-3.5 shadow-sm" dir="rtl">
       <button
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
@@ -326,13 +326,13 @@ export const RecallCardsPanel: React.FC<RecallCardsPanelProps> = React.memo(
                     ? 'ابحث باسم أو رقم الوكيل / العميل...'
                     : 'ابحث باسم أو رقم أحد عملائك...'
                 }
-                className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-8 pl-3 text-xs font-bold text-slate-900 dark:text-white focus:border-[#D4AF37] focus:outline-none"
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-8 pl-3 text-xs font-bold text-slate-900 dark:text-white focus:border-[#2563EB] focus:outline-none"
               />
             </div>
             <select
               value={selectedUid}
               onChange={(e) => setSelectedUid(e.target.value)}
-              className="w-full min-h-[38px] rounded-xl border-2 border-[#D4AF37]/60 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold text-slate-900 dark:text-white focus:border-[#D4AF37] focus:outline-none"
+              className="w-full min-h-[38px] rounded-xl border-2 border-[#163269]/60 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold text-slate-900 dark:text-white focus:border-[#2563EB] focus:outline-none"
             >
               <option value="">
                 {isSuperAdmin
@@ -408,7 +408,7 @@ export const RecallCardsPanel: React.FC<RecallCardsPanelProps> = React.memo(
                       onClick={() => setMode('all')}
                       className={`min-h-[38px] rounded-xl border-2 px-2 text-[11px] font-extrabold transition-all ${
                         mode === 'all'
-                          ? 'bg-[#1A365D] text-white border-[#D4AF37]'
+                          ? 'bg-[#1A365D] text-white border-[#163269]'
                           : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                       }`}
                     >
@@ -419,7 +419,7 @@ export const RecallCardsPanel: React.FC<RecallCardsPanelProps> = React.memo(
                       onClick={() => setMode('by_package_qty')}
                       className={`min-h-[38px] rounded-xl border-2 px-2 text-[11px] font-extrabold transition-all ${
                         mode === 'by_package_qty'
-                          ? 'bg-[#1A365D] text-white border-[#D4AF37]'
+                          ? 'bg-[#1A365D] text-white border-[#163269]'
                           : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                       }`}
                     >
@@ -430,7 +430,7 @@ export const RecallCardsPanel: React.FC<RecallCardsPanelProps> = React.memo(
                       onClick={() => setMode('specific_cards')}
                       className={`min-h-[38px] rounded-xl border-2 px-2 text-[11px] font-extrabold transition-all ${
                         mode === 'specific_cards'
-                          ? 'bg-[#1A365D] text-white border-[#D4AF37]'
+                          ? 'bg-[#1A365D] text-white border-[#163269]'
                           : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                       }`}
                     >
@@ -569,7 +569,7 @@ export const RecallCardsPanel: React.FC<RecallCardsPanelProps> = React.memo(
                   />
 
                   {/* Live Credit Calculation Strip + Execute Button */}
-                  <div className="rounded-xl bg-gradient-to-l from-red-950/90 to-[#1A365D] border-2 border-[#D4AF37] p-3 text-white flex items-center justify-between flex-wrap gap-2">
+                  <div className="rounded-xl bg-gradient-to-l from-red-950/90 to-[#1A365D] border-2 border-[#163269] p-3 text-white flex items-center justify-between flex-wrap gap-2">
                     <div className="space-y-0.5">
                       <p className="text-[11px] font-bold text-[#FDE68A]">
                         المحدد للسحب الآن: <strong>{formatCount(recallPreview.count)} كرت</strong> (بسعر {discountRate}%)
@@ -650,7 +650,7 @@ export const RecallCardsPanel: React.FC<RecallCardsPanelProps> = React.memo(
       {/* Confirmation Modal Before Executing Atomic Recall */}
       {confirmOpen && selectedUser && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#D4AF37] p-5 shadow-2xl space-y-3" dir="rtl">
+          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-5 shadow-2xl space-y-3" dir="rtl">
             <div className="flex items-center gap-2 text-red-700 dark:text-red-400">
               <AlertTriangle className="w-6 h-6 shrink-0" />
               <h3 className="text-base font-extrabold">تأكيد سحب الكروت وإعادتها للمخزون</h3>
@@ -688,7 +688,7 @@ export const RecallCardsPanel: React.FC<RecallCardsPanelProps> = React.memo(
                 type="button"
                 disabled={executing}
                 onClick={() => void handleExecuteRecall()}
-                className="min-h-[42px] rounded-xl bg-red-600 hover:bg-red-700 border-2 border-[#D4AF37] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 disabled:opacity-60"
+                className="min-h-[42px] rounded-xl bg-red-600 hover:bg-red-700 border-2 border-[#163269] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 disabled:opacity-60"
               >
                 {executing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
                 <span>{executing ? 'جاري السحب والمطابقة...' : 'تأكيد السحب الآن'}</span>
