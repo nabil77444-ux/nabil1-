@@ -23,11 +23,17 @@ const PROTECTED_LOCAL_KEYS = new Set<string>([
   'taibah_recent_direct_sales_v1',
   'taibah_saved_username',
   'taibah_saved_identifier',
+  'taibah_saved_identifier_v1',
   'taibah_theme',
+  'taibah_theme_v1',
   'taibah_dark_mode',
+  'taibah_hide_numbers_v1',
   'taibah_last_update_check_at',
+  'taibah_last_update_check_info_v1',
   'taibah_last_sync_at',
   'taibah_installed_ota_version',
+  'taibah_applied_ota_version_v1',
+  'taibah_applied_ota_build_number_v1',
   'taibah_ota_version',
   'taibah_biometric_enabled',
   'taibah_biometric_user',
@@ -48,8 +54,10 @@ const PROTECTED_PREFIXES = [
   'taibah_last_sync',
   'taibah_ota_',
   'taibah_installed_',
+  'taibah_applied_ota_',
   'taibah_theme',
   'taibah_dark',
+  'taibah_hide_numbers',
   'taibah_saved_',
   'firebase:',
   'CapacitorStorage.',
@@ -190,6 +198,46 @@ export async function runSafeStorageCleanup(manual = false): Promise<StorageClea
         }
       } catch {
         // ignore CacheStorage restrictions in WebView/iframe
+      }
+    }
+
+    // 4. Safe IndexedDB pass: remove ONLY explicitly temporary/legacy preview DBs
+    // (NEVER touch Firebase/Firestore persistence, taibah offline cards, auth vault, or invoices)
+    if (
+      typeof window !== 'undefined' &&
+      'indexedDB' in window &&
+      typeof window.indexedDB.databases === 'function'
+    ) {
+      try {
+        const dbs = await window.indexedDB.databases();
+        for (const dbInfo of dbs) {
+          const dbName = String(dbInfo?.name || '').trim();
+          if (!dbName) continue;
+          const lower = dbName.toLowerCase();
+          const isStrictlyProtectedDb =
+            lower.includes('firebase') ||
+            lower.includes('firestore') ||
+            lower.includes('offline') ||
+            lower.includes('cards') ||
+            lower.includes('vault') ||
+            lower.includes('auth') ||
+            lower.includes('invoice') ||
+            lower.includes('sync') ||
+            lower.includes('workbox');
+          if (isStrictlyProtectedDb) continue;
+
+          if (
+            lower.startsWith('taibah_tmp_') ||
+            lower.startsWith('taibah_temp_') ||
+            lower.startsWith('taibah_preview_') ||
+            lower.startsWith('taibah_export_tmp_')
+          ) {
+            window.indexedDB.deleteDatabase(dbName);
+            clearedBrowserCaches++;
+          }
+        }
+      } catch {
+        // Non-fatal on browsers without indexedDB.databases()
       }
     }
 

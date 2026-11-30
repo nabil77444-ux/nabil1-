@@ -135,14 +135,11 @@ interface IsolatedLoginFormProps {
   bioBusy: boolean;
   hasAnyBioEnabled: boolean;
   networkRetryError: string | null;
-  showAdminSetupBtn: boolean;
   onSubmitForm: (e: React.FormEvent) => void;
   onRetryLogin: () => void;
   onUnifiedBiometric: () => void;
-  onFirstTimeAdminSetup: () => void;
   onOpenReset: () => void;
   onOpenRegister: () => void;
-  onContactPicked: (phone: string) => void;
 }
 
 /**
@@ -160,14 +157,11 @@ const IsolatedLoginForm = React.memo(function IsolatedLoginForm({
   bioBusy,
   hasAnyBioEnabled,
   networkRetryError,
-  showAdminSetupBtn,
   onSubmitForm,
   onRetryLogin,
   onUnifiedBiometric,
-  onFirstTimeAdminSetup,
   onOpenReset,
   onOpenRegister,
-  onContactPicked,
 }: IsolatedLoginFormProps) {
   const [saveUsernameChecked, setSaveUsernameChecked] = useState(() => Boolean(initialSavedId));
   // Default to numbers-only keyboard (type="tel" + inputMode="numeric") since primary login is phone number;
@@ -262,7 +256,6 @@ const IsolatedLoginForm = React.memo(function IsolatedLoginForm({
             onSelect={(picked) => {
               if (picked.phone && identifierRef.current) {
                 identifierRef.current.value = normalizeDigits(picked.phone);
-                onContactPicked(picked.phone);
               }
             }}
           />
@@ -365,18 +358,6 @@ const IsolatedLoginForm = React.memo(function IsolatedLoginForm({
         <span>{bioBusy ? 'جاري التحقق الحيوي...' : 'الدخول بالبصمة / الوجه / رمز الجهاز'}</span>
       </button>
 
-      {showAdminSetupBtn && (
-        <button
-          type="button"
-          disabled={submitting}
-          onClick={onFirstTimeAdminSetup}
-          className="w-full min-h-[36px] rounded-xl border-2 border-dashed border-[#163269] bg-amber-50 dark:bg-amber-950/40 text-[11px] font-extrabold text-[#1A365D] dark:text-[#FDE68A] flex items-center justify-center gap-1.5"
-        >
-          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-          <span>أول دخول للمدير الأساسي؟ تفعيل حساب الإدارة الآن</span>
-        </button>
-      )}
-
       <div className="pt-1.5 border-t-2 border-slate-200 dark:border-slate-800 flex items-center justify-center text-[11.5px] font-extrabold">
         <button
           type="button"
@@ -427,9 +408,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
   const [submitting, setSubmitting] = useState(false);
   const [emailAuthDisabledError, setEmailAuthDisabledError] = useState(false);
   const [networkRetryError, setNetworkRetryError] = useState<string | null>(null);
-  const [showAdminSetupBtn, setShowAdminSetupBtn] = useState(() =>
-    isSuperAdminEmail(normalizeAuthIdentifier(initialSavedId.current).email)
-  );
 
   // Registration role toggle only (strictly NO discount percentage shown!)
   const [regRole, setRegRole] = useState<'client' | 'agent'>('client');
@@ -574,9 +552,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
     }, 20000);
 
     const { email: normalizedEmail, phone: normalizedPhone, isPhoneLogin } = normalizeAuthIdentifier(cleanId);
-    if (isSuperAdminEmail(normalizedEmail)) {
-      setShowAdminSetupBtn(true);
-    }
 
     try {
       try {
@@ -1114,63 +1089,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
     await executeLoginFlow(rawId, rawPwd);
   };
 
-  const handleFirstTimeAdminSetup = async () => {
-    const rawId = (identifierRef.current?.value || '').trim();
-    const rawPwd = passwordRef.current?.value || '';
-    const { email } = normalizeAuthIdentifier(rawId || SUPER_ADMIN_CONFIG.email);
-    if (!isSuperAdminEmail(email)) {
-      notifyWarning('خاص بالمدير الأساسي فقط', `أدخل ${SUPER_ADMIN_CONFIG.email} أو ${SUPER_ADMIN_CONFIG.phone}`);
-      return;
-    }
-    if (rawPwd.length < 6) {
-      notifyWarning('كلمة مرور قصيرة', 'أدخل كلمة مرور قوية من 6 أحرف على الأقل لحساب المدير.');
-      return;
-    }
-
-    setSubmitting(true);
-    setEmailAuthDisabledError(false);
-    try {
-      const existingCheck = await verifyLocalVaultPassword(email, rawPwd);
-      if (existingCheck.status === 'wrong_password') {
-        notifyError('كلمة المرور غير صحيحة', 'حساب المدير مفعّل مسبقاً على هذا الجهاز بكلمة مرور مختلفة.');
-        return;
-      }
-      if (existingCheck.status === 'matched' && existingCheck.account) {
-        const localProfile = vaultAccountToUserProfile(existingCheck.account);
-        clearManualSignOutForBiometric();
-        activateLocalSession(localProfile, { email: localProfile.email, password: rawPwd });
-        onUnlockSession(localProfile.uid, localProfile.email);
-        notifySuccess('مرحباً بالمدير العام — تم الدخول بنجاح ✅');
-        return;
-      }
-
-      const adminProfile = buildInstantSuperAdminProfile(email);
-      clearManualSignOutForBiometric();
-      saveAccountToLocalVaultSync(adminProfile, rawPwd, rawId || SUPER_ADMIN_CONFIG.phone);
-      rememberSessionCredentialInMemory(email, rawPwd);
-      void syncBiometricVaultOnPasswordLogin(
-        email,
-        rawPwd,
-        rawId || SUPER_ADMIN_CONFIG.phone,
-        SUPER_ADMIN_CONFIG.name
-      );
-      setBioStatus(getBiometricMethodStatus());
-
-      activateLocalSession(adminProfile, {
-        email,
-        password: rawPwd,
-        isFirstTimeAdminSetup: true,
-        isProvisionalAdmin: true,
-      });
-      onUnlockSession(adminProfile.uid, email);
-      notifySuccess('تم تفعيل حساب المدير العام على هذا الجهاز والدخول بنجاح ✅');
-    } catch {
-      notifyError('تعذر تفعيل حساب المدير', 'تأكد من كلمة المرور وحاول مجدداً.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const completeUnifiedBiometricSignIn = useCallback(
     async (
       displayName: string,
@@ -1353,9 +1271,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
   const handleUnifiedBioClick = useCallback(() => {
     void handleUnifiedBiometricLogin(false);
   }, [handleUnifiedBiometricLogin]);
-  const handleContactPicked = useCallback((phone: string) => {
-    setShowAdminSetupBtn(isSuperAdminEmail(normalizeAuthIdentifier(phone).email));
-  }, []);
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1557,7 +1472,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
     return (
       <div
         dir="rtl"
-        className="taibah-app-frame h-[100dvh] w-full overflow-hidden flex items-center justify-center bg-gradient-to-b from-[#0F172A] via-[#1A365D] to-[#0F172A] p-4 safe-top safe-bottom"
+        className="taibah-app-frame overflow-y-auto taibah-scroll flex items-center justify-center bg-gradient-to-b from-[#0F2147] via-[#12367A] to-[#0F2147] p-4"
       >
         <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-6 shadow-2xl text-center space-y-3">
           <div className="w-16 h-16 rounded-full mx-auto p-1 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shadow-lg">
@@ -1630,7 +1545,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
     return (
       <div
         dir="rtl"
-        className="taibah-app-frame h-[100dvh] w-full overflow-hidden flex items-center justify-center bg-gradient-to-b from-[#0F172A] via-[#1A365D] to-[#0F172A] p-4 safe-top safe-bottom"
+        className="taibah-app-frame overflow-y-auto taibah-scroll flex items-center justify-center bg-gradient-to-b from-[#0F2147] via-[#12367A] to-[#0F2147] p-4"
       >
         <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-6 shadow-2xl text-center">
           <div className="w-18 h-18 rounded-full mx-auto p-1 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shadow-lg">
@@ -1669,7 +1584,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
     return (
       <div
         dir="rtl"
-        className="taibah-app-frame h-[100dvh] w-full overflow-hidden flex items-center justify-center bg-gradient-to-b from-[#0F172A] via-[#1A365D] to-[#0F172A] p-4 safe-top safe-bottom"
+        className="taibah-app-frame overflow-y-auto taibah-scroll flex items-center justify-center bg-gradient-to-b from-[#0F2147] via-[#12367A] to-[#0F2147] p-4"
       >
         <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-5 shadow-2xl text-center">
           <div className="w-16 h-16 rounded-full mx-auto p-1 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shadow-lg">
@@ -1735,7 +1650,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
     return (
       <div
         dir="rtl"
-        className="taibah-app-frame h-[100dvh] w-full overflow-hidden flex items-center justify-center bg-gradient-to-b from-[#0F172A] via-[#1A365D] to-[#0F172A] p-4 safe-top safe-bottom"
+        className="taibah-app-frame overflow-y-auto taibah-scroll flex items-center justify-center bg-gradient-to-b from-[#0F2147] via-[#12367A] to-[#0F2147] p-4"
       >
         <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-5 shadow-2xl text-center">
           <div className="w-16 h-16 rounded-full mx-auto p-1 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shadow-lg">
@@ -1785,7 +1700,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
     return (
       <div
         dir="rtl"
-        className="taibah-app-frame h-[100dvh] w-full overflow-hidden flex items-center justify-center bg-gradient-to-b from-[#0F172A] via-[#1A365D] to-[#0F172A] p-4 safe-top safe-bottom"
+        className="taibah-app-frame overflow-y-auto taibah-scroll flex items-center justify-center bg-gradient-to-b from-[#0F2147] via-[#12367A] to-[#0F2147] p-4"
       >
         <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-5 shadow-2xl text-center">
           <div className="w-16 h-16 rounded-full mx-auto p-1 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shadow-lg">
@@ -1836,14 +1751,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
   return (
     <div
       dir="rtl"
-      className="taibah-app-frame min-h-[100dvh] w-full overflow-y-auto flex flex-col items-center justify-between bg-slate-100 dark:bg-[#0B1220] px-3.5 pt-[calc(env(safe-area-inset-top,0px)+10px)] pb-[calc(env(safe-area-inset-bottom,0px)+14px)] relative"
+      className="taibah-app-frame flex flex-col items-center justify-between bg-slate-100 dark:bg-[#0B1220] overflow-y-auto taibah-scroll px-3.5 py-4 relative"
     >
-      {/* Theme Toggle floating corner */}
+      {/* Theme Toggle floating inside frame */}
       <button
         type="button"
         onClick={onToggleTheme}
         aria-label={isDark ? 'التبديل للوضع النهاري' : 'التبديل للوضع الليلي'}
-        className="fixed top-[calc(env(safe-area-inset-top,0px)+12px)] left-3.5 z-20 w-9 h-9 rounded-full bg-white dark:bg-slate-800 border-2 border-[#163269] text-[#1A365D] dark:text-[#FDE68A] shadow-sm flex items-center justify-center"
+        className="absolute top-3 left-3 z-20 w-9 h-9 rounded-full bg-white dark:bg-slate-800 border-2 border-[#1E3A8A] dark:border-blue-400/60 text-[#12367A] dark:text-[#FDE68A] shadow-sm flex items-center justify-center"
       >
         {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
       </button>
@@ -1943,14 +1858,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
               bioBusy={bioBusy}
               hasAnyBioEnabled={bioStatus.hasAnyEnabled}
               networkRetryError={networkRetryError}
-              showAdminSetupBtn={showAdminSetupBtn}
               onSubmitForm={handleLogin}
               onRetryLogin={handleRetryLogin}
               onUnifiedBiometric={handleUnifiedBioClick}
-              onFirstTimeAdminSetup={handleFirstTimeAdminSetup}
               onOpenReset={handleOpenReset}
               onOpenRegister={handleOpenRegister}
-              onContactPicked={handleContactPicked}
             />
           )}
 

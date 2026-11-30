@@ -3,18 +3,26 @@ import {
   AlertTriangle,
   BarChart3,
   Bell,
+  Boxes,
   Eye,
   EyeOff,
   Home,
   LogOut,
   Menu,
   Moon,
+  Package,
+  PlusCircle,
+  ReceiptText,
   RefreshCw,
+  RotateCcw,
   Send,
   Settings,
   Share2,
   ShoppingBag,
   Sun,
+  UserCheck,
+  Users,
+  Wifi,
   X,
   Zap,
 } from 'lucide-react';
@@ -40,123 +48,38 @@ interface HomeScreenProps {
   hasDeferredUpdate?: boolean;
 }
 
-/**
- * Custom crisp colored 3D Royal SVG Icons (24px–26px inside soft colored containers)
- */
-const TileIconArtwork: React.FC<{ route: AppRoute }> = React.memo(({ route }) => {
+const TileIconGlyph: React.FC<{ route: AppRoute }> = React.memo(({ route }) => {
+  const cls = 'w-5 h-5 text-white shrink-0';
   switch (route) {
-    case 'direct_sale': // سلة تسوق زرقاء بموجات WiFi
-      return (
-        <svg viewBox="0 0 48 48" className="w-6 h-6 sm:w-[26px] sm:h-[26px] shrink-0 drop-shadow-xs" aria-hidden="true">
-          <path d="M18 11a10 10 0 0 1 12 0" fill="none" stroke="#D4AF37" strokeWidth="2.8" strokeLinecap="round" />
-          <path d="M21 15a6 6 0 0 1 6 0" fill="none" stroke="#2563EB" strokeWidth="2.6" strokeLinecap="round" />
-          <circle cx="24" cy="18.2" r="1.8" fill="#1A365D" />
-          <path d="M8 19h5l3.5 15h18l3-10H16" fill="#2563EB" fillOpacity="0.18" stroke="#1A365D" strokeWidth="2.6" strokeLinejoin="round" strokeLinecap="round" />
-          <circle cx="19" cy="39" r="3" fill="#1A365D" stroke="#D4AF37" strokeWidth="1.5" />
-          <circle cx="33" cy="39" r="3" fill="#1A365D" stroke="#D4AF37" strokeWidth="1.5" />
-        </svg>
-      );
-    case 'stock_count': // صناديق مخزون ملكية واضحة وبارزة للوكلاء والعملاء
-      return (
-        <svg viewBox="0 0 48 48" className="w-6 h-6 sm:w-[26px] sm:h-[26px] shrink-0 drop-shadow-xs" aria-hidden="true">
-          <path d="M24 6l16 7.5v21L24 42 8 34.5v-21L24 6z" fill="#DBEAFE" stroke="#1A365D" strokeWidth="2.4" strokeLinejoin="round" />
-          <path d="M24 6l16 7.5L24 21 8 13.5 24 6z" fill="#2563EB" fillOpacity="0.85" stroke="#1A365D" strokeWidth="2.2" strokeLinejoin="round" />
-          <path d="M24 21v21" stroke="#1A365D" strokeWidth="2.4" strokeLinecap="round" />
-          <path d="M16 9.8l16 7.5" stroke="#FDE68A" strokeWidth="2.8" strokeLinecap="round" />
-          <circle cx="35" cy="33" r="7" fill="#10B981" stroke="#FFFFFF" strokeWidth="2" />
-          <path d="M32 33l2 2.2 4-4.2" fill="none" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case 'electronic_cards': // بطاقات زرقاء وذهبية بأيقونة WiFi
-      return (
-        <svg viewBox="0 0 48 48" className="w-6 h-6 sm:w-[26px] sm:h-[26px] shrink-0 drop-shadow-xs" aria-hidden="true">
-          <rect x="6" y="14" width="28" height="20" rx="4" fill="#D4AF37" stroke="#92400E" strokeWidth="1.6" />
-          <rect x="13" y="18" width="29" height="20" rx="4" fill="#1A365D" stroke="#D4AF37" strokeWidth="2" />
-          <rect x="17" y="23" width="8" height="5" rx="1" fill="#FDE68A" />
-          <path d="M29 26a5 5 0 0 1 7 0" fill="none" stroke="#FDE68A" strokeWidth="2" strokeLinecap="round" />
-          <path d="M31 29a2.5 2.5 0 0 1 3 0" fill="none" stroke="#38BDF8" strokeWidth="2" strokeLinecap="round" />
-          <circle cx="32.5" cy="32" r="1.3" fill="#FDE68A" />
-        </svg>
-      );
-    case 'invoices': // ورقة فاتورة زرقاء بعلامة $ ذهبية
-      return (
-        <svg viewBox="0 0 48 48" className="w-6 h-6 sm:w-[26px] sm:h-[26px] shrink-0 drop-shadow-xs" aria-hidden="true">
-          <path d="M11 7h22l6 6v28l-4-2.5L31 41l-4-2.5L23 41l-4-2.5L15 41l-4-2.5V7z" fill="#EFF6FF" stroke="#1E40AF" strokeWidth="2.4" strokeLinejoin="round" />
-          <path d="M33 7v6h6" fill="#BFDBFE" stroke="#1E40AF" strokeWidth="2" strokeLinejoin="round" />
-          <line x1="16" y1="18" x2="26" y2="18" stroke="#2563EB" strokeWidth="2.4" strokeLinecap="round" />
-          <line x1="16" y1="24" x2="24" y2="24" stroke="#60A5FA" strokeWidth="2.2" strokeLinecap="round" />
-          <circle cx="31" cy="29" r="7.5" fill="#D4AF37" stroke="#1A365D" strokeWidth="1.8" />
-          <text x="31" y="33" textAnchor="middle" fontSize="11" fontWeight="900" fill="#0F172A">$</text>
-        </svg>
-      );
-    case 'customers': // 3 أشخاص أزرق وذهبي
-      return (
-        <svg viewBox="0 0 48 48" className="w-6 h-6 sm:w-[26px] sm:h-[26px] shrink-0 drop-shadow-xs" aria-hidden="true">
-          <circle cx="13" cy="18" r="4.5" fill="#D4AF37" />
-          <path d="M6 34c0-4 3-7 7-7s7 3 7 7" fill="#D4AF37" opacity="0.9" />
-          <circle cx="35" cy="18" r="4.5" fill="#D4AF37" />
-          <path d="M28 34c0-4 3-7 7-7s7 3 7 7" fill="#D4AF37" opacity="0.9" />
-          <circle cx="24" cy="15" r="5.5" fill="#1A365D" stroke="#FDE68A" strokeWidth="1.5" />
-          <path d="M14 37c0-5.5 4.5-9.5 10-9.5S34 31.5 34 37" fill="#1E40AF" stroke="#D4AF37" strokeWidth="1.8" />
-        </svg>
-      );
-    case 'packages': // صندوق هدية أزرق بشريط ذهبي
-      return (
-        <svg viewBox="0 0 48 48" className="w-6 h-6 sm:w-[26px] sm:h-[26px] shrink-0 drop-shadow-xs" aria-hidden="true">
-          <rect x="9" y="20" width="30" height="20" rx="3" fill="#1E40AF" stroke="#1A365D" strokeWidth="2" />
-          <rect x="7" y="14" width="34" height="7" rx="2.5" fill="#2563EB" stroke="#1A365D" strokeWidth="1.8" />
-          <rect x="21.5" y="14" width="5" height="26" fill="#D4AF37" />
-          <path d="M24 14c-4-7-11-5-10-1s6 2 10 1zm0 0c4-7 11-5 10-1s-6 2-10 1z" fill="#F59E0B" stroke="#92400E" strokeWidth="1.4" />
-        </svg>
-      );
-    case 'topup_requests': // دائرة خضراء بعلامة + بيضاء
-      return (
-        <svg viewBox="0 0 48 48" className="w-6 h-6 sm:w-[26px] sm:h-[26px] shrink-0 drop-shadow-xs" aria-hidden="true">
-          <circle cx="24" cy="24" r="17" fill="#10B981" stroke="#065F46" strokeWidth="2.2" />
-          <circle cx="24" cy="24" r="14" fill="none" stroke="#A7F3D0" strokeWidth="1.2" opacity="0.6" />
-          <path d="M24 14v20M14 24h20" stroke="#FFFFFF" strokeWidth="4.2" strokeLinecap="round" />
-        </svg>
-      );
-    case 'agents_management': // شخص مدير وشارة زرقاء
-      return (
-        <svg viewBox="0 0 48 48" className="w-6 h-6 sm:w-[26px] sm:h-[26px] shrink-0 drop-shadow-xs" aria-hidden="true">
-          <circle cx="21" cy="15" r="6.5" fill="#1A365D" stroke="#D4AF37" strokeWidth="1.8" />
-          <path d="M9 38c0-6.5 5.2-11 12-11s12 4.5 12 11" fill="#1E40AF" stroke="#1A365D" strokeWidth="2" />
-          <polygon points="21,27 18.5,33 21,36 23.5,33" fill="#D4AF37" />
-          <circle cx="35" cy="31" r="7.5" fill="#2563EB" stroke="#FDE68A" strokeWidth="2" />
-          <path d="M32 31l2 2.2 4.2-4.4" fill="none" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case 'recall_cards': // بطاقة بسهم استرداد أحمر وذهبي لسحب الكروت غير المباعة
-      return (
-        <svg viewBox="0 0 48 48" className="w-6 h-6 sm:w-[26px] sm:h-[26px] shrink-0 drop-shadow-xs" aria-hidden="true">
-          <rect x="8" y="13" width="30" height="21" rx="4" fill="#FEE2E2" stroke="#1A365D" strokeWidth="2.2" />
-          <rect x="8" y="18" width="30" height="5" fill="#1A365D" />
-          <rect x="13" y="26" width="10" height="3.5" rx="1.2" fill="#D4AF37" />
-          <circle cx="34" cy="31" r="9" fill="#DC2626" stroke="#FDE68A" strokeWidth="2" />
-          <path d="M30.5 29.5A4.6 4.6 0 1 1 31 34" fill="none" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" />
-          <path d="M29.2 26.5v3.6h3.6" fill="none" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    default: // التقارير — أعمدة زرقاء وسهم صاعد برتقالي
-      return (
-        <svg viewBox="0 0 48 48" className="w-6 h-6 sm:w-[26px] sm:h-[26px] shrink-0 drop-shadow-xs" aria-hidden="true">
-          <rect x="8" y="28" width="7" height="12" rx="1.8" fill="#60A5FA" stroke="#1E40AF" strokeWidth="1.5" />
-          <rect x="19" y="21" width="7" height="19" rx="1.8" fill="#2563EB" stroke="#1A365D" strokeWidth="1.5" />
-          <rect x="30" y="15" width="7" height="25" rx="1.8" fill="#1A365D" stroke="#D4AF37" strokeWidth="1.5" />
-          <path d="M8 22l11-8 7 4 12-10" fill="none" stroke="#F97316" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M32 8h6v6" fill="none" stroke="#F97316" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
+    case 'direct_sale':
+      return <Zap className={cls} strokeWidth={2.3} />;
+    case 'stock_count':
+      return <Boxes className={cls} strokeWidth={2.2} />;
+    case 'electronic_cards':
+      return <Wifi className={cls} strokeWidth={2.3} />;
+    case 'invoices':
+      return <ReceiptText className={cls} strokeWidth={2.2} />;
+    case 'customers':
+      return <Users className={cls} strokeWidth={2.2} />;
+    case 'packages':
+      return <Package className={cls} strokeWidth={2.2} />;
+    case 'topup_requests':
+      return <PlusCircle className={cls} strokeWidth={2.3} />;
+    case 'agents_management':
+      return <UserCheck className={cls} strokeWidth={2.2} />;
+    case 'recall_cards':
+      return <RotateCcw className={cls} strokeWidth={2.3} />;
+    default:
+      return <BarChart3 className={cls} strokeWidth={2.3} />;
   }
 });
-TileIconArtwork.displayName = 'TileIconArtwork';
+TileIconGlyph.displayName = 'TileIconGlyph';
 
 interface GridTileItem {
   number: number;
   route: AppRoute;
   title: string;
-  iconBg: string;
+  gradientClass: string;
   badgeCount?: number;
   badgeVariant?: 'red' | 'emerald';
   visible: boolean;
@@ -238,13 +161,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
       {
         route: 'direct_sale',
         title: 'البيع المباشر',
-        iconBg: 'bg-blue-50 dark:bg-blue-950/50 border-blue-200 dark:border-blue-800/70',
+        gradientClass: 'bg-gradient-to-br from-[#1D4ED8] to-[#0EA5E9]',
         visible: true,
       },
       {
         route: 'stock_count',
         title: 'عدد المخزون',
-        iconBg: 'bg-sky-50 dark:bg-sky-950/50 border-sky-200 dark:border-sky-800/70',
+        gradientClass: 'bg-gradient-to-br from-[#1E40AF] to-[#0284C7]',
         badgeCount: personalGrandStockTotal,
         badgeVariant: personalGrandStockTotal === 0 ? 'red' : 'emerald',
         visible: !isAdminUser,
@@ -252,7 +175,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
       {
         route: 'electronic_cards',
         title: 'الكروت الإلكترونية',
-        iconBg: 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-200 dark:border-indigo-800/70',
+        gradientClass: 'bg-gradient-to-br from-[#0F2147] to-[#2563EB]',
         badgeCount: totalAvailableCards,
         badgeVariant: totalAvailableCards === 0 ? 'red' : 'emerald',
         visible: canManageWholesale,
@@ -260,25 +183,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
       {
         route: 'invoices',
         title: 'الفواتير',
-        iconBg: 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60',
+        gradientClass: 'bg-gradient-to-br from-[#047857] to-[#10B981]',
         visible: true,
       },
       {
         route: 'customers',
         title: 'العملاء',
-        iconBg: 'bg-teal-50 dark:bg-teal-950/50 border-teal-200 dark:border-teal-800/70',
+        gradientClass: 'bg-gradient-to-br from-[#0369A1] to-[#38BDF8]',
         visible: true,
       },
       {
         route: 'packages',
         title: 'الباقات',
-        iconBg: 'bg-violet-50 dark:bg-violet-950/50 border-violet-200 dark:border-violet-800/70',
+        gradientClass: 'bg-gradient-to-br from-[#5B21B6] to-[#8B5CF6]',
         visible: isAdminUser,
       },
       {
         route: 'topup_requests',
         title: 'طلبات التغذية',
-        iconBg: 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70',
+        gradientClass: 'bg-gradient-to-br from-[#059669] to-[#34D399]',
         badgeCount: pendingTopups.length > 0 ? pendingTopups.length : undefined,
         badgeVariant: 'red',
         visible: true,
@@ -286,7 +209,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
       {
         route: 'agents_management',
         title: 'الوكلاء والعملاء',
-        iconBg: 'bg-cyan-50 dark:bg-cyan-950/50 border-cyan-200 dark:border-cyan-800/70',
+        gradientClass: 'bg-gradient-to-br from-[#312E81] to-[#4F46E5]',
         badgeCount: agentsBadgeTotal > 0 ? agentsBadgeTotal : undefined,
         badgeVariant: 'red',
         visible: canManageWholesale,
@@ -294,13 +217,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
       {
         route: 'recall_cards',
         title: 'سحب الكروت',
-        iconBg: 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800/70',
+        gradientClass: 'bg-gradient-to-br from-[#9F1239] to-[#E11D48]',
         visible: canManageWholesale,
       },
       {
         route: 'reports',
         title: 'التقارير',
-        iconBg: 'bg-orange-50 dark:bg-orange-950/40 border-orange-200 dark:border-orange-800/70',
+        gradientClass: 'bg-gradient-to-br from-[#0F766E] to-[#14B8A6]',
         visible: true,
       },
     ];
@@ -325,22 +248,38 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
     }
   };
 
+  const bottomNavItems = useMemo(
+    () => [
+      { route: 'home' as AppRoute, label: 'الرئيسية', icon: Home, badge: 0 },
+      { route: 'direct_sale' as AppRoute, label: 'البيع المباشر', icon: Zap, badge: 0 },
+      { route: 'sales_list' as AppRoute, label: 'المبيعات', icon: ShoppingBag, badge: 0 },
+      {
+        route: 'topup_requests' as AppRoute,
+        label: 'التغذية',
+        icon: Send,
+        badge: pendingTopups.length,
+      },
+      { route: 'reports' as AppRoute, label: 'التقارير', icon: BarChart3, badge: 0 },
+    ],
+    [pendingTopups.length]
+  );
+
   return (
     <div
       dir="rtl"
-      className="taibah-app-frame h-[100dvh] w-full overflow-hidden flex flex-col bg-slate-100 dark:bg-[#0B1220] text-slate-900 dark:text-slate-100 select-none"
+      className="taibah-app-frame flex flex-col bg-slate-100 dark:bg-[#0B1220] text-slate-900 dark:text-slate-100 select-none"
     >
-      {/* 1. TOP ROYAL HEADER with Safe Area Top Inset */}
-      <header className="royal-header-3d safe-top shrink-0 px-3 z-20 border-b-2 border-[#2563EB]/70">
-        <div className="py-1.5 flex items-center justify-between gap-2">
-          {/* Right (RTL): Uncropped Circular Official Logo with Royal Blue Border */}
+      {/* 1. MODERN BRIGHT ROYAL BLUE HEADER inside the top edge of the 4-sided frame */}
+      <header className="royal-header-3d shrink-0 px-3 z-20 border-b border-blue-300/35">
+        <div className="py-2 flex items-center justify-between gap-2">
+          {/* Right (RTL): Uncropped Circular Official Logo */}
           <button
             type="button"
             onClick={() => onNavigate('home')}
             className="flex items-center shrink-0 focus-visible:outline-none"
             aria-label="الشاشة الرئيسية"
           >
-            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full p-0.5 bg-gradient-to-tr from-[#0F2147] via-[#60A5FA] to-[#1D4ED8] shadow-lg shrink-0">
+            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full p-0.5 bg-gradient-to-tr from-[#0F2147] via-[#93C5FD] to-[#2563EB] shadow-md shrink-0">
               <div className="w-full h-full rounded-full bg-[#061124] flex items-center justify-center overflow-hidden p-0.5">
                 <img
                   src={TAIBAH_ASSETS.logo}
@@ -357,7 +296,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
             <h1 className="text-[15px] sm:text-lg font-extrabold text-white truncate leading-tight">
               كروت طيبة نت
             </h1>
-            <p className="text-[11px] sm:text-xs font-bold text-blue-200 truncate">
+            <p className="text-[11px] sm:text-xs font-bold text-blue-100 truncate">
               — شبكة طيبة نت - {SUPER_ADMIN_CONFIG.name} —
             </p>
           </div>
@@ -368,13 +307,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
               type="button"
               onClick={() => onNavigate('settings')}
               aria-label="الإعدادات"
-              className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gradient-to-b from-white/20 to-white/10 hover:from-white/30 hover:to-white/15 border-[1.5px] border-blue-300/75 text-blue-100 flex items-center justify-center active:scale-95 transition-transform shrink-0 shadow-md"
+              className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/15 hover:bg-white/25 border border-blue-200/65 text-white flex items-center justify-center active:scale-95 transition-transform shrink-0 shadow-xs"
             >
               <Settings className="w-4 h-4 sm:w-5 sm:h-5" />
               {hasDeferredUpdate && (
                 <span
                   aria-label="تحديث متوفر"
-                  className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-red-500 border-2 border-[#0F172A] animate-pulse shadow"
+                  className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-red-500 border-2 border-[#12367A]"
                 />
               )}
             </button>
@@ -382,14 +321,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
         </div>
       </header>
 
-      {/* 2. BEAUTIFIED QUICK UTILITY TOOLBAR */}
-      <div className="shrink-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-2.5 py-1.5 flex items-center justify-between gap-1 shadow-sm">
+      {/* 2. CLEAN QUICK UTILITY TOOLBAR */}
+      <div className="shrink-0 bg-white dark:bg-slate-900 border-b border-slate-200/90 dark:border-slate-800 px-2.5 py-1.5 flex items-center justify-between gap-1">
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={onOpenSidebar}
             aria-label="القائمة الجانبية"
-            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-[#0F2147] to-[#1D4ED8] border border-blue-400/60 text-white flex items-center justify-center shadow-sm active:scale-95 transition-transform"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-[#12367A] to-[#1D4ED8] text-white flex items-center justify-center shadow-xs active:scale-95 transition-transform"
           >
             <Menu className="w-4 h-4" />
           </button>
@@ -398,17 +337,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
             type="button"
             onClick={() => onNavigate('notifications')}
             aria-label="جرس الإشعارات"
-            className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-blue-50 to-blue-100 dark:from-blue-950/60 dark:to-blue-900/40 border border-blue-400/70 text-[#0F2147] dark:text-blue-200 flex items-center justify-center shadow-sm active:scale-95 transition-transform"
+            className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-300/75 dark:border-blue-700/70 text-[#12367A] dark:text-blue-200 flex items-center justify-center active:scale-95 transition-transform"
           >
             <Bell className="w-4 h-4" />
             {unreadNotificationsCount > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[#DC2626] text-white text-[10px] font-extrabold flex items-center justify-center shadow tabular-nums">
+              <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[#DC2626] text-white text-[10px] font-extrabold flex items-center justify-center shadow-xs tabular-nums">
                 {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
               </span>
             )}
           </button>
 
-          {/* Quiet, calm Zero-Touch Auto-Sync Status Indicator (no manual sync prompts) */}
+          {/* Calm Zero-Touch Auto-Sync Status Indicator */}
           {(() => {
             const offlineNow = !isOnline || autoSyncStatus.state === 'offline_saved';
             const savingNow =
@@ -419,14 +358,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
               <div
                 role="status"
                 aria-live="polite"
-                className={`h-8 sm:h-9 px-2.5 rounded-xl border text-[11px] font-extrabold flex items-center gap-1.5 shadow-sm transition-colors whitespace-nowrap select-none ${
+                className={`h-8 sm:h-9 px-2.5 rounded-xl border text-[11px] font-extrabold flex items-center gap-1.5 transition-colors whitespace-nowrap select-none ${
                   offlineNow
-                    ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-500/70 text-amber-800 dark:text-amber-200'
+                    ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-400 text-amber-800 dark:text-amber-200'
                     : savingNow
-                      ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-400/70 text-blue-800 dark:text-blue-200'
+                      ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-400 text-blue-800 dark:text-blue-200'
                       : liveSynced
-                        ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500/60 text-emerald-700 dark:text-emerald-300'
-                        : 'bg-slate-50 dark:bg-slate-800/70 border-slate-300/70 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-400/80 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-slate-50 dark:bg-slate-800/70 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200'
                 }`}
               >
                 {savingNow ? (
@@ -434,20 +373,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                 ) : offlineNow ? (
                   <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
                 ) : (
-                  <span className="relative flex h-2.5 w-2.5 shrink-0">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
-                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
-                  </span>
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
                 )}
                 <span className="tabular-nums">
                   {offlineNow
                     ? pendingOfflineSyncCount > 0
-                      ? `وضع أوفلاين • محفوظ تلقائياً (${pendingOfflineSyncCount})`
-                      : 'وضع أوفلاين • محفوظ تلقائياً'
+                      ? `أوفلاين • محفوظ (${pendingOfflineSyncCount})`
+                      : 'أوفلاين • محفوظ'
                     : savingNow
                       ? pendingOfflineSyncCount > 0
-                        ? `جاري الحفظ تلقائياً (${pendingOfflineSyncCount})...`
-                        : 'جاري الحفظ تلقائياً...'
+                        ? `جاري المزامنة (${pendingOfflineSyncCount})...`
+                        : 'جاري المزامنة...'
                       : 'متصل'}
                 </span>
               </div>
@@ -461,7 +397,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
             onClick={onToggleHideNumbers}
             title={hideNumbers ? 'إظهار الأرقام' : 'إخفاء الأرقام'}
             aria-label={hideNumbers ? 'إظهار الأرقام' : 'إخفاء الأرقام'}
-            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-300/70 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 flex items-center justify-center shadow-sm active:scale-95 transition-transform"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 flex items-center justify-center active:scale-95 transition-transform"
           >
             {hideNumbers ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
           </button>
@@ -471,7 +407,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
             onClick={onToggleTheme}
             title={isDark ? 'الوضع النهاري' : 'الوضع الليلي'}
             aria-label={isDark ? 'الوضع النهاري' : 'الوضع الليلي'}
-            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-blue-50 dark:bg-slate-800 border border-blue-300/80 dark:border-blue-500/50 text-[#0F2147] dark:text-blue-200 flex items-center justify-center shadow-sm active:scale-95 transition-transform"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-blue-50 dark:bg-slate-800 border border-blue-200 dark:border-blue-500/50 text-[#12367A] dark:text-blue-200 flex items-center justify-center active:scale-95 transition-transform"
           >
             {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
@@ -481,7 +417,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
             onClick={handleShareApp}
             title="مشاركة التطبيق"
             aria-label="مشاركة التطبيق"
-            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-300/80 dark:border-blue-700 text-blue-700 dark:text-blue-300 flex items-center justify-center shadow-sm active:scale-95 transition-transform"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-700 text-blue-700 dark:text-blue-300 flex items-center justify-center active:scale-95 transition-transform"
           >
             <Share2 className="w-4 h-4" />
           </button>
@@ -491,185 +427,175 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
             onClick={signOutUser}
             title="تسجيل الخروج"
             aria-label="تسجيل الخروج"
-            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-300/80 dark:border-red-900/60 text-red-600 dark:text-red-400 flex items-center justify-center shadow-sm active:scale-95 transition-transform"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 flex items-center justify-center active:scale-95 transition-transform"
           >
             <LogOut className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      {/* MAIN CONTENT BODY — Strictly 100% Viewport Fitted with Balanced 4-Sided Margins (ZERO SCROLL!) */}
-      <main className="flex-1 min-h-0 flex flex-col w-full max-w-5xl mx-auto px-3 pt-2 pb-2 gap-1.5 overflow-hidden safe-x">
-        {/* 3. CONFIGURABLE HERO SLIDER (Compact proportioned height to keep 100% zero scroll with vertical tiles) */}
-        {sliderEnabled && (
-          <section
-            aria-label="معرض راوتر MikroTik وشبكة طيبة نت"
-            className="relative shrink-0 h-[14vh] min-h-[82px] max-h-[136px] sm:h-[16.5vh] rounded-2xl overflow-hidden border-[1.5px] border-[#163269] dark:border-blue-500/45 shadow-lg bg-[#0F2147]"
-          >
-            {slides.map((slide, idx) => (
-              <div
-                key={slide.id || idx}
-                className={`absolute inset-0 transition-opacity duration-500 ${
-                  idx === slideIndex ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'
-                }`}
-              >
-                <img
-                  src={slide.image || TAIBAH_ASSETS.slideMikrotik}
-                  alt={slide.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-                <div className="absolute inset-0 bg-gradient-to-l from-[#0F2147]/90 via-[#0F2147]/45 to-transparent" />
-                <div className="absolute inset-y-0 right-0 flex flex-col justify-center pr-3.5 pl-12 max-w-[85%]">
-                  <h2 className="text-sm sm:text-lg font-extrabold text-white leading-snug drop-shadow">
-                    {slide.title}
-                  </h2>
-                  <p className="text-[11px] sm:text-xs font-semibold text-blue-200 mt-0.5 line-clamp-1">
-                    {slide.subtitle}
-                  </p>
+      {/* MAIN SCROLLABLE CONTENT BODY inside the 4-sided enclosed frame */}
+      <main className="flex-1 min-h-0 overflow-y-auto taibah-scroll w-full">
+        <div className="w-full max-w-5xl mx-auto px-2.5 pt-2.5 pb-3 flex flex-col gap-2">
+          {/* 3. ENLARGED PROMOTIONAL HERO SLIDER (h-48 sm:h-52, min-h-[195px]) */}
+          {sliderEnabled && (
+            <section
+              aria-label="معرض راوتر MikroTik وشبكة طيبة نت"
+              className="relative shrink-0 h-48 sm:h-52 min-h-[195px] rounded-2xl overflow-hidden border-[1.5px] border-[#1E3A8A]/85 dark:border-blue-500/50 shadow-md bg-[#0F2147]"
+            >
+              {slides.map((slide, idx) => (
+                <div
+                  key={slide.id || idx}
+                  className={`absolute inset-0 transition-opacity duration-500 ${
+                    idx === slideIndex ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'
+                  }`}
+                >
+                  <img
+                    src={slide.image || TAIBAH_ASSETS.slideMikrotik}
+                    alt={slide.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                  {/* Soft dark bottom-only scrim for crisp text & indicator legibility */}
+                  <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-[#0B162E]/92 via-[#0B162E]/45 to-transparent" />
+                  <div className="absolute inset-x-0 bottom-0 flex flex-col justify-end px-3.5 pb-3 pt-6">
+                    <h2 className="text-sm sm:text-base font-extrabold text-white leading-snug drop-shadow-xs">
+                      {slide.title}
+                    </h2>
+                    <p className="text-[11px] sm:text-xs font-semibold text-blue-100 mt-0.5 line-clamp-1 pl-14">
+                      {slide.subtitle}
+                    </p>
+                  </div>
+                </div>
+              ))}
+
+              {slides.length > 1 && (
+                <div className="absolute bottom-3 left-3 z-20 flex items-center gap-1.5">
+                  {slides.map((s, idx) => (
+                    <button
+                      key={s.id || idx}
+                      type="button"
+                      onClick={() => setSlideIndex(idx)}
+                      aria-label={`الشريحة ${idx + 1}`}
+                      className={`h-2 rounded-full transition-all ${
+                        idx === slideIndex ? 'w-5 bg-[#60A5FA]' : 'w-2 bg-white/55 hover:bg-white/85'
+                      }`}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* 4. ROYAL-NAVY NEWS TICKER + STOCK STATUS BAR */}
+          <section className="shrink-0 flex flex-col gap-1.5">
+            {tickerEnabled && (
+              <div className="h-7 rounded-xl bg-[#0F2147] dark:bg-slate-900 border border-[#1D4ED8]/75 flex items-center overflow-hidden">
+                <span className="shrink-0 h-full px-2.5 bg-gradient-to-b from-[#2563EB] to-[#1D4ED8] text-white text-[10.5px] font-extrabold flex items-center gap-1">
+                  <Bell className="w-3 h-3" />
+                  أخبار
+                </span>
+                <div className="flex-1 overflow-hidden px-2">
+                  <div
+                    className="animate-marquee-rtl text-[11.5px] font-bold text-white"
+                    style={{ ['--marquee-duration' as string]: `${tickerDurationSec}s` }}
+                  >
+                    {appSettings.newsTicker}
+                  </div>
                 </div>
               </div>
-            ))}
+            )}
 
-            {slides.length > 1 && (
-              <div className="absolute bottom-2 left-3 z-20 flex items-center gap-1.5">
-                {slides.map((s, idx) => (
+            {!warningDismissed && (
+              <div
+                className={`min-h-[30px] rounded-xl pr-2.5 pl-1 border flex items-center justify-between gap-1 text-[11.5px] font-bold transition-colors ${
+                  role === 'super_admin' && pendingTopups.length > 0
+                    ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-400 text-amber-900 dark:text-amber-200'
+                    : isLowStock || Boolean(lowestPackage)
+                      ? 'bg-red-50 dark:bg-red-950/50 border-red-400/80 text-red-700 dark:text-red-300'
+                      : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-400/75 text-emerald-800 dark:text-emerald-300'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (role === 'super_admin' && pendingTopups.length > 0) {
+                      onNavigate('topup_requests');
+                    } else if (role !== 'super_admin' && lowestPackage) {
+                      openTopupForPackage(lowestPackage.id);
+                    } else {
+                      onNavigate(role === 'super_admin' ? 'packages' : 'stock_count');
+                    }
+                  }}
+                  className="flex-1 min-w-0 flex items-center gap-1.5 text-right truncate"
+                >
+                  {role === 'super_admin' && pendingTopups.length > 0 ? (
+                    <Bell className="w-3.5 h-3.5 shrink-0 text-red-600 dark:text-amber-300" />
+                  ) : (
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span className="truncate tabular-nums">
+                    {role === 'super_admin'
+                      ? pendingTopups.length > 0
+                        ? `طلبات تغذية جديدة بانتظار التنفيذ (${pendingTopups.length}) — اضغط للعرض`
+                        : isLowStock
+                          ? `تحذير المخزن: المتبقي (${formatCount(totalAvailableCards, hideNumbers)} كرت)`
+                          : `حالة المخزن: المتبقي (${formatCount(totalAvailableCards, hideNumbers)} كرت)`
+                      : lowestPackage
+                        ? `تنبيه نقص باقة ${lowestPackage.price} (${formatCount(lowestPackage.availableCount, hideNumbers)} كرت) — اضغط لطلب تغذية`
+                        : isLowStock
+                          ? `مخزون حسابك منخفض: المتبقي (${formatCount(totalAvailableCards, hideNumbers)} كرت)`
+                          : pendingTopups.length > 0
+                            ? `رصيدك (${formatCount(totalAvailableCards, hideNumbers)} كرت) • لديك ${pendingTopups.length} طلب تغذية معلق`
+                            : `رصيد الكروت المتاحة بحسابك: (${formatCount(totalAvailableCards, hideNumbers)} كرت)`}
+                  </span>
+                </button>
+                {role !== 'super_admin' && lowestPackage && (
                   <button
-                    key={s.id || idx}
                     type="button"
-                    onClick={() => setSlideIndex(idx)}
-                    aria-label={`الشريحة ${idx + 1}`}
-                    className={`h-2 rounded-full transition-all ${
-                      idx === slideIndex ? 'w-5 bg-[#2563EB]' : 'w-2 bg-white/50 hover:bg-white/80'
-                    }`}
-                  />
-                ))}
+                    onClick={() => openTopupForPackage(lowestPackage.id)}
+                    className="shrink-0 px-2 py-0.5 rounded-lg bg-[#12367A] text-white text-[10.5px] font-extrabold whitespace-nowrap"
+                  >
+                    اطلب تغذية
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setWarningDismissed(true)}
+                  aria-label="إغلاق شريط التنبيه"
+                  className="w-6 h-6 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 flex items-center justify-center shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
             )}
           </section>
-        )}
 
-        {/* 4. CONFIGURABLE ROYAL-NAVY NEWS TICKER + ISOLATED STOCK STATUS BAR */}
-        <section className="shrink-0 flex flex-col gap-1">
-          {tickerEnabled && (
-            <div className="h-7 rounded-xl bg-[#0F2147] dark:bg-slate-900 border-[1.5px] border-[#1D4ED8]/80 flex items-center overflow-hidden shadow-sm">
-              <span className="shrink-0 h-full px-2.5 bg-gradient-to-b from-[#2563EB] to-[#1D4ED8] text-white text-[10.5px] font-extrabold flex items-center gap-1">
-                <Bell className="w-3 h-3" />
-                أخبار
-              </span>
-              <div className="flex-1 overflow-hidden px-2">
-                <div
-                  className="animate-marquee-rtl text-[11.5px] font-bold text-white"
-                  style={{ ['--marquee-duration' as string]: `${tickerDurationSec}s` }}
-                >
-                  {appSettings.newsTicker}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {!warningDismissed && (
-            <div
-              className={`h-7 rounded-xl pr-2.5 pl-1 border flex items-center justify-between gap-1 text-[11.5px] font-bold transition-colors ${
-                role === 'super_admin' && pendingTopups.length > 0
-                  ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-500 text-amber-900 dark:text-amber-200'
-                  : isLowStock || Boolean(lowestPackage)
-                    ? 'bg-red-50 dark:bg-red-950/50 border-red-400/80 text-red-700 dark:text-red-300'
-                    : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500/60 text-emerald-700 dark:text-emerald-300'
-              }`}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  if (role === 'super_admin' && pendingTopups.length > 0) {
-                    onNavigate('topup_requests');
-                  } else if (role !== 'super_admin' && lowestPackage) {
-                    openTopupForPackage(lowestPackage.id);
-                  } else {
-                    onNavigate(role === 'super_admin' ? 'packages' : 'stock_count');
-                  }
-                }}
-                className="flex-1 min-w-0 flex items-center gap-1.5 text-right truncate"
-              >
-                {role === 'super_admin' && pendingTopups.length > 0 ? (
-                  <Bell className="w-3.5 h-3.5 shrink-0 text-red-600 dark:text-amber-300" />
-                ) : (
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span className="truncate tabular-nums">
-                  {role === 'super_admin'
-                    ? pendingTopups.length > 0
-                      ? `طلبات تغذية جديدة بانتظار التنفيذ (${pendingTopups.length}) — اضغط للعرض`
-                      : isLowStock
-                        ? `تحذير المخزن: المتبقي (${formatCount(totalAvailableCards, hideNumbers)} كرت)`
-                        : `حالة المخزن: المتبقي (${formatCount(totalAvailableCards, hideNumbers)} كرت)`
-                    : lowestPackage
-                      ? `تنبيه نقص باقة ${lowestPackage.price} (${formatCount(lowestPackage.availableCount, hideNumbers)} كرت) — اضغط لطلب تغذية`
-                      : isLowStock
-                        ? `مخزون حسابك منخفض: المتبقي (${formatCount(totalAvailableCards, hideNumbers)} كرت)`
-                        : pendingTopups.length > 0
-                          ? `رصيدك (${formatCount(totalAvailableCards, hideNumbers)} كرت) • لديك ${pendingTopups.length} طلب تغذية معلق`
-                          : `رصيد الكروت المتاحة بحسابك: (${formatCount(totalAvailableCards, hideNumbers)} كرت)`}
-                </span>
-              </button>
-              {role !== 'super_admin' && lowestPackage && (
-                <button
-                  type="button"
-                  onClick={() => openTopupForPackage(lowestPackage.id)}
-                  className="shrink-0 px-2 py-0.5 rounded-lg bg-[#0F2147] text-white border border-[#2563EB] text-[10.5px] font-extrabold whitespace-nowrap"
-                >
-                  اطلب تغذية
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setWarningDismissed(true)}
-                aria-label="إغلاق شريط التنبيه"
-                className="w-6 h-6 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 flex items-center justify-center shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-        </section>
-
-        {/* 5. SEQUENTIAL VERTICAL-CENTERED ROYAL GRID (ZERO SCROLL — 100% FIT ON EVERY SCREEN!) */}
-        <section
-          aria-label="الأيقونات الرئيسية"
-          className={`flex-1 min-h-0 grid auto-rows-fr ${
-            tiles.length >= 9
-              ? 'grid-cols-3 gap-2 sm:gap-2.5'
-              : tiles.length <= 6
-                ? 'grid-cols-2 md:grid-cols-3 gap-3'
-                : 'grid-cols-2 md:grid-cols-4 gap-2 sm:gap-2.5'
-          } py-0.5 px-0.5`}
-        >
-          {tiles.map((tile, idx) => {
-            const isThreeCol = tiles.length >= 9;
-            const isOddLast = !isThreeCol && tiles.length % 2 === 1 && idx === tiles.length - 1;
-            const spaciousMode = tiles.length <= 6;
-            return (
+          {/* 5. COMPACT LUXURY 9-ICON ROYAL GRID (Uniform 100px-104px cards, crisp aligned gradients) */}
+          <section
+            aria-label="الأيقونات الرئيسية"
+            className={`grid ${
+              tiles.length >= 7
+                ? 'grid-cols-3 gap-2'
+                : 'grid-cols-2 sm:grid-cols-3 gap-2.5'
+            }`}
+          >
+            {tiles.map((tile) => (
               <button
                 key={tile.route}
                 type="button"
                 onClick={() => onNavigate(tile.route)}
-                className={`royal-tile-3d relative w-full h-full min-h-0 rounded-2xl bg-gradient-to-b from-white via-white to-slate-50 dark:from-slate-900 dark:via-slate-900 dark:to-[#0F172A] border-[1.5px] border-[#163269]/75 dark:border-blue-500/40 flex flex-col items-center justify-center text-center overflow-hidden group ${
-                  spaciousMode
-                    ? 'gap-2.5 py-3 px-3'
-                    : isThreeCol
-                      ? 'gap-1.5 py-2 px-1.5 sm:px-2.5'
-                      : 'gap-1 sm:gap-2 py-1.5 sm:py-3 px-2.5'
-                } ${isOddLast ? 'col-span-2 md:col-span-1' : ''}`}
+                className="relative w-full h-[100px] sm:h-[104px] rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#1E3A8A]/80 dark:border-blue-500/45 shadow-xs active:scale-[0.97] transition-transform flex flex-col items-center justify-center gap-1.5 px-1.5 pt-2 pb-1.5 overflow-hidden"
               >
-                {/* Top-Right Corner: Royal Navy Sequential Number Badge (1..9) */}
-                <span className="absolute top-1.5 right-1.5 w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-full bg-[#0F2147] border border-[#2563EB]/80 text-white text-[10px] font-extrabold flex items-center justify-center shadow tabular-nums">
+                {/* Top-Right Corner: Elegant Royal Navy Sequential Number Badge (1..9) */}
+                <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[#0F2147] border border-blue-400/60 text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums">
                   {tile.number}
                 </span>
 
-                {/* Top-Left Corner: Live Alert / Stock Counter Badge (Zero Overlap) */}
+                {/* Top-Left Corner: Aligned Counter Badge */}
                 {tile.badgeCount !== undefined && (
                   <span
-                    className={`absolute top-1.5 left-1.5 min-w-[20px] h-[18px] px-1.5 rounded-full text-[10px] font-extrabold flex items-center justify-center shadow tabular-nums border border-white/50 ${
+                    className={`absolute top-1.5 left-1.5 min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-extrabold flex items-center justify-center tabular-nums ${
                       tile.badgeVariant === 'emerald'
                         ? 'bg-emerald-600 text-white'
                         : 'bg-[#DC2626] text-white'
@@ -679,46 +605,30 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                   </span>
                 )}
 
-                {/* Centered Prominent Icon Container */}
+                {/* Luxury Compact Gradient Icon Container (w-10 h-10 rounded-xl, pure white glyph) */}
                 <div
-                  className={`${
-                    spaciousMode
-                      ? 'w-12 h-12'
-                      : isThreeCol
-                        ? 'w-10 h-10 sm:w-12 sm:h-12'
-                        : 'w-10 h-10 sm:w-12 sm:h-12'
-                  } rounded-2xl border ${tile.iconBg} flex items-center justify-center shadow-xs shrink-0 group-hover:scale-105 transition-transform`}
+                  className={`w-10 h-10 rounded-xl ${tile.gradientClass} flex items-center justify-center shadow-sm shrink-0`}
                 >
-                  <TileIconArtwork route={tile.route} />
+                  <TileIconGlyph route={tile.route} />
                 </div>
 
-                {/* Centered Bold Arabic Title Matching Icon Proportion */}
-                <span
-                  className={`w-full text-center font-bold leading-snug text-slate-900 dark:text-white px-0.5 ${
-                    isThreeCol ? 'text-[12px] sm:text-[14.5px]' : 'text-[14.5px] sm:text-[15px]'
-                  }`}
-                >
+                {/* Aligned Horizontal Arabic Label */}
+                <span className="w-full text-[11.5px] font-extrabold leading-tight text-center text-slate-900 dark:text-white min-h-[28px] flex items-center justify-center px-0.5">
                   {tile.title}
                 </span>
               </button>
-            );
-          })}
-        </section>
+            ))}
+          </section>
+        </div>
       </main>
 
-      {/* 6. FIXED ROYAL NAVY BOTTOM NAVIGATION BAR with Safe Area Bottom Clearance */}
+      {/* 6. MODERN ELEVATED BOTTOM NAVIGATION BAR (Light: Pure White #FFFFFF | Dark: Royal Navy #162447) */}
       <nav
         aria-label="التنقل السفلي"
-        className="shrink-0 bg-[#0F2147] dark:bg-slate-950 border-t-2 border-[#2563EB]/70 pb-[calc(env(safe-area-inset-bottom,0px)+8px)] z-20"
+        className="shrink-0 h-[62px] bg-white dark:bg-[#162447] border-t-[1.5px] border-[#DBEAFE] dark:border-blue-500/45 shadow-[0_-4px_14px_rgba(15,33,71,0.06)] dark:shadow-[0_-4px_16px_rgba(0,0,0,0.4)] z-20"
       >
-        <div className="px-2 pt-1 pb-0.5 grid grid-cols-5 items-center gap-1">
-          {[
-            { route: 'home' as AppRoute, label: 'الرئيسية', icon: Home },
-            { route: 'direct_sale' as AppRoute, label: 'البيع المباشر', icon: Zap },
-            { route: 'sales_list' as AppRoute, label: 'المبيعات', icon: ShoppingBag },
-            { route: 'topup_requests' as AppRoute, label: 'التغذية', icon: Send },
-            { route: 'reports' as AppRoute, label: 'التقارير', icon: BarChart3 },
-          ].map((navItem) => {
+        <div className="h-full px-1.5 grid grid-cols-5 items-center gap-1">
+          {bottomNavItems.map((navItem) => {
             const Icon = navItem.icon;
             const isActive = activeRoute === navItem.route;
             return (
@@ -726,12 +636,40 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                 key={navItem.route}
                 type="button"
                 onClick={() => onNavigate(navItem.route)}
-                className={`min-h-[40px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all ${
-                  isActive ? 'text-white bg-[#1D4ED8]/45 border border-blue-400/50' : 'text-blue-100/80 hover:text-white'
+                className={`relative h-full flex flex-col items-center justify-center gap-0.5 transition-colors active:scale-95 ${
+                  isActive
+                    ? 'text-[#1D4ED8] dark:text-blue-200'
+                    : 'text-slate-500 dark:text-blue-200/75 hover:text-[#12367A] dark:hover:text-white'
                 }`}
               >
-                <Icon className={`w-4 h-4 sm:w-[18px] sm:h-[18px] ${isActive ? 'text-blue-200' : ''}`} />
-                <span className="text-[10.5px] sm:text-[11px] font-bold whitespace-nowrap">{navItem.label}</span>
+                {/* Small crisp top active indicator */}
+                {isActive && (
+                  <span className="absolute top-0 left-1/2 -translate-x-1/2 w-7 h-[3px] rounded-b-full bg-[#1D4ED8] dark:bg-blue-400" />
+                )}
+
+                {/* Icon Capsule */}
+                <span
+                  className={`relative w-11 h-7 rounded-full flex items-center justify-center transition-colors ${
+                    isActive
+                      ? 'bg-[#1D4ED8] text-white shadow-xs dark:bg-blue-500 dark:text-white'
+                      : 'bg-transparent'
+                  }`}
+                >
+                  <Icon className="w-[18px] h-[18px]" strokeWidth={isActive ? 2.4 : 2} />
+                  {navItem.badge > 0 && (
+                    <span className="absolute -top-1 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#DC2626] text-white text-[9.5px] font-extrabold flex items-center justify-center tabular-nums border border-white dark:border-[#162447]">
+                      {navItem.badge > 99 ? '99+' : navItem.badge}
+                    </span>
+                  )}
+                </span>
+
+                <span
+                  className={`text-[10px] sm:text-[10.5px] whitespace-nowrap leading-none ${
+                    isActive ? 'font-extrabold text-[#12367A] dark:text-white' : 'font-bold'
+                  }`}
+                >
+                  {navItem.label}
+                </span>
               </button>
             );
           })}

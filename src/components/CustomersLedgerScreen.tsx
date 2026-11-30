@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -47,8 +47,10 @@ interface CustomersLedgerScreenProps {
 }
 
 const ACCOUNT_CATEGORIES = ['الكل', 'عميل شبكة', 'تاجر / محل', 'حساب شخصي', 'مورد / أخرى'];
+const CUSTOMERS_PAGE_SIZE = 45;
 
-export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hideNumbers }) => {
+export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = React.memo(
+  function CustomersLedgerScreen({ hideNumbers }: CustomersLedgerScreenProps) {
   const {
     customers,
     hasMoreCustomers,
@@ -66,6 +68,11 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounce(search, 180);
   const [categoryFilter, setCategoryFilter] = useState('الكل');
+  const [visibleCount, setVisibleCount] = useState(CUSTOMERS_PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleCount(CUSTOMERS_PAGE_SIZE);
+  }, [debouncedSearch, categoryFilter]);
 
   // Create / Edit Customer Modal
   const [showAddModal, setShowAddModal] = useState(false);
@@ -112,6 +119,11 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
       return true;
     });
   }, [customers, categoryFilter, debouncedSearch]);
+
+  const visibleCustomers = useMemo(
+    () => filteredCustomers.slice(0, visibleCount),
+    [filteredCustomers, visibleCount]
+  );
 
   // 4 Live Summary Cards
   const summary = useMemo(() => {
@@ -465,7 +477,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
         </div>
       ) : (
         <div className="space-y-2.5">
-          {filteredCustomers.map((c, idx) => {
+          {visibleCustomers.map((c, idx) => {
             const isOwed = c.balance > 0;
             const isCredit = c.balance < 0;
             return (
@@ -547,14 +559,24 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
             );
           })}
 
-          {hasMoreCustomers && (
+          {filteredCustomers.length > visibleCount ? (
             <button
               type="button"
-              onClick={loadMoreCustomers}
-              className="w-full min-h-[44px] rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#163269] text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold shadow-sm hover:bg-amber-50 dark:hover:bg-slate-800 transition-colors"
+              onClick={() => setVisibleCount((prev) => prev + CUSTOMERS_PAGE_SIZE)}
+              className="w-full min-h-[44px] rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#1E3A8A] text-[#12367A] dark:text-blue-200 text-xs font-extrabold shadow-sm hover:bg-blue-50 dark:hover:bg-slate-800 transition-colors"
             >
-              تحميل المزيد من الحسابات...
+              عرض المزيد ({filteredCustomers.length - visibleCount} حساب متبقٍ)...
             </button>
+          ) : (
+            hasMoreCustomers && (
+              <button
+                type="button"
+                onClick={loadMoreCustomers}
+                className="w-full min-h-[44px] rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#1E3A8A] text-[#12367A] dark:text-blue-200 text-xs font-extrabold shadow-sm hover:bg-blue-50 dark:hover:bg-slate-800 transition-colors"
+              >
+                تحميل المزيد من الحسابات...
+              </button>
+            )
           )}
         </div>
       )}
@@ -1071,4 +1093,4 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = ({ hi
       <ExportPreviewModal result={exportPreview} onClose={() => setExportPreview(null)} />
     </div>
   );
-};
+});

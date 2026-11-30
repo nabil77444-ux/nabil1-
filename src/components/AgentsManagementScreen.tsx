@@ -16,7 +16,7 @@ import {
   MessageCircle,
   MessageSquare,
   RefreshCw,
-  RotateCcw,
+  Settings,
   Settings2,
   ShieldCheck,
   Trash2,
@@ -52,7 +52,8 @@ interface AgentsManagementScreenProps {
   hideNumbers: boolean;
 }
 
-export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ hideNumbers }) => {
+export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = React.memo(
+  function AgentsManagementScreen({ hideNumbers }: AgentsManagementScreenProps) {
   const {
     profile,
     managedUsers,
@@ -74,7 +75,6 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
     deleteManagedUser,
     resolvePasswordReset,
     generateBotPasswordReset,
-    restoreDeletedAgentsAndClients,
   } = useFirebase();
   const { notifySuccess } = useFeedback();
 
@@ -111,13 +111,6 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
   const [rejectTarget, setRejectTarget] = useState<RegistrationRequest | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [busy, setBusy] = useState(false);
-  const [restoringAccounts, setRestoringAccounts] = useState(false);
-  const [restoreProgress, setRestoreProgress] = useState('');
-  const [restoreResult, setRestoreResult] = useState<{
-    ok: boolean;
-    summary: string;
-    sourcesSummary?: string;
-  } | null>(null);
 
   // Add User Form
   const [addName, setAddName] = useState('');
@@ -314,26 +307,6 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
     }
   };
 
-  const handleRestoreDeletedAccounts = async () => {
-    if (!isAdmin || restoringAccounts) return;
-    setRestoringAccounts(true);
-    setRestoreResult(null);
-    setRestoreProgress('جاري فحص النسخ الاحتياطية السحابية والمحلية وسجل العمليات...');
-    try {
-      const res = await restoreDeletedAgentsAndClients((stage) => {
-        setRestoreProgress(stage);
-      });
-      setRestoreResult({
-        ok: res.ok,
-        summary: res.summary,
-        sourcesSummary: res.sourcesSummary,
-      });
-    } finally {
-      setRestoringAccounts(false);
-      setRestoreProgress('');
-    }
-  };
-
   return (
     <div className="space-y-3 safe-bottom-clear">
       {/* Header Banner */}
@@ -380,12 +353,12 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
         </div>
       </div>
 
-      {/* UPDATE 8: Control Bar (Add, Join Requests, Transfer, Password Resets) */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      {/* Top Control Bar: Symmetrical 2x2 Grid (Add, Join Requests, Transfer, Password Resets) */}
+      <div className="grid grid-cols-2 gap-2.5">
         <button
           type="button"
           onClick={() => setShowAddModal(true)}
-          className="min-h-[42px] rounded-xl gold-btn-3d text-[#0F172A] text-xs font-extrabold flex items-center justify-center gap-1.5 px-2"
+          className="h-12 rounded-2xl gold-btn-3d text-[#0F172A] text-xs font-extrabold flex items-center justify-center gap-2 px-3 shadow-sm whitespace-nowrap"
         >
           <UserPlus className="w-4 h-4 shrink-0" />
           <span>إضافة وكيل/عميل</span>
@@ -394,10 +367,10 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
         <button
           type="button"
           onClick={() => setActiveTab(activeTab === 'joins' ? 'hierarchy' : 'joins')}
-          className={`min-h-[42px] rounded-xl border-2 text-xs font-extrabold flex items-center justify-center gap-1.5 px-2 relative ${
+          className={`h-12 rounded-2xl border-2 text-xs font-extrabold flex items-center justify-center gap-2 px-3 relative transition-colors whitespace-nowrap ${
             activeTab === 'joins'
-              ? 'bg-[#1A365D] text-[#FDE68A] border-[#163269]'
-              : 'bg-white dark:bg-slate-900 border-[#163269]/70 text-slate-800 dark:text-white'
+              ? 'bg-[#12367A] text-white border-[#1D4ED8] shadow-sm'
+              : 'bg-white dark:bg-slate-900 border-[#1E3A8A]/75 dark:border-blue-500/45 text-slate-800 dark:text-white'
           }`}
         >
           <UserCheck className="w-4 h-4 shrink-0" />
@@ -417,7 +390,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
               setTargetTransferAgentId('');
               setShowTransferModal(true);
             }}
-            className="min-h-[42px] rounded-xl bg-white dark:bg-slate-900 border-2 border-[#163269]/70 text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold flex items-center justify-center gap-1.5 px-2"
+            className="h-12 rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#1E3A8A]/75 dark:border-blue-500/45 text-[#12367A] dark:text-blue-200 text-xs font-extrabold flex items-center justify-center gap-2 px-3 transition-colors whitespace-nowrap"
           >
             <ArrowLeftRight className="w-4 h-4 shrink-0" />
             <span>نقل العملاء</span>
@@ -428,10 +401,10 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
           <button
             type="button"
             onClick={() => setActiveTab(activeTab === 'resets' ? 'hierarchy' : 'resets')}
-            className={`min-h-[42px] rounded-xl border-2 text-xs font-extrabold flex items-center justify-center gap-1.5 px-2 ${
+            className={`h-12 rounded-2xl border-2 text-xs font-extrabold flex items-center justify-center gap-2 px-3 transition-colors whitespace-nowrap ${
               activeTab === 'resets'
-                ? 'bg-[#1A365D] text-[#FDE68A] border-[#163269]'
-                : 'bg-white dark:bg-slate-900 border-[#163269]/70 text-slate-800 dark:text-white'
+                ? 'bg-[#12367A] text-white border-[#1D4ED8] shadow-sm'
+                : 'bg-white dark:bg-slate-900 border-[#1E3A8A]/75 dark:border-blue-500/45 text-slate-800 dark:text-white'
             }`}
           >
             <KeyRound className="w-4 h-4 shrink-0" />
@@ -457,13 +430,13 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
             setBotWebhookTokenInput(botGatewayConfig.webhookToken || '');
             setShowBotSettingsModal(true);
           }}
-          className="w-full min-h-[44px] rounded-2xl bg-gradient-to-l from-[#0F172A] via-[#1A365D] to-[#1E3A8A] border-2 border-[#163269] text-white text-xs font-extrabold flex items-center justify-between px-4 shadow-md"
+          className="w-full min-h-[48px] rounded-2xl bg-gradient-to-l from-[#0F2147] via-[#12367A] to-[#1D4ED8] border-2 border-[#1E3A8A] dark:border-blue-400/50 text-white text-xs font-extrabold flex items-center justify-between gap-2 px-4 shadow-sm"
         >
-          <span className="flex items-center gap-2">
+          <span className="flex items-center gap-2 min-w-0">
             <Bot className="w-5 h-5 text-[#FDE68A] shrink-0" />
-            <span>إعدادات روبوت طيبة نت (التفعيل التلقائي واستعادة المرور)</span>
+            <span className="truncate">إعدادات روبوت طيبة نت (التفعيل التلقائي واستعادة المرور)</span>
           </span>
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400 text-emerald-300 text-[10.5px] font-extrabold">
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400 text-emerald-300 text-[10.5px] font-extrabold shrink-0">
             <Settings2 className="w-3 h-3" />
             <span>
               {appSettings.botAutoActivateClients !== false || appSettings.botAutoPasswordReset !== false
@@ -474,66 +447,13 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
         </button>
       )}
 
-      {/* Super Admin Exclusive: Recover Deleted Agents & Clients Tool */}
-      {isAdmin && (
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-emerald-600/80 p-3 shadow-sm space-y-2">
-          <button
-            type="button"
-            disabled={restoringAccounts}
-            onClick={() => void handleRestoreDeletedAccounts()}
-            className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-extrabold flex items-center justify-center gap-2 px-3 shadow transition-colors"
-          >
-            {restoringAccounts ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                <span>جاري البحث والاسترجاع...</span>
-              </>
-            ) : (
-              <>
-                <RotateCcw className="w-4 h-4 shrink-0" />
-                <span>استرجاع الوكلاء والعملاء المحذوفين</span>
-              </>
-            )}
-          </button>
-          {restoringAccounts && restoreProgress && (
-            <p className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 text-center">
-              {restoreProgress}
-            </p>
-          )}
-          {restoreResult && (
-            <div
-              className={`rounded-xl px-3 py-2 text-[11px] font-bold flex items-start justify-between gap-2 border ${
-                restoreResult.ok
-                  ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
-                  : 'bg-red-50 dark:bg-red-950/40 border-red-300 dark:border-red-800 text-red-800 dark:text-red-200'
-              }`}
-            >
-              <div className="space-y-0.5 leading-relaxed">
-                <p>{restoreResult.summary}</p>
-                {restoreResult.sourcesSummary && (
-                  <p className="text-[10px] opacity-85">المصادر: {restoreResult.sourcesSummary}</p>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => setRestoreResult(null)}
-                className="p-0.5 opacity-70 hover:opacity-100 shrink-0"
-                aria-label="إغلاق"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* SECTION A: LIVE JOIN REQUESTS QUEUE (Update 10 — Instant Approve as Client / Agent / Reject) */}
+      {/* SECTION A: LIVE JOIN REQUESTS QUEUE */}
       {(activeTab === 'joins' || pendingRegistrations.length > 0) && (
-        <section className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-3.5 shadow-md space-y-2.5">
+        <section className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#1E3A8A] dark:border-blue-500/45 p-3.5 shadow-sm space-y-2.5">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-extrabold text-[#1A365D] dark:text-[#FDE68A] flex items-center gap-1.5">
-              <UserCheck className="w-4 h-4" />
-              <span>طلبات الانضمام الفورية (onSnapshot)</span>
+            <h3 className="text-sm font-extrabold text-[#12367A] dark:text-blue-200 flex items-center gap-1.5">
+              <UserCheck className="w-4 h-4 shrink-0" />
+              <span>طلبات الانضمام الفورية</span>
             </h3>
             <span className="text-xs font-extrabold text-red-600 tabular-nums">
               {pendingRegistrations.length} معلق
@@ -893,43 +813,43 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                     </div>
                   </div>
 
-                  {/* Bottom Section: Independent Action Bar (Includes Admin-Only Change Password) */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full pt-2.5 border-t border-white/15">
+                  {/* Bottom Section: Symmetrical 2x2 Action Grid */}
+                  <div className="grid grid-cols-2 gap-2.5 w-full pt-2.5 border-t border-white/15">
                     <button
                       type="button"
                       onClick={() => setAuditTargetUser(agent)}
-                      className="min-h-[36px] px-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 border border-[#FDE68A]/70 text-xs font-extrabold text-white flex items-center justify-center gap-1 whitespace-nowrap"
+                      className="h-11 px-2.5 rounded-xl bg-[#059669] hover:bg-emerald-700 text-xs font-extrabold text-white flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs transition-colors"
                     >
-                      <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                      <CreditCard className="w-4 h-4 shrink-0" />
                       <span>كشف الكروت</span>
                     </button>
                     {isAdmin && (
                       <button
                         type="button"
                         onClick={() => openPasswordModal(agent)}
-                        className="min-h-[36px] px-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 border border-[#FDE68A] text-xs font-extrabold text-[#0F172A] flex items-center justify-center gap-1 whitespace-nowrap"
+                        className="h-11 px-2.5 rounded-xl bg-[#F59E0B] hover:bg-amber-600 text-xs font-extrabold text-[#0F172A] flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs transition-colors"
                       >
-                        <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                        <KeyRound className="w-4 h-4 shrink-0" />
                         <span>كلمة المرور</span>
                       </button>
                     )}
                     <button
                       type="button"
                       onClick={() => setSuspendTargetUser(agent)}
-                      className={`min-h-[36px] px-1.5 rounded-xl border text-xs font-extrabold text-white flex items-center justify-center gap-1 whitespace-nowrap ${
+                      className={`h-11 px-2.5 rounded-xl text-xs font-extrabold text-white flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs transition-colors ${
                         agent.status === 'suspended'
-                          ? 'bg-emerald-600 hover:bg-emerald-700 border-emerald-300'
-                          : 'bg-red-600 hover:bg-red-700 border-red-300'
+                          ? 'bg-emerald-700 hover:bg-emerald-800'
+                          : 'bg-[#DC2626] hover:bg-red-700'
                       }`}
                     >
                       {agent.status === 'suspended' ? (
                         <>
-                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                          <span>تفعيل</span>
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          <span>تفعيل الحساب</span>
                         </>
                       ) : (
                         <>
-                          <Ban className="w-3.5 h-3.5 shrink-0" />
+                          <Ban className="w-4 h-4 shrink-0" />
                           <span>إيقاف الحساب</span>
                         </>
                       )}
@@ -937,29 +857,30 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                     <button
                       type="button"
                       onClick={() => openManageModal(agent)}
-                      className="min-h-[36px] px-1.5 rounded-xl bg-white/15 hover:bg-white/25 border border-[#163269] text-xs font-extrabold text-white flex items-center justify-center whitespace-nowrap"
+                      className="h-11 px-2.5 rounded-xl bg-[#3B5380] hover:bg-[#476294] border border-white/25 text-xs font-extrabold text-white flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs transition-colors"
                     >
-                      إدارة الحساب
+                      <Settings className="w-4 h-4 shrink-0" />
+                      <span>إدارة الحساب</span>
                     </button>
                   </div>
                 </div>
 
-                {/* Sub-Clients Nested Along a Vertical Gold Line — Clean 2-Row Layout */}
+                {/* Sub-Clients Aligned Flush with Agent Cards (No Uneven Side Indentation) */}
                 {subClients.length > 0 && (
-                  <div className="mr-3.5 pr-3 border-r-2 border-[#163269] space-y-2">
+                  <div className="space-y-2.5">
                     {subClients.map((sub, sIdx) => (
                       <div
                         key={sub.uid}
-                        className={`rounded-xl border-2 p-3 shadow-sm flex flex-col gap-2.5 ${
+                        className={`rounded-2xl border-2 p-3.5 shadow-sm flex flex-col gap-3 ${
                           sub.status === 'suspended'
                             ? 'bg-red-50/60 dark:bg-red-950/25 border-red-500/80'
-                            : 'bg-white dark:bg-slate-900 border-[#163269]/70'
+                            : 'bg-white dark:bg-slate-900 border-[#1E3A8A]/75 dark:border-blue-500/45'
                         }`}
                       >
-                        {/* Top Row: Number + Full Name + Phone/Rate (Right) | Balance (Left) */}
+                        {/* Top Row: Number + Full Name + Phone/Rate/Parent Agent (Right) | Balance (Left) */}
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                            <span className="w-6 h-6 rounded-full bg-slate-950 border border-[#163269] text-[#FDE68A] text-[11px] font-extrabold flex items-center justify-center shrink-0 tabular-nums mt-0.5">
+                            <span className="w-7 h-7 rounded-full bg-[#12367A] border border-[#1E3A8A] text-white text-xs font-extrabold flex items-center justify-center shrink-0 tabular-nums mt-0.5">
                               {sIdx + 1}
                             </span>
                             <div className="min-w-0 flex-1">
@@ -968,12 +889,12 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                                   {sub.name}
                                 </span>
                                 {sub.status === 'suspended' && (
-                                  <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold shrink-0 whitespace-nowrap">
+                                  <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold shrink-0 whitespace-nowrap">
                                     موقوف
                                   </span>
                                 )}
                                 {Number(sub.balance || 0) >= 20000 && (
-                                  <span className="px-1.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-400 text-[10px] font-extrabold shrink-0 whitespace-nowrap">
+                                  <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-400 text-[10px] font-extrabold shrink-0 whitespace-nowrap">
                                     مديونية مرتفعة
                                   </span>
                                 )}
@@ -982,67 +903,72 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                                 <span className="whitespace-nowrap">{sub.phone || '—'}</span>
                                 <span>•</span>
                                 <span className="whitespace-nowrap">{sub.discountRate || 80}%</span>
+                                <span>•</span>
+                                <span className="text-[#1D4ED8] dark:text-blue-300 truncate">
+                                  وكيل: {agent.name}
+                                </span>
                               </div>
                             </div>
                           </div>
                           <div
-                            className={`text-left shrink-0 text-xs font-extrabold tabular-nums whitespace-nowrap px-2.5 py-1 rounded-lg border ${
+                            className={`text-left shrink-0 text-xs font-extrabold tabular-nums whitespace-nowrap px-2.5 py-1 rounded-xl border ${
                               Number(sub.balance || 0) >= 20000
                                 ? 'bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-300 border-red-400'
-                                : 'bg-slate-100 dark:bg-slate-800 text-[#1A365D] dark:text-[#FDE68A] border-slate-200 dark:border-slate-700'
+                                : 'bg-slate-100 dark:bg-slate-800 text-[#12367A] dark:text-blue-200 border-slate-200 dark:border-slate-700'
                             }`}
                           >
                             {formatYER(sub.balance || 0, hideNumbers)}
                           </div>
                         </div>
 
-                        {/* Bottom Row: Independent Action Bar (Includes Admin-Only Change Password) */}
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full pt-2 border-t border-slate-100 dark:border-slate-800">
+                        {/* Bottom Row: Symmetrical 2x2 Action Grid */}
+                        <div className="grid grid-cols-2 gap-2.5 w-full pt-2.5 border-t border-slate-100 dark:border-slate-800">
                           <button
                             type="button"
                             onClick={() => setAuditTargetUser(sub)}
-                            className="min-h-[34px] px-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1 whitespace-nowrap"
+                            className="h-11 px-2.5 rounded-xl bg-[#059669] hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs transition-colors"
                           >
-                            <CreditCard className="w-3.5 h-3.5 shrink-0" />
-                            <span>الكروت</span>
+                            <CreditCard className="w-4 h-4 shrink-0" />
+                            <span>كشف الكروت</span>
                           </button>
                           {isAdmin && (
                             <button
                               type="button"
                               onClick={() => openPasswordModal(sub)}
-                              className="min-h-[34px] px-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-[#0F172A] text-xs font-extrabold flex items-center justify-center gap-1 whitespace-nowrap"
+                              className="h-11 px-2.5 rounded-xl bg-[#F59E0B] hover:bg-amber-600 text-[#0F172A] text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs transition-colors"
                             >
-                              <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                              <KeyRound className="w-4 h-4 shrink-0" />
                               <span>كلمة المرور</span>
                             </button>
                           )}
                           <button
                             type="button"
                             onClick={() => setSuspendTargetUser(sub)}
-                            className={`min-h-[34px] px-1.5 rounded-xl text-white text-xs font-extrabold flex items-center justify-center gap-1 whitespace-nowrap ${
+                            className={`h-11 px-2.5 rounded-xl text-white text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs transition-colors ${
                               sub.status === 'suspended'
-                                ? 'bg-emerald-600 hover:bg-emerald-700'
-                                : 'bg-red-600 hover:bg-red-700'
+                                ? 'bg-emerald-700 hover:bg-emerald-800'
+                                : 'bg-[#DC2626] hover:bg-red-700'
                             }`}
                           >
                             {sub.status === 'suspended' ? (
                               <>
-                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                <span>تفعيل</span>
+                                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                <span>تفعيل الحساب</span>
                               </>
                             ) : (
                               <>
-                                <Ban className="w-3.5 h-3.5 shrink-0" />
-                                <span>إيقاف</span>
+                                <Ban className="w-4 h-4 shrink-0" />
+                                <span>إيقاف الحساب</span>
                               </>
                             )}
                           </button>
                           <button
                             type="button"
                             onClick={() => openManageModal(sub)}
-                            className="min-h-[34px] px-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-[#163269]/60 text-[#1A365D] dark:text-[#FDE68A] text-xs font-extrabold flex items-center justify-center whitespace-nowrap"
+                            className="h-11 px-2.5 rounded-xl bg-[#1E3A8A] hover:bg-[#172E6E] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs transition-colors"
                           >
-                            إدارة
+                            <Settings className="w-4 h-4 shrink-0" />
+                            <span>إدارة الحساب</span>
                           </button>
                         </div>
                       </div>
@@ -1055,9 +981,9 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
         </section>
       )}
 
-      {/* SECTION D: DIRECT ADMIN CLIENTS SECTION (Navy Header + Numbered White Cards) */}
-      <section className="space-y-2.5 pb-20">
-        <div className="rounded-xl bg-[#1A365D] border-2 border-[#163269] px-3.5 py-2.5 text-xs font-extrabold text-white flex items-center justify-between">
+      {/* SECTION D: DIRECT ADMIN CLIENTS SECTION (Flush Aligned Numbered Cards) */}
+      <section className="space-y-2.5 pb-10">
+        <div className="rounded-xl bg-[#12367A] border-2 border-[#1E3A8A] px-3.5 py-2.5 text-xs font-extrabold text-white flex items-center justify-between">
           <span className="flex items-center gap-1.5">
             <Users className="w-4 h-4 text-[#FDE68A]" />
             {isAdmin ? 'العملاء التابعون للإدارة العامة مباشرة' : 'عملائي ونقاط البيع التابعة لي'}
@@ -1076,16 +1002,16 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
             {(isAdmin ? directAdminClients : clients).map((client, idx) => (
               <div
                 key={client.uid}
-                className={`royal-tile-3d rounded-2xl border-2 p-3 shadow-sm flex flex-col gap-2.5 ${
+                className={`royal-tile-3d rounded-2xl border-2 p-3.5 shadow-sm flex flex-col gap-3 ${
                   client.status === 'suspended'
                     ? 'bg-red-50/60 dark:bg-red-950/25 border-red-500/80'
-                    : 'bg-white dark:bg-slate-900 border-[#163269]/70'
+                    : 'bg-white dark:bg-slate-900 border-[#1E3A8A]/75 dark:border-blue-500/45'
                 }`}
               >
                 {/* Top Section: Number + Full Client Name + Phone/Rate (Right) | Balance (Left) */}
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                    <span className="w-7 h-7 rounded-full bg-slate-950 border-2 border-[#163269] text-[#FDE68A] text-xs font-extrabold flex items-center justify-center shrink-0 tabular-nums mt-0.5">
+                    <span className="w-7 h-7 rounded-full bg-[#12367A] border border-[#1E3A8A] text-white text-xs font-extrabold flex items-center justify-center shrink-0 tabular-nums mt-0.5">
                       {idx + 1}
                     </span>
                     <div className="min-w-0 flex-1">
@@ -1114,37 +1040,33 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                     </div>
                   </div>
                   <div
-                    className={`text-left shrink-0 text-xs font-extrabold tabular-nums whitespace-nowrap px-2.5 py-1 rounded-lg border ${
+                    className={`text-left shrink-0 text-xs font-extrabold tabular-nums whitespace-nowrap px-2.5 py-1 rounded-xl border ${
                       Number(client.balance || 0) >= 20000
                         ? 'bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-300 border-red-400'
-                        : 'bg-slate-100 dark:bg-slate-800 text-[#1A365D] dark:text-[#FDE68A] border-slate-200 dark:border-slate-700'
+                        : 'bg-slate-100 dark:bg-slate-800 text-[#12367A] dark:text-blue-200 border-slate-200 dark:border-slate-700'
                     }`}
                   >
                     {formatYER(client.balance || 0, hideNumbers)}
                   </div>
                 </div>
 
-                {/* Bottom Section: Independent Horizontal Button Row */}
-                <div
-                  className={`grid ${
-                    isAdmin ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2'
-                  } gap-2 w-full pt-2 border-t border-slate-100 dark:border-slate-800`}
-                >
+                {/* Bottom Section: Symmetrical 2x2 Action Grid */}
+                <div className="grid grid-cols-2 gap-2.5 w-full pt-2.5 border-t border-slate-100 dark:border-slate-800">
                   <button
                     type="button"
                     onClick={() => setAuditTargetUser(client)}
-                    className="min-h-[34px] px-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1 whitespace-nowrap"
+                    className="h-11 px-2.5 rounded-xl bg-[#059669] hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs transition-colors"
                   >
-                    <CreditCard className="w-3.5 h-3.5 shrink-0" />
-                    <span>الكروت</span>
+                    <CreditCard className="w-4 h-4 shrink-0" />
+                    <span>كشف الكروت</span>
                   </button>
                   {isAdmin && (
                     <button
                       type="button"
                       onClick={() => openPasswordModal(client)}
-                      className="min-h-[34px] px-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-[#0F172A] text-xs font-extrabold flex items-center justify-center gap-1 whitespace-nowrap"
+                      className="h-11 px-2.5 rounded-xl bg-[#F59E0B] hover:bg-amber-600 text-[#0F172A] text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs transition-colors"
                     >
-                      <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                      <KeyRound className="w-4 h-4 shrink-0" />
                       <span>كلمة المرور</span>
                     </button>
                   )}
@@ -1152,21 +1074,21 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                     <button
                       type="button"
                       onClick={() => setSuspendTargetUser(client)}
-                      className={`min-h-[34px] px-1.5 rounded-xl text-white text-xs font-extrabold flex items-center justify-center gap-1 whitespace-nowrap ${
+                      className={`h-11 px-2.5 rounded-xl text-white text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs transition-colors ${
                         client.status === 'suspended'
-                          ? 'bg-emerald-600 hover:bg-emerald-700'
-                          : 'bg-red-600 hover:bg-red-700'
+                          ? 'bg-emerald-700 hover:bg-emerald-800'
+                          : 'bg-[#DC2626] hover:bg-red-700'
                       }`}
                     >
                       {client.status === 'suspended' ? (
                         <>
-                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                          <span>تفعيل</span>
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          <span>تفعيل الحساب</span>
                         </>
                       ) : (
                         <>
-                          <Ban className="w-3.5 h-3.5 shrink-0" />
-                          <span>إيقاف</span>
+                          <Ban className="w-4 h-4 shrink-0" />
+                          <span>إيقاف الحساب</span>
                         </>
                       )}
                     </button>
@@ -1174,9 +1096,10 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
                   <button
                     type="button"
                     onClick={() => openManageModal(client)}
-                    className="min-h-[34px] px-1.5 rounded-xl bg-[#1A365D] hover:bg-[#0F172A] text-white text-xs font-extrabold flex items-center justify-center whitespace-nowrap"
+                    className="h-11 px-2.5 rounded-xl bg-[#1E3A8A] hover:bg-[#172E6E] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs transition-colors"
                   >
-                    إدارة
+                    <Settings className="w-4 h-4 shrink-0" />
+                    <span>إدارة الحساب</span>
                   </button>
                 </div>
               </div>
@@ -2071,4 +1994,4 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = ({ 
       )}
     </div>
   );
-};
+});

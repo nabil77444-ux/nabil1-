@@ -164,31 +164,29 @@ const SubScreenShell: React.FC<SubScreenShellProps> = ({
 }) => (
   <div
     dir="rtl"
-    className={`taibah-app-frame ${
-      fixedViewport ? 'h-[100dvh] overflow-hidden' : 'min-h-[100dvh]'
-    } w-full flex flex-col bg-slate-100 dark:bg-[#0B1220] text-slate-900 dark:text-slate-100`}
+    className="taibah-app-frame flex flex-col bg-slate-100 dark:bg-[#0B1220] text-slate-900 dark:text-slate-100"
   >
-    <header className="sticky top-0 z-30 royal-header-3d safe-top px-3 border-b-2 border-[#2563EB]/70 shrink-0">
+    <header className="royal-header-3d px-3 border-b border-blue-300/35 shrink-0 z-30">
       <div className="py-2 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={onBack}
           aria-label="رجوع للشاشة الرئيسية"
-          className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/15 border border-blue-300/70 text-white flex items-center justify-center active:scale-95 transition-transform shrink-0"
+          className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/15 border border-blue-200/65 text-white flex items-center justify-center active:scale-95 transition-transform shrink-0"
         >
           <ArrowRight className="w-5 h-5" />
         </button>
         <div className="flex-1 min-w-0 text-center">
           <h1 className="text-sm sm:text-base font-extrabold text-white truncate">{title}</h1>
           {subtitle && (
-            <p className="text-[10.5px] sm:text-[11px] font-semibold text-blue-200 truncate">
+            <p className="text-[10.5px] sm:text-[11px] font-semibold text-blue-100 truncate">
               {subtitle}
             </p>
           )}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           {headerAction}
-          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full p-0.5 bg-gradient-to-tr from-[#0F2147] via-[#60A5FA] to-[#1D4ED8] shrink-0 shadow">
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full p-0.5 bg-gradient-to-tr from-[#0F2147] via-[#93C5FD] to-[#2563EB] shrink-0 shadow">
             <div className="w-full h-full rounded-full bg-[#061124] flex items-center justify-center overflow-hidden p-0.5">
               <img
                 src={TAIBAH_ASSETS.logo}
@@ -205,17 +203,25 @@ const SubScreenShell: React.FC<SubScreenShellProps> = ({
     <main
       className={
         fixedViewport
-          ? 'flex-1 min-h-0 w-full max-w-5xl mx-auto px-3.5 py-2.5 safe-x overflow-hidden flex flex-col'
-          : 'flex-1 w-full max-w-5xl mx-auto px-3.5 pt-3 pb-[calc(env(safe-area-inset-bottom,0px)+28px)] sm:px-5 sm:pt-4 safe-x'
+          ? 'flex-1 min-h-0 w-full max-w-5xl mx-auto px-3 py-2.5 overflow-hidden flex flex-col'
+          : 'flex-1 min-h-0 w-full overflow-y-auto taibah-scroll'
       }
     >
-      <ErrorBoundary resetKey={title} onReturnHome={onBack}>
-        {children}
-      </ErrorBoundary>
+      {fixedViewport ? (
+        <ErrorBoundary resetKey={title} onReturnHome={onBack}>
+          {children}
+        </ErrorBoundary>
+      ) : (
+        <div className="w-full max-w-5xl mx-auto px-3 pt-3 pb-10 sm:px-5 sm:pt-4">
+          <ErrorBoundary resetKey={title} onReturnHome={onBack}>
+            {children}
+          </ErrorBoundary>
+        </div>
+      )}
     </main>
 
-    <footer className="shrink-0 bg-[#0F2147] border-t-2 border-[#2563EB]/70 pt-1.5 pb-[calc(env(safe-area-inset-bottom,0px)+8px)] text-center">
-      <span className="text-[11px] font-extrabold text-blue-100">
+    <footer className="shrink-0 bg-white dark:bg-[#162447] border-t-[1.5px] border-[#DBEAFE] dark:border-blue-500/45 py-2 text-center">
+      <span className="text-[11px] font-extrabold text-[#12367A] dark:text-blue-100">
         {SUPER_ADMIN_CONFIG.developerCredit}
       </span>
     </footer>
@@ -981,7 +987,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
                 </span>
                 تحديثات التطبيق
                 {hasDeferredUpdate && (
-                  <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold animate-pulse">
+                  <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold">
                     تحديث جديد جاهز
                   </span>
                 )}

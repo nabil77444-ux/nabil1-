@@ -48,7 +48,6 @@ import {
   SUPER_ADMIN_CONFIG,
   type CardDoc,
   type SaleDoc,
-  type TopupRequest,
   type UserProfile,
 } from '../types/taibah';
 import { formatNumEn } from '../utils/salesBreakdown';
@@ -1649,11 +1648,49 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({ hideNu
     </div>
   );
 
-  const TABS: Array<{ id: ReportTabId; label: string; icon: React.FC<{ className?: string }> }> = [
-    { id: 'customer_sales', label: 'مبيعات الزبائن', icon: TrendingUp },
-    { id: 'available_stock', label: 'المخزون المتوفر', icon: Package },
-    { id: 'topup_history', label: 'سجل التغذيات', icon: Layers },
-    { id: 'accounting_debts', label: 'المحاسبة والديون', icon: Wallet },
+  const TABS: Array<{
+    id: ReportTabId;
+    label: string;
+    icon: React.FC<{ className?: string }>;
+    inactiveClass: string;
+    activeClass: string;
+  }> = [
+    {
+      id: 'customer_sales',
+      label: 'مبيعات الزبائن',
+      icon: TrendingUp,
+      inactiveClass:
+        'border-emerald-500 bg-emerald-50/90 text-emerald-800 hover:bg-emerald-100/90 dark:border-emerald-400/80 dark:bg-emerald-950/40 dark:text-emerald-200 dark:hover:bg-emerald-900/50',
+      activeClass:
+        'border-emerald-400 bg-gradient-to-l from-[#047857] to-[#10B981] text-white shadow-md',
+    },
+    {
+      id: 'available_stock',
+      label: 'المخزون المتوفر',
+      icon: Package,
+      inactiveClass:
+        'border-blue-500 bg-blue-50/90 text-blue-800 hover:bg-blue-100/90 dark:border-blue-400/80 dark:bg-blue-950/40 dark:text-blue-200 dark:hover:bg-blue-900/50',
+      activeClass:
+        'border-blue-400 bg-gradient-to-l from-[#1D4ED8] to-[#3B82F6] text-white shadow-md',
+    },
+    {
+      id: 'topup_history',
+      label: 'سجل التغذيات',
+      icon: Layers,
+      inactiveClass:
+        'border-violet-500 bg-violet-50/90 text-violet-800 hover:bg-violet-100/90 dark:border-violet-400/80 dark:bg-violet-950/40 dark:text-violet-200 dark:hover:bg-violet-900/50',
+      activeClass:
+        'border-violet-400 bg-gradient-to-l from-[#6D28D9] to-[#8B5CF6] text-white shadow-md',
+    },
+    {
+      id: 'accounting_debts',
+      label: 'المحاسبة والديون',
+      icon: Wallet,
+      inactiveClass:
+        'border-amber-500 bg-amber-50/90 text-amber-900 hover:bg-amber-100/90 dark:border-amber-400/80 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/50',
+      activeClass:
+        'border-amber-400 bg-gradient-to-l from-[#B45309] to-[#F59E0B] text-white shadow-md',
+    },
   ];
 
   const PERIOD_OPTIONS: Array<{ id: PeriodFilter; label: string }> = [
@@ -1666,8 +1703,8 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({ hideNu
 
   return (
     <div dir="rtl" className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
-      {/* 4 COMPLETELY INDEPENDENT TABS (No duplicated fixed summary strip above!) */}
-      <div className="shrink-0 grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-white dark:bg-slate-900 p-1.5 rounded-2xl border-[1.5px] border-[#163269] dark:border-blue-500/40 shadow-sm">
+      {/* 4 COMPLETELY INDEPENDENT COLOR-CODED TABS */}
+      <div className="shrink-0 grid grid-cols-2 gap-2.5">
         {TABS.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -1676,13 +1713,11 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({ hideNu
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`min-h-[40px] px-2 rounded-xl text-[11.5px] sm:text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
-                active
-                  ? 'bg-[#0F2147] text-white border border-[#2563EB] shadow-sm'
-                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              className={`h-12 px-3 rounded-2xl border-2 text-xs font-extrabold flex items-center justify-center gap-2 transition-all whitespace-nowrap ${
+                active ? tab.activeClass : tab.inactiveClass
               }`}
             >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <Icon className="w-4 h-4 shrink-0" />
               <span className="truncate">{tab.label}</span>
             </button>
           );

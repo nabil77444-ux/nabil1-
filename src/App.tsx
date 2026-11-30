@@ -251,7 +251,7 @@ const TaibahAppShell: React.FC = () => {
         .then(({ StatusBar, Style }) => {
           StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
           StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
-          StatusBar.setBackgroundColor({ color: '#0F172A' }).catch(() => {});
+          StatusBar.setBackgroundColor({ color: '#0B162E' }).catch(() => {});
         })
         .catch(() => {
           // ignore on unsupported environments
@@ -449,17 +449,17 @@ const TaibahAppShell: React.FC = () => {
   // 1. Brief Splash only while Auth boots (<150ms) and no local session is already active
   if (!authReady && !splashCapReached && !(sessionUnlocked && profile?.uid)) {
     return (
-      <>
+      <div dir="rtl" className="taibah-outer-shell">
         <SplashScreen />
         {updateModalNode}
-      </>
+      </div>
     );
   }
 
   // 2. Local-First Authentication Gate:
   if (!isFullyVerifiedSession) {
     return (
-      <>
+      <div dir="rtl" className="taibah-outer-shell">
         <AuthScreen
           isDark={isDark}
           onToggleTheme={toggleTheme}
@@ -467,23 +467,23 @@ const TaibahAppShell: React.FC = () => {
           onUnlockSession={handleUnlockSession}
         />
         {updateModalNode}
-      </>
+      </div>
     );
   }
 
   // 2B. Mandatory Password Change Gate after logging in with a Bot-issued temporary password (`TN-XXXXXX`)
   if (profile?.mustChangePassword === true) {
     return (
-      <>
+      <div dir="rtl" className="taibah-outer-shell">
         <MandatoryPasswordChangeModal />
         {updateModalNode}
-      </>
+      </div>
     );
   }
 
-  // 3. Authenticated Active Workspace (Sub-screens wrapped in dedicated ErrorBoundary)
+  // 3. Authenticated Active Workspace (All screens framed inside the continuous 4-sided isolating shell)
   return (
-    <>
+    <div dir="rtl" className="taibah-outer-shell">
       {activeRoute === 'home' ? (
         <ErrorBoundary resetKey="home">
           <HomeScreen
@@ -516,10 +516,10 @@ const TaibahAppShell: React.FC = () => {
       {liveRequestAlert && (
         <div
           dir="rtl"
-          className="fixed top-2.5 inset-x-3 z-[90] max-w-md mx-auto animate-fade-in"
+          className="fixed top-[max(env(safe-area-inset-top,0px),10px)] inset-x-3 z-[90] max-w-md mx-auto"
         >
           <div
-            className={`rounded-2xl border-[1.5px] shadow-2xl px-3.5 py-2.5 flex items-center gap-2.5 ${
+            className={`rounded-2xl border-[1.5px] shadow-xl px-3.5 py-2.5 flex items-center gap-2.5 ${
               liveRequestAlert.kind === 'topup_approved'
                 ? 'bg-emerald-900 border-emerald-400 text-white'
                 : liveRequestAlert.kind === 'topup_rejected'
@@ -528,7 +528,7 @@ const TaibahAppShell: React.FC = () => {
             }`}
           >
             <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-              <BellRing className="w-5 h-5 text-blue-200 animate-pulse" />
+              <BellRing className="w-5 h-5 text-blue-200" />
             </div>
             <div className="flex-1 min-w-0">
               <div className="text-xs font-black truncate">{liveRequestAlert.title}</div>
@@ -567,7 +567,7 @@ const TaibahAppShell: React.FC = () => {
       />
 
       {updateModalNode}
-    </>
+    </div>
   );
 };
 

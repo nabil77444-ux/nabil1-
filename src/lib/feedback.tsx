@@ -96,12 +96,12 @@ export const FeedbackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             (t.detail || '').trim() === (detail || '').trim()
         );
         if (alreadyVisible) return prev;
-        return [...prev.slice(-3), { id, variant, title, detail }];
+        return [...prev.slice(-1), { id, variant, title, detail }];
       });
       playFeedbackTone(variant);
       setTimeout(() => {
         dismiss(id);
-      }, 3600);
+      }, 3400);
     },
     [dismiss]
   );
@@ -139,17 +139,17 @@ export const FeedbackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       {children}
       <div
         aria-live="polite"
-        className="fixed top-[calc(env(safe-area-inset-top,0px)+0.75rem)] left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 w-[92vw] max-w-md safe-x pointer-events-none"
+        className="fixed top-[max(env(safe-area-inset-top,0px),12px)] left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 w-[90vw] max-w-md pointer-events-none"
       >
         {toasts.map((toast) => {
           const styles =
             toast.variant === 'success'
-              ? 'bg-emerald-700/95 border-[#D4AF37] text-white'
+              ? 'bg-emerald-700 border-emerald-300 text-white'
               : toast.variant === 'error'
-                ? 'bg-red-700/95 border-red-300 text-white'
+                ? 'bg-red-700 border-red-300 text-white'
                 : toast.variant === 'warning'
-                  ? 'bg-amber-600/95 border-amber-200 text-white'
-                  : 'bg-[#1A365D]/95 border-[#D4AF37] text-white';
+                  ? 'bg-amber-600 border-amber-200 text-white'
+                  : 'bg-[#12367A] border-blue-300 text-white';
 
           const Icon =
             toast.variant === 'success'
@@ -163,9 +163,9 @@ export const FeedbackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           return (
             <div
               key={toast.id}
-              className={`pointer-events-auto flex items-start gap-3 rounded-2xl border-2 px-4 py-3 shadow-xl transition-all duration-150 ${styles}`}
+              className={`pointer-events-auto flex items-start gap-3 rounded-2xl border px-4 py-3 shadow-lg transition-all duration-150 ${styles}`}
             >
-              <Icon className="w-5 h-5 shrink-0 mt-0.5 text-[#FDE68A]" />
+              <Icon className="w-5 h-5 shrink-0 mt-0.5 text-white" />
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-bold leading-snug">{toast.title}</p>
                 {toast.detail && (

@@ -131,7 +131,8 @@ def patch_main_activity() -> None:
             )
 
     post_create_block = (
-        "if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O "
+        "configureSystemBarsSafeFrame();\n"
+        "        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O "
         "&& getBridge() != null && getBridge().getWebView() != null) {\n"
         "            getBridge().getWebView().setImportantForAutofill("
         "android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);\n"
@@ -145,13 +146,49 @@ def patch_main_activity() -> None:
             src,
             count=1,
         )
-    elif "restoreActiveOtaBundlePath();" not in src:
-        src = re.sub(
-            r"(setImportantForAutofill\([^\)]*\);\s*\})",
-            r"\1\n        restoreActiveOtaBundlePath();",
-            src,
-            count=1,
-        )
+    else:
+        if "configureSystemBarsSafeFrame();" not in src:
+            src = re.sub(
+                r"(super\.onCreate\s*\(\s*savedInstanceState\s*\)\s*;)",
+                r"\1\n        configureSystemBarsSafeFrame();",
+                src,
+                count=1,
+            )
+        if "restoreActiveOtaBundlePath();" not in src:
+            src = re.sub(
+                r"(setImportantForAutofill\([^\)]*\);\s*\})",
+                r"\1\n        restoreActiveOtaBundlePath();",
+                src,
+                count=1,
+            )
+
+    safe_bars_method = """
+    private void configureSystemBarsSafeFrame() {
+        try {
+            android.view.Window window = getWindow();
+            if (window == null) return;
+            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, true);
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
+            int outerNavy = 0xFF0B162E;
+            window.setStatusBarColor(outerNavy);
+            window.setNavigationBarColor(outerNavy);
+            androidx.core.view.WindowInsetsControllerCompat controller =
+                    androidx.core.view.WindowCompat.getInsetsController(window, window.getDecorView());
+            if (controller != null) {
+                controller.setAppearanceLightStatusBars(false);
+                controller.setAppearanceLightNavigationBars(false);
+            }
+        } catch (Throwable ignored) {
+            // Non-fatal fallback on older OEM ROMs
+        }
+    }
+"""
+    if "private void configureSystemBarsSafeFrame()" not in src:
+        last_brace = src.rfind("}")
+        if last_brace != -1:
+            src = src[:last_brace] + safe_bars_method + "}\n"
 
     if "private void restoreActiveOtaBundlePath()" not in src:
         last_brace = src.rfind("}")

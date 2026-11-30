@@ -44,7 +44,7 @@ export const MandatoryPasswordChangeModal: React.FC = () => {
   return (
     <div
       dir="rtl"
-      className="taibah-app-frame min-h-[100dvh] w-full overflow-y-auto flex flex-col items-center justify-center bg-gradient-to-b from-[#0F172A] via-[#1A365D] to-[#0F172A] p-4 safe-top safe-bottom"
+      className="taibah-app-frame overflow-y-auto taibah-scroll flex flex-col items-center justify-center bg-gradient-to-b from-[#0F2147] via-[#12367A] to-[#0F2147] p-4"
     >
       <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] dark:border-blue-500/45 shadow-2xl overflow-hidden">
         {/* Royal Brand Header */}
