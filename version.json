@@ -1,0 +1,39 @@
+{
+  "version": "2.1.41",
+  "buildNumber": 41,
+  "versionCode": 1041,
+  "nativeVersion": "2.1.0",
+  "minNativeVersion": "2.1.0",
+  "bundleSizeBytes": 2249576,
+  "sizeBytes": 2249576,
+  "updateSizeBytes": 2249576,
+  "sizeText": "2.1 ميجابايت",
+  "updateSizeText": "2.1 ميجابايت",
+  "sizeMb": 2.15,
+  "releaseTitle": "منع تكرار الأسماء + نظام الحساب الإجمالي وتسليم المبالغ",
+  "releaseSummary": "دمج وحذف الأسماء المكررة جذرياً، وإضافة شاشة الحساب الإجمالي لتسليم المبالغ والخصم الفوري وإصدار سندات القبض للوكلاء والعملاء.",
+  "changes": [
+    {
+      "type": "fix",
+      "text": "دمج وحذف جميع الأسماء والأرقام المكررة جذرياً ومنع تسجيل أي اسم أو رقم مكرر مستقبلاً دون فقدان أي قيد"
+    },
+    {
+      "type": "improve",
+      "text": "إضافة نظام «الحساب الإجمالي وتسليم المبالغ» لمعرفة ما عند الوكلاء والعملاء وتسجيل التسليم مع الخصم الفوري وسند قبض واتساب وPDF"
+    },
+    {
+      "type": "improve",
+      "text": "إظهار عناوين تبويب المحاسبة والديون كاملة بدون اقتطاع مع ربط لحظي وأوفلاين لرصيد كل وكيل وعميل"
+    }
+  ],
+  "notes": "دمج وحذف الأسماء المكررة جذرياً، وإضافة شاشة الحساب الإجمالي لتسليم المبالغ والخصم الفوري وإصدار سندات القبض للوكلاء والعملاء.\n• دمج وحذف جميع الأسماء والأرقام المكررة جذرياً ومنع تسجيل أي اسم أو رقم مكرر مستقبلاً دون فقدان أي قيد\n• إضافة نظام «الحساب الإجمالي وتسليم المبالغ» لمعرفة ما عند الوكلاء والعملاء وتسجيل التسليم مع الخصم الفوري وسند قبض واتساب وPDF\n• إظهار عناوين تبويب المحاسبة والديون كاملة بدون اقتطاع مع ربط لحظي وأوفلاين لرصيد كل وكيل وعميل",
+  "bundleUrl": "https://raw.githubusercontent.com/nabil77444-ux/nabil1-/ota-dist/update.zip?v=41",
+  "otaUrl": "https://raw.githubusercontent.com/nabil77444-ux/nabil1-/ota-dist/update.zip?v=41",
+  "bundleMirrors": [
+    "https://raw.githubusercontent.com/nabil77444-ux/nabil1-/ota-dist/update.zip?v=41",
+    "https://cdn.jsdelivr.net/gh/nabil77444-ux/nabil1-@ota-dist/update.zip?v=41",
+    "https://github.com/nabil77444-ux/nabil1-/releases/latest/download/update.zip"
+  ],
+  "apkUrl": "https://github.com/nabil77444-ux/nabil1-/releases/latest/download/TaibahNet-Cards.apk",
+  "publishedAt": "2026-12-04T11:12:27Z"
+}
