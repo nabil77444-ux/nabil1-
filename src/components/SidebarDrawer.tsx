@@ -18,6 +18,7 @@ import {
   ShoppingBag,
   UserCheck,
   Users,
+  Wallet,
   X,
   Zap,
 } from 'lucide-react';
@@ -110,6 +111,13 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
       label: 'العملاء والدفتر المحاسبي',
       icon: Users,
       iconBg: 'bg-gradient-to-br from-teal-500 to-emerald-800 text-white',
+      visible: true,
+    },
+    {
+      route: 'total_accounts',
+      label: 'الحساب الإجمالي وتسليم المبالغ',
+      icon: Wallet,
+      iconBg: 'bg-gradient-to-br from-emerald-600 to-[#1A365D] text-[#FDE68A]',
       visible: true,
     },
     {

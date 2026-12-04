@@ -85,6 +85,8 @@ const loadStockCount = () =>
   import('./StockCountScreen').then((m) => ({ default: m.StockCountScreen }));
 const loadTaskScheduler = () =>
   import('./TaskScheduler').then((m) => ({ default: m.TaskScheduler }));
+const loadTotalAccounts = () =>
+  import('./TotalAccountsScreen').then((m) => ({ default: m.TotalAccountsScreen }));
 
 const SalesListScreen = lazy(loadSalesList);
 const WholesaleCardsScreen = lazy(loadWholesaleCards);
@@ -96,6 +98,7 @@ const ReportsCenterScreen = lazy(loadReportsCenter);
 const RecallCardsPanel = lazy(loadRecallCardsPanel);
 const StockCountScreen = lazy(loadStockCount);
 const TaskScheduler = lazy(loadTaskScheduler);
+const TotalAccountsScreen = lazy(loadTotalAccounts);
 
 let preloadedOnce = false;
 export function preloadCoreSubScreens(): void {
@@ -522,7 +525,21 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
         onBack={onBack}
       >
         <Suspense fallback={<LazyFallback />}>
-          <CustomersLedgerScreen hideNumbers={hideNumbers} />
+          <CustomersLedgerScreen hideNumbers={hideNumbers} onNavigate={onNavigate} />
+        </Suspense>
+      </SubScreenShell>
+    );
+  }
+
+  if (route === 'total_accounts') {
+    return (
+      <SubScreenShell
+        title="الحساب الإجمالي وتسليم المبالغ"
+        subtitle="كم عند الوكلاء والعملاء • سندات القبض والخصم الفوري"
+        onBack={onBack}
+      >
+        <Suspense fallback={<LazyFallback />}>
+          <TotalAccountsScreen hideNumbers={hideNumbers} />
         </Suspense>
       </SubScreenShell>
     );
@@ -564,7 +581,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
         onBack={onBack}
       >
         <Suspense fallback={<LazyFallback />}>
-          <AgentsManagementScreen hideNumbers={hideNumbers} />
+          <AgentsManagementScreen hideNumbers={hideNumbers} onNavigate={onNavigate} />
         </Suspense>
       </SubScreenShell>
     );
@@ -579,7 +596,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
         fixedViewport
       >
         <Suspense fallback={<LazyFallback />}>
-          <ReportsCenterScreen hideNumbers={hideNumbers} />
+          <ReportsCenterScreen hideNumbers={hideNumbers} onNavigate={onNavigate} />
         </Suspense>
       </SubScreenShell>
     );

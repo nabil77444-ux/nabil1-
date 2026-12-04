@@ -362,6 +362,48 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "taskType", "recurrence", "scheduledForMs", "status", "autoBackupBeforeReset", "runCount", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "PaymentReceiptDoc": {
+      "title": "PaymentReceiptDoc",
+      "description": "Immutable payment delivery receipt (سند قبض) recording instant balance deduction for agents and clients",
+      "type": "object",
+      "properties": {
+        "receiptNo": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetKind": { "type": "string", "enum": ["user", "customer"] },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "userPhone": { "type": "string", "maxLength": 25 },
+        "userRole": { "type": "string", "enum": ["agent", "client"] },
+        "parentAgentId": { "type": "string", "maxLength": 128 },
+        "amountPaid": { "type": "number" },
+        "previousBalance": { "type": "number" },
+        "newRemainingBalance": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "transfer", "bank", "other"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "receivedById": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "receivedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "receivedByRole": { "type": "string", "enum": ["super_admin", "agent"] },
+        "idempotencyKey": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "linkedCustomerId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "receiptNo",
+        "userId",
+        "targetKind",
+        "userName",
+        "userRole",
+        "parentAgentId",
+        "amountPaid",
+        "previousBalance",
+        "newRemainingBalance",
+        "paymentMethod",
+        "receivedById",
+        "receivedByName",
+        "receivedByRole",
+        "idempotencyKey",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -383,6 +425,7 @@
     "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLogDoc" }, "description": "Legacy alias audit logs collection for historical account recovery" },
     "/settings/{settingId}": { "schema": { "$ref": "#/entities/AppSettingsDoc" }, "description": "Global Taibah Net configuration" },
     "/app_meta/{docId}": { "schema": { "$ref": "#/entities/AppUpdateMetaDoc" }, "description": "Lightweight OTA update manifest mirror (latest_update)" },
-    "/scheduledTasks/{taskId}": { "schema": { "$ref": "#/entities/ScheduledTaskDoc" }, "description": "Super Admin scheduled automated operations" }
+    "/scheduledTasks/{taskId}": { "schema": { "$ref": "#/entities/ScheduledTaskDoc" }, "description": "Super Admin scheduled automated operations" },
+    "/paymentReceipts/{receiptId}": { "schema": { "$ref": "#/entities/PaymentReceiptDoc" }, "description": "Immutable payment delivery receipts (سندات القبض) for agents and clients" }
   }
 }

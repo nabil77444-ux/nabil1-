@@ -20,7 +20,8 @@ export type AppRoute =
   | 'settings'
   | 'audit_logs'
   | 'backup'
-  | 'task_scheduler';
+  | 'task_scheduler'
+  | 'total_accounts';
 
 export const SUPER_ADMIN_CONFIG = {
   name: 'نبيل العرشي',
@@ -766,4 +767,37 @@ export interface ScheduledTaskDoc {
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
+
+export type PaymentDeliveryMethod = 'cash' | 'transfer' | 'bank' | 'other';
+
+export interface PaymentReceiptDoc {
+  id: string;
+  receiptNo: string;
+  userId: string;
+  targetKind: 'user' | 'customer';
+  userName: string;
+  userPhone?: string;
+  userRole: 'agent' | 'client';
+  parentAgentId: string;
+  amountPaid: number;
+  previousBalance: number;
+  newRemainingBalance: number;
+  paymentMethod: PaymentDeliveryMethod;
+  note?: string;
+  receivedById: string;
+  receivedByName: string;
+  receivedByRole: 'super_admin' | 'agent';
+  idempotencyKey: string;
+  linkedCustomerId?: string;
+  createdAt?: Timestamp;
+}
+
+export interface DeduplicationResult {
+  mergedGroups: number;
+  deletedCustomers: number;
+  deletedClients: number;
+  migratedEntries: number;
+  summary: string;
+}
+
 

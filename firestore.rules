@@ -1168,5 +1168,79 @@ service cloud.firestore {
         ]);
       allow delete: if isValidId(taskId) && isSuperAdmin();
     }
+
+    // =========================================================================
+    // 17. Payment Delivery Receipts (سندات القبض — Strict Role Isolation)
+    // =========================================================================
+    function isValidPaymentReceiptDoc(data) {
+      return data.keys().hasAll([
+          'receiptNo', 'userId', 'targetKind', 'userName', 'userRole',
+          'parentAgentId', 'amountPaid', 'previousBalance', 'newRemainingBalance',
+          'paymentMethod', 'receivedById', 'receivedByName', 'receivedByRole',
+          'idempotencyKey', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'receiptNo', 'userId', 'targetKind', 'userName', 'userPhone', 'userRole',
+          'parentAgentId', 'amountPaid', 'previousBalance', 'newRemainingBalance',
+          'paymentMethod', 'note', 'receivedById', 'receivedByName', 'receivedByRole',
+          'idempotencyKey', 'linkedCustomerId', 'createdAt'
+        ]) &&
+        isValidString(data.receiptNo, 3, 40) &&
+        isValidId(data.userId) &&
+        data.targetKind in ['user', 'customer'] &&
+        isValidString(data.userName, 1, 100) &&
+        (!('userPhone' in data) || isValidString(data.userPhone, 0, 25)) &&
+        data.userRole in ['agent', 'client'] &&
+        isValidString(data.parentAgentId, 0, 128) &&
+        data.amountPaid is number && data.amountPaid > 0 && data.amountPaid <= 1000000000 &&
+        data.previousBalance is number && data.previousBalance >= -1000000000 && data.previousBalance <= 1000000000 &&
+        data.newRemainingBalance is number && data.newRemainingBalance >= -1000000000 && data.newRemainingBalance <= 1000000000 &&
+        data.paymentMethod in ['cash', 'transfer', 'bank', 'other'] &&
+        (!('note' in data) || isValidString(data.note, 0, 300)) &&
+        isValidId(data.receivedById) &&
+        isValidString(data.receivedByName, 1, 100) &&
+        data.receivedByRole in ['super_admin', 'agent'] &&
+        isValidId(data.idempotencyKey) &&
+        (!('linkedCustomerId' in data) || isValidString(data.linkedCustomerId, 0, 128)) &&
+        data.createdAt is timestamp;
+    }
+
+    match /paymentReceipts/{receiptId} {
+      allow get: if isValidId(receiptId) && isSignedIn() && (
+        isSuperAdmin() ||
+        existing().userId == request.auth.uid ||
+        existing().receivedById == request.auth.uid ||
+        existing().parentAgentId == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isSuperAdmin() ||
+        resource.data.userId == request.auth.uid ||
+        resource.data.receivedById == request.auth.uid ||
+        resource.data.parentAgentId == request.auth.uid
+      );
+      allow create: if isValidId(receiptId) && isSignedIn() && isValidPaymentReceiptDoc(incoming()) &&
+        incoming().receivedById == request.auth.uid &&
+        incoming().createdAt == request.time && (
+          isSuperAdmin() ||
+          (
+            incoming().receivedByRole == 'agent' &&
+            incoming().userRole == 'client' &&
+            incoming().userId != request.auth.uid &&
+            incoming().parentAgentId == request.auth.uid && (
+              (
+                incoming().targetKind == 'user' &&
+                isParentAgentOfOwner(incoming().userId)
+              ) ||
+              (
+                incoming().targetKind == 'customer' &&
+                exists(/databases/$(database)/documents/customers/$(incoming().userId)) &&
+                get(/databases/$(database)/documents/customers/$(incoming().userId)).data.ownerId == request.auth.uid
+              )
+            )
+          )
+        );
+      allow update: if false;
+      allow delete: if isValidId(receiptId) && isSuperAdmin();
+    }
   }
 }

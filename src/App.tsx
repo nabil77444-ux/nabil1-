@@ -57,6 +57,7 @@ const VALID_ROUTES: AppRoute[] = [
   'audit_logs',
   'backup',
   'task_scheduler',
+  'total_accounts',
 ];
 
 function isNativePlatformSafe(): boolean {

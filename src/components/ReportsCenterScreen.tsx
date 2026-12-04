@@ -46,6 +46,7 @@ import {
   formatYER,
   getRoleArabicLabel,
   SUPER_ADMIN_CONFIG,
+  type AppRoute,
   type CardDoc,
   type SaleDoc,
   type UserProfile,
@@ -54,6 +55,7 @@ import { formatNumEn } from '../utils/salesBreakdown';
 
 interface ReportsCenterScreenProps {
   hideNumbers: boolean;
+  onNavigate?: (route: AppRoute) => void;
 }
 
 type ReportTabId = 'customer_sales' | 'available_stock' | 'topup_history' | 'accounting_debts';
@@ -568,7 +570,10 @@ AccountingPersonCard.displayName = 'AccountingPersonCard';
 // ============================================================================
 // MAIN REPORTS CENTER SCREEN (4 Completely Independent Tabs, Zero Duplication)
 // ============================================================================
-export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({ hideNumbers }) => {
+export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
+  hideNumbers,
+  onNavigate,
+}) => {
   const {
     profile,
     sales,
@@ -1705,7 +1710,7 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({ hideNu
   return (
     <div dir="rtl" className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
       {/* 4 COMPLETELY INDEPENDENT COLOR-CODED TABS */}
-      <div className="shrink-0 grid grid-cols-2 gap-2.5">
+      <div className="shrink-0 grid grid-cols-2 gap-2">
         {TABS.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -1714,12 +1719,12 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({ hideNu
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`h-12 px-3 rounded-2xl border-2 text-xs font-extrabold flex items-center justify-center gap-2 transition-all whitespace-nowrap ${
+              className={`min-h-[48px] px-2 sm:px-3 py-1.5 rounded-2xl border-2 text-[11px] sm:text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all leading-tight text-center ${
                 active ? tab.activeClass : tab.inactiveClass
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" />
-              <span className="truncate">{tab.label}</span>
+              <span>{tab.label}</span>
             </button>
           );
         })}
@@ -1727,12 +1732,12 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({ hideNu
 
       {/* FIXED PINNED HEADER FOR TAB 4 («المحاسبة والديون»): ALWAYS VISIBLE TOTAL AMOUNTS DUE */}
       {activeTab === 'accounting_debts' && (
-        <div className="shrink-0 rounded-2xl bg-gradient-to-l from-[#0F2147] via-[#12367A] to-[#1D4ED8] border-2 border-[#F59E0B]/85 px-3.5 py-2.5 text-white shadow-md">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-[11px] font-extrabold text-amber-200 flex items-center gap-1.5">
+        <div className="shrink-0 rounded-2xl bg-gradient-to-l from-[#0F2147] via-[#12367A] to-[#1D4ED8] border-2 border-[#F59E0B]/85 px-3.5 py-2.5 text-white shadow-md space-y-2">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] sm:text-xs font-extrabold text-amber-200 flex items-center gap-1.5 leading-snug">
                 <Wallet className="w-4 h-4 text-[#FDE68A] shrink-0" />
-                <span className="truncate">إجمالي المبالغ المستحقة (الديون)</span>
+                <span>إجمالي المبالغ المستحقة (الديون)</span>
               </div>
               <div
                 className={`mt-0.5 text-xl sm:text-2xl font-black tracking-tight tabular-nums whitespace-nowrap ${
@@ -1761,6 +1766,17 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({ hideNu
               </span>
             </div>
           </div>
+
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('total_accounts')}
+              className="w-full min-h-[36px] rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm border border-emerald-300/50"
+            >
+              <Wallet className="w-3.5 h-3.5 text-[#FDE68A] shrink-0" />
+              <span>الحساب الإجمالي وتسليم المبالغ والخصم الفوري</span>
+            </button>
+          )}
         </div>
       )}
 

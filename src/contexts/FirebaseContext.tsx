@@ -62,10 +62,13 @@ import {
   type BotGatewayConfigDoc,
   type CardDoc,
   type CustomerAccount,
+  type DeduplicationResult,
   type LedgerEntry,
   type NotificationDoc,
   type PackageDoc,
   type PasswordResetRequest,
+  type PaymentDeliveryMethod,
+  type PaymentReceiptDoc,
   type RecallCardsInput,
   type RecallCardsResult,
   type RegistrationRequest,
@@ -121,14 +124,27 @@ import { autoSyncEngine, type AutoSyncSnapshot } from '../services/autoSyncEngin
 import {
   enqueueOfflineOp,
   getOfflineSyncQueue,
+  loadCachedPaymentReceipts,
   loadCachedTopupRequests,
   offlineCustomerOpToDoc,
   offlineLedgerOpToDoc,
+  offlinePaymentReceiptOpToDoc,
   offlineTopupOpToDoc,
   removeOfflineOp,
+  saveCachedPaymentReceipts,
   saveCachedTopupRequests,
   type OfflineQueuedOp,
 } from '../lib/offlineSyncQueue';
+import {
+  buildAccountDedupeKey,
+  buildDeterministicLedgerDocId,
+  deduplicateCustomersForDisplay,
+  deduplicateUsersForDisplay,
+  findDuplicateCustomer,
+  findDuplicateUser,
+  normalizeYemeniPhone,
+  pickCanonicalCustomer,
+} from '../utils/deduplication';
 import { setGlobalShareTemplates } from '../utils/shareExport';
 import {
   clearActiveSession,
@@ -205,7 +221,9 @@ interface FirebaseContextValue {
   personalStockSplit: PersonalStockSplit;
   sales: SaleDoc[];
   customers: CustomerAccount[];
+  duplicateCustomerCount: number;
   ledgerEntries: LedgerEntry[];
+  paymentReceipts: PaymentReceiptDoc[];
   notifications: NotificationDoc[];
   unreadNotificationsCount: number;
   pendingRegistrations: RegistrationRequest[];
@@ -288,6 +306,7 @@ interface FirebaseContextValue {
     notes?: string;
     initialDebit?: number;
     initialCredit?: number;
+    onDuplicateFound?: (existing: CustomerAccount) => void;
   }) => Promise<CustomerAccount | null>;
   updateCustomerAccount: (
     customerId: string,
@@ -301,6 +320,20 @@ interface FirebaseContextValue {
     description: string;
   }) => Promise<boolean>;
   deleteLedgerEntry: (entry: LedgerEntry) => Promise<void>;
+  deduplicateCustomerAccounts: (options?: { silent?: boolean }) => Promise<DeduplicationResult>;
+  recordPaymentReceipt: (input: {
+    targetKind: 'user' | 'customer';
+    userId: string;
+    userName: string;
+    userPhone?: string;
+    userRole: 'agent' | 'client';
+    parentAgentId?: string;
+    amountPaid: number;
+    currentBalance: number;
+    paymentMethod: PaymentDeliveryMethod;
+    note?: string;
+    linkedCustomerId?: string;
+  }) => Promise<{ ok: boolean; receipt?: PaymentReceiptDoc; error?: string; offline?: boolean }>;
   // Topup Requests
   submitTopupRequest: (input: {
     items: TopupLineItem[];
@@ -318,6 +351,7 @@ interface FirebaseContextValue {
     role: 'agent' | 'client';
     parentAgentId?: string;
     discountRate?: number;
+    onDuplicateFound?: (existing: UserProfile) => void;
   }) => Promise<boolean>;
   updateManagedUser: (
     uid: string,
@@ -834,6 +868,9 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       : []
   );
   const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>([]);
+  const [paymentReceipts, setPaymentReceipts] = useState<PaymentReceiptDoc[]>(() =>
+    cachedProfileInitial?.uid ? loadCachedPaymentReceipts(cachedProfileInitial.uid) : []
+  );
   const [notifications, setNotifications] = useState<NotificationDoc[]>([]);
   const [pendingRegistrations, setPendingRegistrations] = useState<RegistrationRequest[]>([]);
   const [recentBotRegistrations, setRecentBotRegistrations] = useState<RegistrationRequest[]>([]);
@@ -2655,6 +2692,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       'customers',
       'reports',
       'backup',
+      'total_accounts',
     ].includes(activeRoute);
 
     const needsCustomers = [
@@ -2665,9 +2703,10 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       'sales_list',
       'reports',
       'backup',
+      'total_accounts',
     ].includes(activeRoute);
 
-    const needsLedger = ['customers', 'reports'].includes(activeRoute);
+    const needsLedger = ['customers', 'reports', 'total_accounts'].includes(activeRoute);
 
     const needsManagedUsers =
       (isAdmin || isAgent) &&
@@ -2681,7 +2720,15 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         'reports',
         'topup_requests',
         'backup',
+        'total_accounts',
       ].includes(activeRoute);
+
+    const needsPaymentReceipts = [
+      'total_accounts',
+      'customers',
+      'agents_management',
+      'reports',
+    ].includes(activeRoute);
 
     const needsAuditLogs = isAdmin && activeRoute === 'audit_logs';
 
@@ -2886,6 +2933,42 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             }
           })
           .catch((err) => handleFirestoreError(err, OperationType.LIST, 'users'));
+      }
+    }
+
+    if (needsPaymentReceipts) {
+      const cachedRecs = loadCachedPaymentReceipts(activeUser.uid);
+      if (cachedRecs.length > 0) {
+        setPaymentReceipts((prev) => (prev.length >= cachedRecs.length ? prev : cachedRecs));
+      }
+      if (cloudAuthReady) {
+        const queries = isAdmin
+          ? [query(collection(db, 'paymentReceipts'), limit(200))]
+          : isAgent
+            ? [
+                query(collection(db, 'paymentReceipts'), where('receivedById', '==', activeUser.uid), limit(150)),
+                query(collection(db, 'paymentReceipts'), where('userId', '==', activeUser.uid), limit(100)),
+                query(collection(db, 'paymentReceipts'), where('parentAgentId', '==', activeUser.uid), limit(150)),
+              ]
+            : [query(collection(db, 'paymentReceipts'), where('userId', '==', activeUser.uid), limit(150))];
+
+        void Promise.allSettled(queries.map((q) => getDocs(q)))
+          .then((results) => {
+            if (cancelled) return;
+            const byId = new Map<string, PaymentReceiptDoc>();
+            for (const r of results) {
+              if (r.status !== 'fulfilled') continue;
+              for (const d of r.value.docs) {
+                byId.set(d.id, { id: d.id, ...(d.data() as Omit<PaymentReceiptDoc, 'id'>) });
+              }
+            }
+            const sorted = Array.from(byId.values()).sort(
+              (a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0)
+            );
+            setPaymentReceipts(sorted);
+            saveCachedPaymentReceipts(activeUser.uid, sorted);
+          })
+          .catch((err) => handleFirestoreError(err, OperationType.LIST, 'paymentReceipts'));
       }
     }
 
@@ -3131,8 +3214,26 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return [...queuedTopups.filter((t) => !liveIds.has(t.id)), ...topupRequests];
   }, [pendingOfflineOps, topupRequests, profile?.uid, firebaseUser?.uid]);
 
-  const mergedCustomers = useMemo(() => {
+  const mergedPaymentReceipts = useMemo(() => {
     const uid = profile?.uid || firebaseUser?.uid;
+    const queued = pendingOfflineOps
+      .filter((op) => op.kind === 'payment_receipt' && (!uid || op.ownerUid === uid))
+      .map(offlinePaymentReceiptOpToDoc)
+      .filter((x): x is PaymentReceiptDoc => Boolean(x));
+    const liveIds = new Set(paymentReceipts.map((r) => r.id));
+    const liveKeys = new Set(paymentReceipts.map((r) => r.idempotencyKey));
+    const combined = [
+      ...queued.filter((r) => !liveIds.has(r.id) && !liveKeys.has(r.idempotencyKey)),
+      ...paymentReceipts,
+    ];
+    return combined.sort(
+      (a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0)
+    );
+  }, [paymentReceipts, pendingOfflineOps, profile?.uid, firebaseUser?.uid]);
+
+  const { mergedCustomers, duplicateCustomerCount } = useMemo(() => {
+    const uid = profile?.uid || firebaseUser?.uid;
+    const isAdmin = profile?.role === 'super_admin';
     const queuedCustomers = pendingOfflineOps
       .filter((op) => op.kind === 'create_customer' && (!uid || op.ownerUid === uid))
       .map(offlineCustomerOpToDoc)
@@ -3140,15 +3241,31 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const queuedLedgers = pendingOfflineOps.filter(
       (op) => op.kind === 'ledger_entry' && (!uid || op.ownerUid === uid) && op.ledger
     );
+    const queuedReceipts = pendingOfflineOps.filter(
+      (op) => op.kind === 'payment_receipt' && (!uid || op.ownerUid === uid) && op.paymentReceipt
+    );
     const liveIds = new Set(customers.map((c) => c.id));
-    const combined = [
+    const combinedRaw = [
       ...queuedCustomers.filter((c) => !liveIds.has(c.id)),
       ...customers,
     ];
-    if (queuedLedgers.length === 0) return combined;
-    return combined.map((c) => {
-      const entries = queuedLedgers.filter((op) => op.ledger?.customerId === c.id);
-      if (entries.length === 0) return c;
+    // UI-layer zero-duplicate guarantee (Map keyed by normalized phone / Arabic name)
+    const deduped = deduplicateCustomersForDisplay(combinedRaw, { scopeByOwner: !isAdmin });
+    const withOfflineAdjustments = deduped.unique.map((c) => {
+      const entries = queuedLedgers.filter(
+        (op) =>
+          op.ledger?.customerId === c.id ||
+          deduped.aliasToCanonicalId.get(op.ledger?.customerId || '') === c.id
+      );
+      const receiptsForCust = queuedReceipts.filter((op) => {
+        const pr = op.paymentReceipt!;
+        if (pr.targetKind === 'customer' && pr.userId === c.id) return true;
+        if (pr.linkedCustomerId && pr.linkedCustomerId === c.id) return true;
+        const cPhone = normalizeYemeniPhone(c.phone);
+        const rPhone = normalizeYemeniPhone(pr.userPhone);
+        return cPhone.length >= 7 && rPhone === cPhone;
+      });
+      if (entries.length === 0 && receiptsForCust.length === 0) return c;
       let totalDebit = Number(c.totalDebit) || 0;
       let totalCredit = Number(c.totalCredit) || 0;
       let balance = Number(c.balance) || 0;
@@ -3164,9 +3281,35 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           balance -= l.amount;
         }
       }
+      for (const op of receiptsForCust) {
+        const pr = op.paymentReceipt!;
+        totalCredit += pr.amountPaid;
+        balance -= pr.amountPaid;
+      }
       return { ...c, totalDebit, totalCredit, balance };
     });
-  }, [customers, pendingOfflineOps, profile?.uid, firebaseUser?.uid]);
+    return {
+      mergedCustomers: withOfflineAdjustments,
+      duplicateCustomerCount: deduped.duplicateCount,
+    };
+  }, [customers, pendingOfflineOps, profile?.role, profile?.uid, firebaseUser?.uid]);
+
+  const mergedManagedUsers = useMemo(() => {
+    const uid = profile?.uid || firebaseUser?.uid;
+    const deduped = deduplicateUsersForDisplay(managedUsers);
+    const queuedReceipts = pendingOfflineOps.filter(
+      (op) => op.kind === 'payment_receipt' && (!uid || op.ownerUid === uid) && op.paymentReceipt
+    );
+    if (queuedReceipts.length === 0) return deduped;
+    return deduped.map((u) => {
+      const myReceipts = queuedReceipts.filter(
+        (op) => op.paymentReceipt?.targetKind === 'user' && op.paymentReceipt?.userId === u.uid
+      );
+      if (myReceipts.length === 0) return u;
+      const deducted = myReceipts.reduce((sum, op) => sum + (op.paymentReceipt?.amountPaid || 0), 0);
+      return { ...u, balance: (Number(u.balance) || 0) - deducted };
+    });
+  }, [managedUsers, pendingOfflineOps, profile?.uid, firebaseUser?.uid]);
 
   const mergedLedgerEntries = useMemo(() => {
     const uid = profile?.uid || firebaseUser?.uid;
@@ -3682,6 +3825,81 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               updatedAt: serverTimestamp(),
             });
           });
+          removeOfflineOp(op.clientOpId);
+          syncedOpsCount++;
+          if (nowAtFlushStart - op.createdAtMs >= 5000) deferredSyncedCount++;
+        } else if (op.kind === 'payment_receipt' && op.paymentReceipt) {
+          const r = op.paymentReceipt;
+          const receiptRef = doc(db, 'paymentReceipts', r.receiptId);
+          const existingRec = await getDoc(receiptRef).catch(() => null);
+          if (!existingRec?.exists()) {
+            const batch = writeBatch(db);
+            batch.set(receiptRef, {
+              receiptNo: r.receiptNo.slice(0, 40),
+              userId: r.userId,
+              targetKind: r.targetKind,
+              userName: r.userName.slice(0, 100),
+              ...(r.userPhone ? { userPhone: r.userPhone.slice(0, 25) } : {}),
+              userRole: r.userRole,
+              parentAgentId: (r.parentAgentId || '').slice(0, 128),
+              amountPaid: r.amountPaid,
+              previousBalance: r.previousBalance,
+              newRemainingBalance: r.newRemainingBalance,
+              paymentMethod: r.paymentMethod,
+              ...(r.note ? { note: r.note.slice(0, 300) } : {}),
+              receivedById: activeUser.uid,
+              receivedByName: r.receivedByName.slice(0, 100),
+              receivedByRole: r.receivedByRole,
+              idempotencyKey: r.idempotencyKey,
+              ...(r.linkedCustomerId ? { linkedCustomerId: r.linkedCustomerId } : {}),
+              createdAt: serverTimestamp(),
+            });
+
+            if (r.targetKind === 'user') {
+              const userRef = doc(db, 'users', r.userId);
+              const uSnap = await getDoc(userRef).catch(() => null);
+              if (uSnap?.exists()) {
+                const curBal = Number((uSnap.data() as UserProfile).balance) || 0;
+                batch.update(userRef, {
+                  balance: curBal - r.amountPaid,
+                  updatedAt: serverTimestamp(),
+                });
+              }
+              const clientRef = doc(db, 'clients', r.userId);
+              const cSnap = await getDoc(clientRef).catch(() => null);
+              if (cSnap?.exists()) {
+                const curBal = Number((cSnap.data() as Partial<UserProfile>).balance) || 0;
+                batch.update(clientRef, {
+                  balance: curBal - r.amountPaid,
+                  updatedAt: serverTimestamp(),
+                });
+              }
+            }
+
+            if (r.linkedCustomerId) {
+              const custRef = doc(db, 'customers', r.linkedCustomerId);
+              const custSnap = await getDoc(custRef).catch(() => null);
+              if (custSnap?.exists()) {
+                const cData = custSnap.data() as CustomerAccount;
+                const nextCredit = (Number(cData.totalCredit) || 0) + r.amountPaid;
+                const nextBal = (Number(cData.totalDebit) || 0) - nextCredit;
+                batch.update(custRef, {
+                  totalCredit: nextCredit,
+                  balance: nextBal,
+                  updatedAt: serverTimestamp(),
+                });
+                batch.set(doc(db, 'ledgerEntries', `led_${r.receiptId}`.slice(0, 120)), {
+                  ownerId: activeUser.uid,
+                  customerId: r.linkedCustomerId,
+                  entryType: 'credit',
+                  amount: r.amountPaid,
+                  description: `سند قبض ${r.receiptNo}${r.note ? ` — ${r.note}` : ''}`.slice(0, 300),
+                  createdAt: serverTimestamp(),
+                });
+              }
+            }
+            await batch.commit();
+          }
           removeOfflineOp(op.clientOpId);
           syncedOpsCount++;
           if (nowAtFlushStart - op.createdAtMs >= 5000) deferredSyncedCount++;
@@ -5265,10 +5483,10 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       notes?: string;
       initialDebit?: number;
       initialCredit?: number;
+      onDuplicateFound?: (existing: CustomerAccount) => void;
     }): Promise<CustomerAccount | null> => {
       const ownerUid = auth.currentUser?.uid || firebaseUser?.uid || profile?.uid;
       if (!ownerUid) return null;
-      const customerId = generateSafeDocId('cust');
       const debit = Math.max(0, Number(input.initialDebit) || 0);
       const credit = Math.max(0, Number(input.initialCredit) || 0);
       const balance = debit - credit;
@@ -5278,9 +5496,35 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return null;
       }
 
+      const normPhone = normalizeYemeniPhone(input.phone || '');
+      const cleanPhone = (normPhone || (input.phone || '').trim()).slice(0, 20);
+
+      // Strict Duplicate Prevention (Local + Cache check by normalized phone or normalized name)
+      const localDuplicate = findDuplicateCustomer(
+        mergedCustomers,
+        { name: cleanName, phone: cleanPhone },
+        ownerUid
+      );
+      if (localDuplicate) {
+        input.onDuplicateFound?.(localDuplicate);
+        notifyWarning(
+          'هذا العميل/الرقم مسجّل مسبقاً',
+          `${localDuplicate.name}${localDuplicate.phone ? ` (${localDuplicate.phone})` : ''} — يمكنك فتح حسابه مباشرةً دون تكرار.`
+        );
+        return null;
+      }
+
+      // Deterministic ID guarantees zero duplicate documents across offline retries & multi-clicks
+      const customerId = buildDeterministicLedgerDocId({
+        ownerUid,
+        isSuperAdmin: profile?.role === 'super_admin',
+        phone: cleanPhone,
+        name: cleanName,
+      });
+
       const queueOfflineCustomer = () => {
         const op: OfflineQueuedOp = {
-          clientOpId: `op_${customerId}`,
+          clientOpId: `op_cust_${customerId}`,
           kind: 'create_customer',
           ownerUid,
           createdAtMs: Date.now(),
@@ -5288,7 +5532,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             customerId,
             ownerId: ownerUid,
             name: cleanName,
-            phone: (input.phone || '').slice(0, 20),
+            phone: cleanPhone,
             category: (input.category || 'عميل كروت').slice(0, 50),
             notes: (input.notes || '').slice(0, 500),
             initialDebit: debit,
@@ -5310,10 +5554,28 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       try {
+        // Server-side deterministic existence check before creating
+        const existingSnap = await getDoc(doc(db, 'customers', customerId)).catch(() => null);
+        if (existingSnap && existingSnap.exists()) {
+          const existingDoc: CustomerAccount = {
+            id: existingSnap.id,
+            ...(existingSnap.data() as Omit<CustomerAccount, 'id'>),
+          };
+          setCustomers((prev) =>
+            prev.some((c) => c.id === existingDoc.id) ? prev : [existingDoc, ...prev]
+          );
+          input.onDuplicateFound?.(existingDoc);
+          notifyWarning(
+            'هذا العميل/الرقم مسجّل مسبقاً',
+            `${existingDoc.name}${existingDoc.phone ? ` (${existingDoc.phone})` : ''} — يمكنك فتح حسابه مباشرةً.`
+          );
+          return null;
+        }
+
         await setDoc(doc(db, 'customers', customerId), {
           ownerId: auth.currentUser.uid,
           name: cleanName,
-          phone: (input.phone || '').slice(0, 20),
+          phone: cleanPhone,
           category: (input.category || 'عميل كروت').slice(0, 50),
           totalDebit: debit,
           totalCredit: credit,
@@ -5344,25 +5606,30 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           }).catch(() => {});
         }
 
-        void writeAuditLog('إضافة حساب عميل', `تم فتح حساب دفتر محاسبي: ${cleanName}`).catch(() => {});
-        notifySuccess(`تم إضافة حساب ${cleanName} بنجاح`);
-        return {
+        const createdDoc: CustomerAccount = {
           id: customerId,
           ownerId: auth.currentUser.uid,
           name: cleanName,
-          phone: input.phone,
+          phone: cleanPhone,
           category: input.category || 'عميل كروت',
           totalDebit: debit,
           totalCredit: credit,
           balance,
           notes: input.notes,
         };
+        setCustomers((prev) =>
+          prev.some((c) => c.id === customerId) ? prev : [createdDoc, ...prev]
+        );
+        void writeAuditLog('إضافة حساب عميل', `تم فتح حساب دفتر محاسبي: ${cleanName}`).catch(() => {});
+        autoSyncEngine.triggerPostOperationSync('customer_create');
+        notifySuccess(`تم إضافة حساب ${cleanName} بنجاح`);
+        return createdDoc;
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `customers/${customerId}`);
         return queueOfflineCustomer();
       }
     },
-    [firebaseUser, notifySuccess, notifyWarning, profile?.uid, writeAuditLog]
+    [firebaseUser, mergedCustomers, notifySuccess, notifyWarning, profile?.uid, writeAuditLog]
   );
 
   const updateCustomerAccount = useCallback(
@@ -5529,6 +5796,690 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     },
     [notifyError, notifySuccess]
+  );
+
+  // =========================================================================
+  // STRICT AUTO-DEDUPLICATION ENGINE (Safe Merge + Delete Excess Duplicates)
+  // =========================================================================
+  const deduplicateCustomerAccounts = useCallback(
+    async (options?: { silent?: boolean }): Promise<DeduplicationResult> => {
+      const empty: DeduplicationResult = {
+        mergedGroups: 0,
+        deletedCustomers: 0,
+        deletedClients: 0,
+        migratedEntries: 0,
+        summary: 'لا توجد سجلات مكررة.',
+      };
+      const activeUser = auth.currentUser || firebaseUser;
+      if (!activeUser || !profile) return empty;
+      if (!navigator.onLine || !auth.currentUser) {
+        if (!options?.silent) {
+          notifyWarning('تنظيف السجلات المكررة يتطلب اتصالاً بالإنترنت لتحديث قاعدة البيانات السحابية');
+        }
+        return empty;
+      }
+
+      const opKey = 'dedupe_customers_engine';
+      if (inFlightOpsRef.current.has(opKey)) {
+        return empty;
+      }
+      inFlightOpsRef.current.add(opKey);
+
+      try {
+        const isSuperAdminActor = profile.role === 'super_admin';
+        const customersQuery = isSuperAdminActor
+          ? collection(db, 'customers')
+          : query(collection(db, 'customers'), where('ownerId', '==', activeUser.uid));
+        const ledgerQuery = isSuperAdminActor
+          ? collection(db, 'ledgerEntries')
+          : query(collection(db, 'ledgerEntries'), where('ownerId', '==', activeUser.uid));
+
+        const [custSnap, ledSnap] = await Promise.all([
+          getDocs(customersQuery),
+          getDocs(ledgerQuery),
+        ]);
+
+        const allCustomers: CustomerAccount[] = custSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<CustomerAccount, 'id'>),
+        }));
+        const allEntries: LedgerEntry[] = ledSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<LedgerEntry, 'id'>),
+        }));
+
+        const entriesByCustId = new Map<string, LedgerEntry[]>();
+        const entryCountByCustId = new Map<string, number>();
+        for (const e of allEntries) {
+          const arr = entriesByCustId.get(e.customerId) || [];
+          arr.push(e);
+          entriesByCustId.set(e.customerId, arr);
+          entryCountByCustId.set(e.customerId, arr.length);
+        }
+
+        const linkedUserPhones = new Set<string>();
+        const linkedUserIds = new Set<string>();
+        const knownAgentUids = new Set<string>();
+        for (const u of managedUsers) {
+          const p = normalizeYemeniPhone(u.phone || '');
+          if (p) linkedUserPhones.add(p);
+          if (u.uid) linkedUserIds.add(u.uid);
+          if (u.role === 'agent') knownAgentUids.add(u.uid);
+        }
+
+        // Group customers strictly by owner scope + normalized phone/name key
+        const groups = new Map<string, CustomerAccount[]>();
+        for (const c of allCustomers) {
+          const scopeKey = isSuperAdminActor
+            ? knownAgentUids.has(c.ownerId)
+              ? c.ownerId
+              : 'admin_scope'
+            : activeUser.uid;
+          const dedupeKey = buildAccountDedupeKey({ phone: c.phone, name: c.name });
+          const fullKey = `${scopeKey}::${dedupeKey}`;
+          const arr = groups.get(fullKey) || [];
+          arr.push(c);
+          groups.set(fullKey, arr);
+        }
+
+        const batchOps: Array<(b: ReturnType<typeof writeBatch>) => void> = [];
+        let mergedGroups = 0;
+        let deletedDuplicates = 0;
+        let migratedEntries = 0;
+        const deletedCustomerIds = new Set<string>();
+        const updatedCanonicalMap = new Map<string, CustomerAccount>();
+        const migratedOldEntryIds = new Set<string>();
+        const migratedNewEntries: LedgerEntry[] = [];
+
+        for (const group of groups.values()) {
+          if (group.length <= 1) continue;
+          mergedGroups += 1;
+
+          const canonical = pickCanonicalCustomer(
+            group,
+            entryCountByCustId,
+            linkedUserPhones,
+            linkedUserIds
+          );
+          const duplicates = group.filter((c) => c.id !== canonical.id);
+
+          let mergedDebit = Math.max(0, Number(canonical.totalDebit) || 0);
+          let mergedCredit = Math.max(0, Number(canonical.totalCredit) || 0);
+          let bestPhone = normalizeYemeniPhone(canonical.phone || '') || (canonical.phone || '').trim();
+          let bestNotes = (canonical.notes || '').trim();
+          const canonicalOwnerId = canonical.ownerId || activeUser.uid;
+
+          for (const dup of duplicates) {
+            deletedDuplicates += 1;
+            deletedCustomerIds.add(dup.id);
+            const dupPhone = normalizeYemeniPhone(dup.phone || '') || (dup.phone || '').trim();
+            if (!bestPhone && dupPhone) bestPhone = dupPhone;
+            if (!bestNotes && dup.notes) bestNotes = dup.notes.trim();
+
+            const dupEntries = entriesByCustId.get(dup.id) || [];
+            if (dupEntries.length > 0) {
+              for (const oldEntry of dupEntries) {
+                migratedEntries += 1;
+                migratedOldEntryIds.add(oldEntry.id);
+                const newEntryId = generateSafeDocId('led');
+                const amt = Math.max(0, Number(oldEntry.amount) || 0);
+                if (oldEntry.entryType === 'debit') mergedDebit += amt;
+                else if (oldEntry.entryType === 'credit') mergedCredit += amt;
+                const cleanDesc = (oldEntry.description || 'قيد مدمج تلقائياً').slice(0, 300);
+
+                batchOps.push((b) =>
+                  b.set(doc(db, 'ledgerEntries', newEntryId), {
+                    ownerId: canonicalOwnerId,
+                    customerId: canonical.id,
+                    entryType: oldEntry.entryType,
+                    amount: amt,
+                    description: cleanDesc,
+                    createdAt: serverTimestamp(),
+                  })
+                );
+                batchOps.push((b) => b.delete(doc(db, 'ledgerEntries', oldEntry.id)));
+                migratedNewEntries.push({
+                  ...oldEntry,
+                  id: newEntryId,
+                  ownerId: canonicalOwnerId,
+                  customerId: canonical.id,
+                  description: cleanDesc,
+                });
+              }
+            } else {
+              // No individual entries on duplicate; safely carry forward any non-zero summary totals
+              const dDebit = Math.max(0, Number(dup.totalDebit) || 0);
+              const dCredit = Math.max(0, Number(dup.totalCredit) || 0);
+              mergedDebit += dDebit;
+              mergedCredit += dCredit;
+            }
+
+            batchOps.push((b) => b.delete(doc(db, 'customers', dup.id)));
+          }
+
+          const mergedBalance = mergedDebit - mergedCredit;
+          const updatedCanonical: CustomerAccount = {
+            ...canonical,
+            phone: bestPhone.slice(0, 20),
+            totalDebit: mergedDebit,
+            totalCredit: mergedCredit,
+            balance: mergedBalance,
+            notes: bestNotes.slice(0, 500),
+          };
+          updatedCanonicalMap.set(canonical.id, updatedCanonical);
+
+          batchOps.push((b) =>
+            b.update(doc(db, 'customers', canonical.id), {
+              phone: bestPhone.slice(0, 20),
+              totalDebit: mergedDebit,
+              totalCredit: mergedCredit,
+              balance: mergedBalance,
+              notes: bestNotes.slice(0, 500),
+              updatedAt: serverTimestamp(),
+            })
+          );
+        }
+
+        // Also clean excess duplicate orphan docs in `clients` collection (Super Admin only)
+        let cleanedClients = 0;
+        if (isSuperAdminActor) {
+          try {
+            const clientsSnap = await getDocs(collection(db, 'clients'));
+            const activeUserIds = new Set(managedUsers.map((u) => u.uid));
+            const clientByPhone = new Map<string, Array<{ id: string; hasUser: boolean; createdAtMs: number }>>();
+            for (const d of clientsSnap.docs) {
+              const data = d.data() as Record<string, unknown>;
+              const p = normalizeYemeniPhone(String(data.phone || ''));
+              if (p.length < 7) continue;
+              const ts = data.createdAt as { toMillis?: () => number } | undefined;
+              const arr = clientByPhone.get(p) || [];
+              arr.push({
+                id: d.id,
+                hasUser: activeUserIds.has(d.id),
+                createdAtMs: typeof ts?.toMillis === 'function' ? ts.toMillis() : Number.MAX_SAFE_INTEGER,
+              });
+              clientByPhone.set(p, arr);
+            }
+            for (const list of clientByPhone.values()) {
+              if (list.length <= 1) continue;
+              list.sort((a, b) => {
+                if (a.hasUser !== b.hasUser) return a.hasUser ? -1 : 1;
+                return a.createdAtMs - b.createdAtMs;
+              });
+              for (const extra of list.slice(1)) {
+                if (!extra.hasUser) {
+                  cleanedClients += 1;
+                  batchOps.push((b) => b.delete(doc(db, 'clients', extra.id)));
+                }
+              }
+            }
+          } catch {
+            // ignore non-critical clients cleanup errors
+          }
+        }
+
+        // Commit chunked writeBatches (max 320 ops per batch)
+        const CHUNK_SIZE = 320;
+        for (let i = 0; i < batchOps.length; i += CHUNK_SIZE) {
+          const b = writeBatch(db);
+          for (const applyOp of batchOps.slice(i, i + CHUNK_SIZE)) {
+            applyOp(b);
+          }
+          await b.commit();
+        }
+
+        // Update local state immediately
+        if (deletedCustomerIds.size > 0 || updatedCanonicalMap.size > 0) {
+          setCustomers((prev) =>
+            prev
+              .filter((c) => !deletedCustomerIds.has(c.id))
+              .map((c) => updatedCanonicalMap.get(c.id) || c)
+          );
+        }
+        if (migratedOldEntryIds.size > 0 || migratedNewEntries.length > 0) {
+          setLedgerEntries((prev) => [
+            ...migratedNewEntries,
+            ...prev.filter((e) => !migratedOldEntryIds.has(e.id)),
+          ]);
+        }
+
+        const totalRemoved = deletedDuplicates + cleanedClients;
+        const summary =
+          totalRemoved > 0
+            ? `تم فحص ${allCustomers.length} سجل ودمج ${mergedGroups} مجموعة وحذف ${totalRemoved} سجل مكرر${
+                migratedEntries > 0 ? ` (وترحيل ${migratedEntries} قيد بدون فقدان أي مبلغ)` : ''
+              }`
+            : `تم فحص ${allCustomers.length} سجل — قاعدة البيانات نظيفة تماماً بدون أي أسماء أو أرقام مكررة.`;
+
+        if (totalRemoved > 0) {
+          void writeAuditLog('تنظيف الأسماء المكررة', summary).catch(() => {});
+          autoSyncEngine.triggerPostOperationSync('deduplication');
+          notifySuccess(
+            `تم تنظيف ودمج ${totalRemoved} سجل مكرر بنجاح ✅${
+              migratedEntries > 0 ? ` — تم ترحيل ${migratedEntries} قيد محاسبي.` : ''
+            }`
+          );
+        } else if (!options?.silent) {
+          notifySuccess(`قاعدة البيانات نظيفة تماماً ✅ — ${summary}`);
+        }
+
+        return {
+          mergedGroups,
+          deletedCustomers: deletedDuplicates,
+          deletedClients: cleanedClients,
+          migratedEntries,
+          summary,
+        };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'customers/deduplicate');
+        if (!options?.silent) {
+          notifyError('تعذر إكمال تنظيف الأسماء المكررة');
+        }
+        return empty;
+      } finally {
+        inFlightOpsRef.current.delete(opKey);
+      }
+    },
+    [firebaseUser, managedUsers, notifyError, notifySuccess, notifyWarning, profile, writeAuditLog]
+  );
+
+  // =========================================================================
+  // TOTAL ACCOUNTS & INSTANT PAYMENT RECEIPT ENGINE (Online + Offline-First)
+  // =========================================================================
+  const recordPaymentReceipt = useCallback(
+    async (input: {
+      targetKind: 'user' | 'customer';
+      userId: string;
+      userName: string;
+      userPhone?: string;
+      userRole: 'agent' | 'client';
+      parentAgentId?: string;
+      amountPaid: number;
+      currentBalance: number;
+      paymentMethod: PaymentDeliveryMethod;
+      note?: string;
+      linkedCustomerId?: string;
+    }): Promise<{ ok: boolean; receipt?: PaymentReceiptDoc; error?: string; offline?: boolean }> => {
+      const activeUid = auth.currentUser?.uid || firebaseUser?.uid || profile?.uid;
+      if (!activeUid || !profile) {
+        return { ok: false, error: 'يرجى تسجيل الدخول أولاً.' };
+      }
+
+      // Strict RBAC enforcement
+      if (profile.role === 'client') {
+        const errMsg = 'صلاحية تسجيل استلام المبالغ متاحة للإدارة والوكلاء فقط.';
+        notifyError(errMsg);
+        return { ok: false, error: errMsg };
+      }
+
+      const isSuperAdminActor = profile.role === 'super_admin';
+      if (!isSuperAdminActor) {
+        if (input.userId === activeUid) {
+          const errMsg = 'لا يمكنك خصم أو تعديل رصيدك الشخصي؛ التسليم أمام الإدارة يُسجَّل من حساب المدير العام فقط.';
+          notifyError(errMsg);
+          return { ok: false, error: errMsg };
+        }
+        if (input.targetKind === 'user') {
+          const targetObj = managedUsers.find((u) => u.uid === input.userId);
+          const resolvedParent = input.parentAgentId || (targetObj ? resolveUserParentAgentId(targetObj) : '');
+          if (resolvedParent !== activeUid || (targetObj && targetObj.role !== 'client')) {
+            const errMsg = 'غير مصرح لك بتسجيل تسليم مبلغ إلا لعملائك التابعين فقط.';
+            notifyError(errMsg);
+            return { ok: false, error: errMsg };
+          }
+        } else {
+          const targetCust = mergedCustomers.find((c) => c.id === input.userId);
+          if (targetCust && targetCust.ownerId !== activeUid) {
+            const errMsg = 'غير مصرح لك بتعديل حساب عميل غير تابع لك.';
+            notifyError(errMsg);
+            return { ok: false, error: errMsg };
+          }
+        }
+      }
+
+      const amountPaid = Math.round((Number(input.amountPaid) || 0) * 100) / 100;
+      if (!Number.isFinite(amountPaid) || amountPaid <= 0) {
+        const errMsg = 'يرجى إدخال مبلغ صحيح أكبر من صفر.';
+        notifyWarning(errMsg);
+        return { ok: false, error: errMsg };
+      }
+
+      const opKey = `payment_rcpt_${input.userId}_${amountPaid}`;
+      if (inFlightOpsRef.current.has(opKey)) {
+        return { ok: false, error: 'جاري تسجيل سند القبض بالفعل...' };
+      }
+      inFlightOpsRef.current.add(opKey);
+
+      try {
+        // Generate unique sequential receipt number RC-YYYY-XXXX
+        const year = new Date().getFullYear();
+        const seqKey = `taibah_receipt_seq_${year}`;
+        let nextSeq = mergedPaymentReceipts.length + 1;
+        try {
+          const savedSeq = Number(localStorage.getItem(seqKey) || '0');
+          if (Number.isFinite(savedSeq) && savedSeq >= nextSeq) {
+            nextSeq = savedSeq + 1;
+          }
+          localStorage.setItem(seqKey, String(nextSeq));
+        } catch {
+          // ignore storage errors
+        }
+        const receiptNo = `RC-${year}-${String(nextSeq).padStart(4, '0')}`;
+        const receiptId = generateSafeDocId('rcpt');
+        const idempotencyKey = `pay_${receiptId}`;
+        const normPhone = normalizeYemeniPhone(input.userPhone || '');
+        const cleanPhone = (normPhone || (input.userPhone || '').trim()).slice(0, 25);
+        const cleanName = input.userName.trim().slice(0, 100);
+        const cleanNote = (input.note || '').trim().slice(0, 300);
+        const cleanParentId = (input.parentAgentId || '').slice(0, 128);
+
+        // Determine deterministic linked customer ledger doc ID
+        const matchedLedgerCustomer =
+          (input.linkedCustomerId
+            ? mergedCustomers.find((c) => c.id === input.linkedCustomerId)
+            : undefined) ||
+          (input.targetKind === 'customer'
+            ? mergedCustomers.find((c) => c.id === input.userId)
+            : findDuplicateCustomer(
+                mergedCustomers,
+                { name: cleanName, phone: cleanPhone },
+                activeUid
+              ));
+
+        const linkedCustomerId =
+          matchedLedgerCustomer?.id ||
+          (input.targetKind === 'customer'
+            ? input.userId
+            : buildDeterministicLedgerDocId({
+                ownerUid: activeUid,
+                isSuperAdmin: isSuperAdminActor,
+                phone: cleanPhone,
+                name: cleanName,
+                linkedUserId: input.userId,
+              }));
+
+        const paymentMethodLabel =
+          input.paymentMethod === 'cash'
+            ? 'نقدي'
+            : input.paymentMethod === 'transfer'
+              ? 'حوالة'
+              : input.paymentMethod === 'bank'
+                ? 'تحويل بنكي'
+                : 'أخرى';
+
+        const previousBalanceBase = Number(input.currentBalance) || 0;
+        const newRemainingBase = Math.round((previousBalanceBase - amountPaid) * 100) / 100;
+
+        const queueOfflinePayment = (): {
+          ok: boolean;
+          receipt?: PaymentReceiptDoc;
+          offline: boolean;
+        } => {
+          const op: OfflineQueuedOp = {
+            clientOpId: idempotencyKey,
+            kind: 'payment_receipt',
+            ownerUid: activeUid,
+            createdAtMs: Date.now(),
+            paymentReceipt: {
+              receiptId,
+              receiptNo,
+              userId: input.userId,
+              targetKind: input.targetKind,
+              userName: cleanName,
+              userPhone: cleanPhone,
+              userRole: input.userRole,
+              parentAgentId: cleanParentId,
+              amountPaid,
+              previousBalance: previousBalanceBase,
+              newRemainingBalance: newRemainingBase,
+              paymentMethod: input.paymentMethod,
+              note: cleanNote,
+              receivedById: activeUid,
+              receivedByName: (profile.name || 'الإدارة').slice(0, 100),
+              receivedByRole: isSuperAdminActor ? 'super_admin' : 'agent',
+              idempotencyKey,
+              linkedCustomerId,
+            },
+          };
+          enqueueOfflineOp(op);
+          setPendingOfflineOps(getOfflineSyncQueue());
+          autoSyncEngine.notifyLocalMutation();
+          const localDoc = offlinePaymentReceiptOpToDoc(op) || undefined;
+          notifyWarning(
+            `تم تسجيل سند القبض ${receiptNo} محلياً وخصم ${formatYER(amountPaid)} فوراً ⚡`,
+            'سيتم مزامنته تلقائياً للسحابة فور عودة الإنترنت.'
+          );
+          return { ok: true, receipt: localDoc, offline: true };
+        };
+
+        if (!navigator.onLine || !auth.currentUser) {
+          return queueOfflinePayment();
+        }
+
+        // Online atomic execution: fetch live server balances first for 100% accuracy
+        const userRef = doc(db, 'users', input.userId);
+        const clientRef = doc(db, 'clients', input.userId);
+        const custRef = doc(db, 'customers', linkedCustomerId);
+
+        const [userSnap, clientSnap, custSnap] = await Promise.all([
+          input.targetKind === 'user' ? getDoc(userRef).catch(() => null) : Promise.resolve(null),
+          input.targetKind === 'user' ? getDoc(clientRef).catch(() => null) : Promise.resolve(null),
+          getDoc(custRef).catch(() => null),
+        ]);
+
+        const livePreviousBalance =
+          input.targetKind === 'user' && userSnap?.exists()
+            ? Number((userSnap.data() as UserProfile).balance) || 0
+            : input.targetKind === 'customer' && custSnap?.exists()
+              ? Number((custSnap.data() as CustomerAccount).balance) || 0
+              : previousBalanceBase;
+        const liveNewBalance = Math.round((livePreviousBalance - amountPaid) * 100) / 100;
+
+        const batch = writeBatch(db);
+        const receiptPayload = {
+          receiptNo,
+          userId: input.userId,
+          targetKind: input.targetKind,
+          userName: cleanName,
+          userPhone: cleanPhone,
+          userRole: input.userRole,
+          parentAgentId: cleanParentId,
+          amountPaid,
+          previousBalance: livePreviousBalance,
+          newRemainingBalance: liveNewBalance,
+          paymentMethod: input.paymentMethod,
+          note: cleanNote,
+          receivedById: auth.currentUser.uid,
+          receivedByName: (profile.name || 'الإدارة').slice(0, 100),
+          receivedByRole: (isSuperAdminActor ? 'super_admin' : 'agent') as 'super_admin' | 'agent',
+          idempotencyKey,
+          linkedCustomerId,
+          createdAt: serverTimestamp(),
+        };
+
+        batch.set(doc(db, 'paymentReceipts', receiptId), receiptPayload);
+
+        if (input.targetKind === 'user' && userSnap?.exists()) {
+          batch.update(userRef, {
+            balance: liveNewBalance,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        if (input.targetKind === 'user' && clientSnap?.exists()) {
+          batch.update(clientRef, {
+            balance: liveNewBalance,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        // Keep customers ledger + ledgerEntries synchronized atomically
+        const ledgerEntryId = generateSafeDocId('payled');
+        const ledgerDesc = `سند قبض #${receiptNo} (${paymentMethodLabel})${cleanNote ? ` • ${cleanNote}` : ''}`.slice(0, 300);
+        let nextCustDebit = Math.max(0, livePreviousBalance);
+        let nextCustCredit = Math.max(0, -livePreviousBalance) + amountPaid;
+        let nextCustBalance = liveNewBalance;
+
+        if (custSnap?.exists()) {
+          const cData = custSnap.data() as CustomerAccount;
+          nextCustDebit = Number(cData.totalDebit) || 0;
+          nextCustCredit = (Number(cData.totalCredit) || 0) + amountPaid;
+          nextCustBalance = nextCustDebit - nextCustCredit;
+          batch.update(custRef, {
+            totalCredit: nextCustCredit,
+            balance: nextCustBalance,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(custRef, {
+            ownerId: auth.currentUser.uid,
+            name: cleanName,
+            phone: cleanPhone.slice(0, 20),
+            category: input.userRole === 'agent' ? 'وكيل معتمد' : 'عميل / نقطة بيع',
+            totalDebit: nextCustDebit,
+            totalCredit: nextCustCredit,
+            balance: nextCustBalance,
+            notes: 'حساب مرتبط تلقائياً بنظام الحساب الإجمالي وسندات القبض',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        batch.set(doc(db, 'ledgerEntries', ledgerEntryId), {
+          ownerId: auth.currentUser.uid,
+          customerId: linkedCustomerId,
+          entryType: 'credit',
+          amount: amountPaid,
+          description: ledgerDesc,
+          createdAt: serverTimestamp(),
+        });
+
+        await batch.commit();
+
+        const nowMs = Date.now();
+        const nowFakeTs = {
+          toDate: () => new Date(nowMs),
+          toMillis: () => nowMs,
+          seconds: Math.floor(nowMs / 1000),
+          nanoseconds: 0,
+        } as unknown as Timestamp;
+
+        const createdReceipt: PaymentReceiptDoc = {
+          id: receiptId,
+          receiptNo,
+          userId: input.userId,
+          targetKind: input.targetKind,
+          userName: cleanName,
+          userPhone: cleanPhone,
+          userRole: input.userRole,
+          parentAgentId: cleanParentId,
+          amountPaid,
+          previousBalance: livePreviousBalance,
+          newRemainingBalance: liveNewBalance,
+          paymentMethod: input.paymentMethod,
+          note: cleanNote,
+          receivedById: auth.currentUser.uid,
+          receivedByName: (profile.name || 'الإدارة').slice(0, 100),
+          receivedByRole: isSuperAdminActor ? 'super_admin' : 'agent',
+          idempotencyKey,
+          linkedCustomerId,
+          createdAt: nowFakeTs,
+        };
+
+        // Update local state & cache IMMEDIATELY (0ms across all screens)
+        setPaymentReceipts((prev) => {
+          const next = [createdReceipt, ...prev.filter((r) => r.id !== receiptId)];
+          saveCachedPaymentReceipts(activeUid, next);
+          return next;
+        });
+
+        if (input.targetKind === 'user') {
+          setManagedUsers((prev) =>
+            prev.map((u) => (u.uid === input.userId ? { ...u, balance: liveNewBalance } : u))
+          );
+        }
+
+        setCustomers((prev) => {
+          const exists = prev.some((c) => c.id === linkedCustomerId);
+          if (exists) {
+            return prev.map((c) =>
+              c.id === linkedCustomerId
+                ? { ...c, totalCredit: nextCustCredit, balance: nextCustBalance, updatedAt: nowFakeTs }
+                : c
+            );
+          }
+          return [
+            {
+              id: linkedCustomerId,
+              ownerId: auth.currentUser!.uid,
+              name: cleanName,
+              phone: cleanPhone.slice(0, 20),
+              category: input.userRole === 'agent' ? 'وكيل معتمد' : 'عميل / نقطة بيع',
+              totalDebit: nextCustDebit,
+              totalCredit: nextCustCredit,
+              balance: nextCustBalance,
+              notes: 'حساب مرتبط تلقائياً بنظام الحساب الإجمالي وسندات القبض',
+              createdAt: nowFakeTs,
+              updatedAt: nowFakeTs,
+            },
+            ...prev,
+          ];
+        });
+
+        setLedgerEntries((prev) => [
+          {
+            id: ledgerEntryId,
+            ownerId: auth.currentUser!.uid,
+            customerId: linkedCustomerId,
+            entryType: 'credit',
+            amount: amountPaid,
+            description: ledgerDesc,
+            createdAt: nowFakeTs,
+          },
+          ...prev,
+        ]);
+
+        void writeAuditLog(
+          'تسجيل سند قبض وخصم رصيد',
+          `سند ${receiptNo} — استلام ${formatYER(amountPaid)} (${paymentMethodLabel}) من ${cleanName} • المتبقي: ${formatYER(liveNewBalance)}`
+        ).catch(() => {});
+
+        if (input.targetKind === 'user') {
+          void sendCloudNotification({
+            recipientId: input.userId,
+            title: `سند قبض #${receiptNo} — تم خصم ${formatYER(amountPaid)} ✅`,
+            body: `تم استلام مبلغ ${formatYER(amountPaid)} (${paymentMethodLabel}) بواسطة ${profile.name}. المتبقي الحالي في حسابك: ${formatYER(liveNewBalance)}.`,
+            category: 'system',
+            targetRoute: 'total_accounts',
+          }).catch(() => {});
+        }
+
+        autoSyncEngine.triggerPostOperationSync('payment_receipt');
+        notifySuccess(
+          `تم تسجيل سند القبض ${receiptNo} وخصم ${formatYER(amountPaid)} من ${cleanName} — المتبقي الآن: ${formatYER(liveNewBalance)}`
+        );
+
+        return { ok: true, receipt: createdReceipt };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'paymentReceipts/create');
+        const errMsg = err instanceof Error ? err.message : 'تعذر تسجيل سند القبض';
+        notifyError('تعذر تسجيل تسليم المبلغ', errMsg);
+        return { ok: false, error: errMsg };
+      } finally {
+        inFlightOpsRef.current.delete(opKey);
+      }
+    },
+    [
+      firebaseUser,
+      managedUsers,
+      mergedCustomers,
+      mergedPaymentReceipts.length,
+      notifyError,
+      notifySuccess,
+      notifyWarning,
+      profile,
+      sendCloudNotification,
+      writeAuditLog,
+    ]
   );
 
   // =========================================================================
@@ -6348,27 +7299,61 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       role: 'agent' | 'client';
       parentAgentId?: string;
       discountRate?: number;
+      onDuplicateFound?: (existing: UserProfile) => void;
     }): Promise<boolean> => {
       if (!profile || profile.role !== 'super_admin') return false;
       const uid = generateSafeDocId('usr');
       const rate =
         input.discountRate ??
         (input.role === 'agent' ? appSettings.agentDiscountPercent : appSettings.clientDiscountPercent);
-      const normalizedPhoneDigits = normalizeDigits(input.phone)
-        .replace(/[^\d]/g, '')
-        .replace(/^00967|^967/, '');
-      const cleanPhone = (normalizedPhoneDigits.length >= 7 ? normalizedPhoneDigits : input.phone.trim()).slice(0, 20);
+      const normPhone = normalizeYemeniPhone(input.phone);
+      const cleanPhone = (normPhone.length >= 7 ? normPhone : input.phone.trim()).slice(0, 20);
+      const cleanName = input.name.trim().slice(0, 100);
       const cleanEmail = (
-        input.email?.trim().toLowerCase() || `${normalizedPhoneDigits || cleanPhone.replace(/[^\d]/g, '')}@taibah.net`
+        input.email?.trim().toLowerCase() || `${normPhone || cleanPhone.replace(/[^\d]/g, '')}@taibah.net`
       ).slice(0, 120);
+
+      // Strict Duplicate Prevention (Local check by normalized Yemeni phone or normalized name)
+      const localDup = findDuplicateUser(mergedManagedUsers, {
+        name: cleanName,
+        phone: cleanPhone,
+      });
+      if (localDup) {
+        input.onDuplicateFound?.(localDup);
+        notifyWarning(
+          'هذا العميل/الرقم مسجّل مسبقاً',
+          `${localDup.name} (${localDup.phone}) — يمكنك فتح حسابه مباشرةً دون تكرار.`
+        );
+        return false;
+      }
+
       try {
+        // Server-side phone check before creating
+        if (navigator.onLine && normPhone.length >= 7) {
+          const dupSnap = await getDocs(
+            query(collection(db, 'users'), where('phone', '==', cleanPhone), limit(1))
+          ).catch(() => null);
+          if (dupSnap && !dupSnap.empty) {
+            const existing = {
+              uid: dupSnap.docs[0].id,
+              ...(dupSnap.docs[0].data() as Omit<UserProfile, 'uid'>),
+            };
+            input.onDuplicateFound?.(existing);
+            notifyWarning(
+              'هذا العميل/الرقم مسجّل مسبقاً',
+              `${existing.name} (${existing.phone}) — يمكنك فتح حسابه مباشرةً.`
+            );
+            return false;
+          }
+        }
+
         const cleanParentId = input.role === 'client' ? (input.parentAgentId || '').slice(0, 128) : '';
         const parentAgentName = cleanParentId
-          ? (managedUsers.find((u) => u.uid === cleanParentId)?.name || '').slice(0, 100)
+          ? (mergedManagedUsers.find((u) => u.uid === cleanParentId)?.name || '').slice(0, 100)
           : '';
         await setDoc(doc(db, 'users', uid), {
           uid,
-          name: input.name.trim().slice(0, 100),
+          name: cleanName,
           phone: cleanPhone,
           email: cleanEmail,
           role: input.role,
@@ -6381,9 +7366,9 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-        await writeAuditLog('إضافة حساب جديد', `إضافة ${input.role === 'agent' ? 'وكيل' : 'عميل'}: ${input.name} (${input.phone})`);
+        await writeAuditLog('إضافة حساب جديد', `إضافة ${input.role === 'agent' ? 'وكيل' : 'عميل'}: ${cleanName} (${cleanPhone})`);
         autoSyncEngine.triggerPostOperationSync('user_create');
-        notifySuccess(`تم إضافة ${input.name} بنجاح`);
+        notifySuccess(`تم إضافة ${cleanName} بنجاح`);
         return true;
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `users/${uid}`);
@@ -6391,7 +7376,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return false;
       }
     },
-    [appSettings, managedUsers, notifyError, notifySuccess, profile, writeAuditLog]
+    [appSettings, mergedManagedUsers, notifyError, notifySuccess, notifyWarning, profile, writeAuditLog]
   );
 
   const updateManagedUser = useCallback(
@@ -8987,21 +9972,28 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           : Number(targetUser.balance) || 0;
         const newBalance = previousBalance - totalCreditAmount;
 
-        const normalizedTargetPhone = normalizeDigits(targetUser.phone || '').replace(/[^\d]/g, '');
-        let matchedCustomer = customers.find(
-          (c) =>
-            c.ownerId === activeUser.uid &&
-            (c.id === `acct_${activeUser.uid}_${targetUser.uid}` ||
-              c.id === `acct_${targetUser.uid}` ||
-              (normalizedTargetPhone.length >= 7 &&
-                normalizeDigits(c.phone || '').replace(/[^\d]/g, '') === normalizedTargetPhone) ||
-              c.name.trim() === targetUser.name.trim())
-        );
+        const normalizedTargetPhone = normalizeYemeniPhone(targetUser.phone || '');
+        let matchedCustomer =
+          findDuplicateCustomer(
+            mergedCustomers,
+            { name: targetUser.name, phone: normalizedTargetPhone },
+            activeUser.uid
+          ) ||
+          customers.find(
+            (c) =>
+              c.ownerId === activeUser.uid &&
+              (c.id === `acct_${activeUser.uid}_${targetUser.uid}` ||
+                c.id === `acct_${targetUser.uid}`)
+          );
 
-        const defaultCustomerDocId = isSuperAdminActor
-          ? `acct_${targetUser.uid}`
-          : `acct_${activeUser.uid.slice(0, 16)}_${targetUser.uid}`;
-        let customerId = matchedCustomer?.id || defaultCustomerDocId;
+        const defaultCustomerDocId = buildDeterministicLedgerDocId({
+          ownerUid: activeUser.uid,
+          isSuperAdmin: isSuperAdminActor,
+          phone: normalizedTargetPhone,
+          name: targetUser.name,
+          linkedUserId: targetUser.uid,
+        });
+        const customerId = matchedCustomer?.id || defaultCustomerDocId;
         let customerExists = Boolean(matchedCustomer);
         if (!customerExists) {
           try {
@@ -9530,7 +10522,9 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       personalStockSplit,
       sales: mergedSales,
       customers: mergedCustomers,
+      duplicateCustomerCount,
       ledgerEntries: mergedLedgerEntries,
+      paymentReceipts: mergedPaymentReceipts,
       notifications,
       unreadNotificationsCount,
       pendingRegistrations,
@@ -9543,7 +10537,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       appSettings,
       botGatewayConfig,
       auditLogs,
-      managedUsers,
+      managedUsers: mergedManagedUsers,
       activeRoute,
       setActiveRoute,
       hasMoreSales: mergedSales.length >= salesLimit,
@@ -9577,6 +10571,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       deleteCustomerAccount,
       addLedgerEntry,
       deleteLedgerEntry,
+      deduplicateCustomerAccounts,
+      recordPaymentReceipt,
       submitTopupRequest,
       approveTopupRequest,
       rejectTopupRequest,
@@ -9619,7 +10615,9 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       personalStockSplit,
       mergedSales,
       mergedCustomers,
+      duplicateCustomerCount,
       mergedLedgerEntries,
+      mergedPaymentReceipts,
       notifications,
       unreadNotificationsCount,
       pendingRegistrations,
@@ -9632,7 +10630,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       appSettings,
       botGatewayConfig,
       auditLogs,
-      managedUsers,
+      mergedManagedUsers,
       activeRoute,
       salesLimit,
       loadMoreSales,
@@ -9665,6 +10663,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       deleteCustomerAccount,
       addLedgerEntry,
       deleteLedgerEntry,
+      deduplicateCustomerAccounts,
+      recordPaymentReceipt,
       submitTopupRequest,
       approveTopupRequest,
       rejectTopupRequest,

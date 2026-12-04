@@ -23,6 +23,7 @@ import {
   UserCheck,
   UserPlus,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { useFirebase } from '../contexts/FirebaseContext';
@@ -44,16 +45,18 @@ import {
   getRoleArabicLabel,
   SUPER_ADMIN_CONFIG,
   TAIBAH_ASSETS,
+  type AppRoute,
   type RegistrationRequest,
   type UserProfile,
 } from '../types/taibah';
 
 interface AgentsManagementScreenProps {
   hideNumbers: boolean;
+  onNavigate?: (route: AppRoute) => void;
 }
 
 export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = React.memo(
-  function AgentsManagementScreen({ hideNumbers }: AgentsManagementScreenProps) {
+  function AgentsManagementScreen({ hideNumbers, onNavigate }: AgentsManagementScreenProps) {
   const {
     profile,
     managedUsers,
@@ -118,6 +121,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = Rea
   const [addEmail, setAddEmail] = useState('');
   const [addRole, setAddRole] = useState<'agent' | 'client'>('client');
   const [addParentAgent, setAddParentAgent] = useState('');
+  const [duplicateUserFound, setDuplicateUserFound] = useState<UserProfile | null>(null);
 
   // Manage Account Form
   const [editName, setEditName] = useState('');
@@ -257,6 +261,7 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = Rea
   const handleAddUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!addName.trim() || !addPhone.trim()) return;
+    setDuplicateUserFound(null);
     setBusy(true);
     try {
       const ok = await createManualUser({
@@ -265,11 +270,13 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = Rea
         email: addEmail.trim() || undefined,
         role: isAdmin ? addRole : 'client',
         parentAgentId: isAdmin ? addParentAgent : profile?.uid || '',
+        onDuplicateFound: (existing) => setDuplicateUserFound(existing),
       });
       if (ok) {
         setAddName('');
         setAddPhone('');
         setAddEmail('');
+        setDuplicateUserFound(null);
         setShowAddModal(false);
       }
     } finally {
@@ -417,6 +424,18 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = Rea
           </button>
         )}
       </div>
+
+      {/* Prominent Total Accounts & Payment Delivery Entry */}
+      {onNavigate && (
+        <button
+          type="button"
+          onClick={() => onNavigate('total_accounts')}
+          className="w-full min-h-[46px] rounded-2xl bg-gradient-to-r from-[#0F172A] via-[#1A365D] to-[#10B981] text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 px-4 shadow-md border border-[#D4AF37]/50 active:scale-[0.99] transition-transform"
+        >
+          <Wallet className="w-4 h-4 text-[#FDE68A] shrink-0" />
+          <span>الحساب الإجمالي وتسليم المبالغ والخصم الفوري</span>
+        </button>
+      )}
 
       {/* Super Admin Exclusive: Taibah Net Automated Bot Settings Trigger */}
       {isAdmin && (
@@ -1212,6 +1231,26 @@ export const AgentsManagementScreen: React.FC<AgentsManagementScreenProps> = Rea
                   </option>
                 ))}
               </select>
+            )}
+
+            {duplicateUserFound && (
+              <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/50 border-2 border-amber-400 dark:border-amber-600 p-3 space-y-2">
+                <p className="text-xs font-extrabold text-amber-900 dark:text-amber-200">
+                  هذا العميل/الرقم مسجّل مسبقاً: {duplicateUserFound.name} ({duplicateUserFound.phone})
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = duplicateUserFound;
+                    setDuplicateUserFound(null);
+                    setShowAddModal(false);
+                    openManageModal(target);
+                  }}
+                  className="w-full min-h-[38px] rounded-xl bg-[#1A365D] text-white text-xs font-extrabold"
+                >
+                  فتح حسابه مباشرةً
+                </button>
+              </div>
             )}
 
             <button

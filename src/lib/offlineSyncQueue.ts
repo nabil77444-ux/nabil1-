@@ -1,14 +1,21 @@
-import type { CustomerAccount, LedgerEntry, TopupLineItem, TopupRequest } from '../types/taibah';
+import type {
+  CustomerAccount,
+  LedgerEntry,
+  PaymentDeliveryMethod,
+  PaymentReceiptDoc,
+  TopupLineItem,
+  TopupRequest,
+} from '../types/taibah';
 
 /**
  * Unified Offline-First Sync Queue (`offlineSyncQueue`) for TAIBAH NET.
- * - Executes feeding requests, customer additions, and ledger payments instantaneously offline.
- * - Uses deterministic `clientOpId` so reconnecting NEVER duplicates records in Firestore.
- * - Provides safe local caches for `topupRequests` and `customers` with a strict
+ * - Executes feeding requests, customer additions, ledger payments, and payment delivery receipts instantaneously offline.
+ * - Uses deterministic `clientOpId` (`idempotencyKey`) so reconnecting NEVER duplicates records in Firestore.
+ * - Provides safe local caches for `topupRequests`, `customers`, and `paymentReceipts` with a strict
  *   "No Empty Overwrite" guard so losing connectivity NEVER wipes visible data.
  */
 
-export type OfflineOpKind = 'topup_request' | 'create_customer' | 'ledger_entry';
+export type OfflineOpKind = 'topup_request' | 'create_customer' | 'ledger_entry' | 'payment_receipt';
 
 export interface OfflineTopupPayload {
   reqId: string;
@@ -47,6 +54,27 @@ export interface OfflineLedgerEntryPayload {
   description: string;
 }
 
+export interface OfflinePaymentReceiptPayload {
+  receiptId: string;
+  receiptNo: string;
+  userId: string;
+  targetKind: 'user' | 'customer';
+  userName: string;
+  userPhone: string;
+  userRole: 'agent' | 'client';
+  parentAgentId: string;
+  amountPaid: number;
+  previousBalance: number;
+  newRemainingBalance: number;
+  paymentMethod: PaymentDeliveryMethod;
+  note: string;
+  receivedById: string;
+  receivedByName: string;
+  receivedByRole: 'super_admin' | 'agent';
+  idempotencyKey: string;
+  linkedCustomerId?: string;
+}
+
 export interface OfflineQueuedOp {
   clientOpId: string;
   kind: OfflineOpKind;
@@ -55,11 +83,13 @@ export interface OfflineQueuedOp {
   topup?: OfflineTopupPayload;
   customer?: OfflineCreateCustomerPayload;
   ledger?: OfflineLedgerEntryPayload;
+  paymentReceipt?: OfflinePaymentReceiptPayload;
 }
 
 const OFFLINE_OPS_QUEUE_KEY = 'taibah_offline_sync_queue_v1';
 const CACHED_TOPUPS_PREFIX = 'taibah_cached_topups_v1_';
 const CACHED_CUSTOMERS_PREFIX = 'taibah_cached_customers_v1_';
+const CACHED_RECEIPTS_PREFIX = 'taibah_cached_receipts_v1_';
 
 function makeFakeTimestamp(ms: number): TopupRequest['createdAt'] {
   return {
@@ -93,8 +123,17 @@ export function getOfflineSyncQueue(ownerUid?: string): OfflineQueuedOp[] {
 export function enqueueOfflineOp(op: OfflineQueuedOp): void {
   try {
     const existing = getOfflineSyncQueue();
-    // Deduplicate strictly by deterministic clientOpId
-    if (existing.some((item) => item.clientOpId === op.clientOpId)) {
+    // Deduplicate strictly by deterministic clientOpId (idempotencyKey) and customerId
+    if (
+      existing.some(
+        (item) =>
+          item.clientOpId === op.clientOpId ||
+          (op.kind === 'create_customer' &&
+            item.kind === 'create_customer' &&
+            item.customer?.customerId &&
+            item.customer.customerId === op.customer?.customerId)
+      )
+    ) {
       return;
     }
     const next = [...existing, op].sort((a, b) => a.createdAtMs - b.createdAtMs);
@@ -184,6 +223,32 @@ export function offlineLedgerOpToDoc(op: OfflineQueuedOp): LedgerEntry | null {
     entryType: l.entryType,
     amount: l.amount,
     description: `${l.description} (قيد المزامنة)`,
+    createdAt: makeFakeTimestamp(op.createdAtMs),
+  };
+}
+
+export function offlinePaymentReceiptOpToDoc(op: OfflineQueuedOp): PaymentReceiptDoc | null {
+  if (op.kind !== 'payment_receipt' || !op.paymentReceipt) return null;
+  const r = op.paymentReceipt;
+  return {
+    id: r.receiptId,
+    receiptNo: r.receiptNo,
+    userId: r.userId,
+    targetKind: r.targetKind,
+    userName: r.userName,
+    userPhone: r.userPhone,
+    userRole: r.userRole,
+    parentAgentId: r.parentAgentId,
+    amountPaid: r.amountPaid,
+    previousBalance: r.previousBalance,
+    newRemainingBalance: r.newRemainingBalance,
+    paymentMethod: r.paymentMethod,
+    note: r.note ? `${r.note} (قيد المزامنة)` : 'قيد المزامنة السحابية',
+    receivedById: r.receivedById,
+    receivedByName: r.receivedByName,
+    receivedByRole: r.receivedByRole,
+    idempotencyKey: r.idempotencyKey,
+    linkedCustomerId: r.linkedCustomerId,
     createdAt: makeFakeTimestamp(op.createdAtMs),
   };
 }
@@ -343,3 +408,72 @@ export function loadCachedCustomers(uid: string): CustomerAccount[] {
     return [];
   }
 }
+
+export function saveCachedPaymentReceipts(uid: string, list: PaymentReceiptDoc[]): void {
+  if (!uid) return;
+  if (list.length === 0 && typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
+  try {
+    const clean = list.slice(0, 200).map((r) => ({
+      id: r.id,
+      receiptNo: r.receiptNo,
+      userId: r.userId,
+      targetKind: r.targetKind,
+      userName: r.userName,
+      userPhone: r.userPhone || '',
+      userRole: r.userRole,
+      parentAgentId: r.parentAgentId || '',
+      amountPaid: Number(r.amountPaid) || 0,
+      previousBalance: Number(r.previousBalance) || 0,
+      newRemainingBalance: Number(r.newRemainingBalance) || 0,
+      paymentMethod: r.paymentMethod,
+      note: r.note || '',
+      receivedById: r.receivedById,
+      receivedByName: r.receivedByName,
+      receivedByRole: r.receivedByRole,
+      idempotencyKey: r.idempotencyKey,
+      linkedCustomerId: r.linkedCustomerId || '',
+      createdAtMs: r.createdAt?.toMillis?.() ?? Date.now(),
+    }));
+    localStorage.setItem(`${CACHED_RECEIPTS_PREFIX}${uid}`, JSON.stringify(clean));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadCachedPaymentReceipts(uid: string): PaymentReceiptDoc[] {
+  if (!uid) return [];
+  try {
+    const raw = localStorage.getItem(`${CACHED_RECEIPTS_PREFIX}${uid}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((r) => !!r && typeof r.id === 'string')
+      .map((r) => ({
+        id: r.id,
+        receiptNo: r.receiptNo,
+        userId: r.userId,
+        targetKind: r.targetKind === 'customer' ? 'customer' : 'user',
+        userName: r.userName,
+        userPhone: r.userPhone || '',
+        userRole: r.userRole === 'agent' ? 'agent' : 'client',
+        parentAgentId: r.parentAgentId || '',
+        amountPaid: Number(r.amountPaid) || 0,
+        previousBalance: Number(r.previousBalance) || 0,
+        newRemainingBalance: Number(r.newRemainingBalance) || 0,
+        paymentMethod: r.paymentMethod || 'cash',
+        note: r.note || '',
+        receivedById: r.receivedById,
+        receivedByName: r.receivedByName,
+        receivedByRole: r.receivedByRole === 'agent' ? 'agent' : 'super_admin',
+        idempotencyKey: r.idempotencyKey || r.id,
+        linkedCustomerId: r.linkedCustomerId || undefined,
+        createdAt: makeFakeTimestamp(r.createdAtMs || Date.now()),
+      }));
+  } catch {
+    return [];
+  }
+}
+

@@ -12,9 +12,11 @@ import {
   Printer,
   Search,
   Send,
+  Sparkles,
   Trash2,
   UserPlus,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { useFirebase } from '../contexts/FirebaseContext';
@@ -37,6 +39,7 @@ import {
   formatDateTimeAr,
   formatYER,
   TAIBAH_ASSETS,
+  type AppRoute,
   type CustomerAccount,
   type LedgerEntry,
 } from '../types/taibah';
@@ -44,15 +47,18 @@ import { formatNumEn } from '../utils/salesBreakdown';
 
 interface CustomersLedgerScreenProps {
   hideNumbers: boolean;
+  onNavigate?: (route: AppRoute) => void;
 }
 
 const ACCOUNT_CATEGORIES = ['الكل', 'عميل شبكة', 'تاجر / محل', 'حساب شخصي', 'مورد / أخرى'];
 const CUSTOMERS_PAGE_SIZE = 45;
 
 export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = React.memo(
-  function CustomersLedgerScreen({ hideNumbers }: CustomersLedgerScreenProps) {
+  function CustomersLedgerScreen({ hideNumbers, onNavigate }: CustomersLedgerScreenProps) {
   const {
+    profile,
     customers,
+    duplicateCustomerCount,
     hasMoreCustomers,
     loadMoreCustomers,
     ledgerEntries,
@@ -62,6 +68,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = React
     deleteCustomerAccount,
     addLedgerEntry,
     deleteLedgerEntry,
+    deduplicateCustomerAccounts,
   } = useFirebase();
   const { notifySuccess, notifyError } = useFeedback();
 
@@ -84,6 +91,37 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = React
   const [formInitialDebit, setFormInitialDebit] = useState('');
   const [formInitialCredit, setFormInitialCredit] = useState('');
   const [busy, setBusy] = useState(false);
+  const [duplicateFound, setDuplicateFound] = useState<CustomerAccount | null>(null);
+  const [cleaningDuplicates, setCleaningDuplicates] = useState(false);
+  const [dedupeSummaryText, setDedupeSummaryText] = useState<string | null>(null);
+
+  // Auto-run strict deduplication silently once per session for Super Admin
+  useEffect(() => {
+    if (profile?.role !== 'super_admin') return;
+    try {
+      if (sessionStorage.getItem('taibah_auto_dedupe_done_v1') === '1') return;
+      sessionStorage.setItem('taibah_auto_dedupe_done_v1', '1');
+    } catch {
+      // ignore storage errors
+    }
+    void deduplicateCustomerAccounts({ silent: true }).then((res) => {
+      const removed = res.deletedCustomers + res.deletedClients;
+      if (removed > 0) {
+        setDedupeSummaryText(res.summary);
+      }
+    });
+  }, [deduplicateCustomerAccounts, profile?.role]);
+
+  const handleManualDeduplicate = async () => {
+    if (cleaningDuplicates) return;
+    setCleaningDuplicates(true);
+    try {
+      const res = await deduplicateCustomerAccounts({ silent: false });
+      setDedupeSummaryText(res.summary);
+    } finally {
+      setCleaningDuplicates(false);
+    }
+  };
 
   // Selected customer detailed statement view
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
@@ -164,6 +202,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = React
 
   const openCreateModal = () => {
     setEditingCustomer(null);
+    setDuplicateFound(null);
     setFormName('');
     setFormPhone('');
     setFormCategory('عميل شبكة');
@@ -175,6 +214,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = React
 
   const openEditModal = (c: CustomerAccount) => {
     setEditingCustomer(c);
+    setDuplicateFound(null);
     setFormName(c.name);
     setFormPhone(c.phone || '');
     setFormCategory(c.category || 'عميل شبكة');
@@ -230,6 +270,7 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = React
   const handleSaveCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim()) return;
+    setDuplicateFound(null);
     setBusy(true);
     try {
       const cleanName = formName.trim();
@@ -243,7 +284,9 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = React
           category: formCategory,
           notes: formNotes.trim(),
         });
+        setShowAddModal(false);
       } else {
+        let matchedExisting: CustomerAccount | null = null;
         const created = await createCustomerAccount({
           name: cleanName,
           phone: cleanPhone,
@@ -251,25 +294,34 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = React
           notes: formNotes.trim(),
           initialDebit: initDebit,
           initialCredit: initCredit,
+          onDuplicateFound: (existing) => {
+            matchedExisting = existing;
+            setDuplicateFound(existing);
+          },
         });
-        if (created && (initDebit > 0 || initCredit > 0)) {
-          const isDebit = initDebit >= initCredit;
-          const opAmount = isDebit ? initDebit : initCredit;
-          const balance = initDebit - initCredit;
-          setRecentNotification({
-            customerName: cleanName,
-            phone: cleanPhone,
-            message: buildCustomerNotificationMessage({
+        if (matchedExisting) {
+          return;
+        }
+        if (created) {
+          if (initDebit > 0 || initCredit > 0) {
+            const isDebit = initDebit >= initCredit;
+            const opAmount = isDebit ? initDebit : initCredit;
+            const balance = initDebit - initCredit;
+            setRecentNotification({
               customerName: cleanName,
-              direction: isDebit ? 'debit' : 'credit',
-              amount: opAmount,
-              description: formNotes.trim() || (isDebit ? 'رصيد' : 'تسليم نقدي'),
-              currentBalance: balance,
-            }),
-          });
+              phone: cleanPhone,
+              message: buildCustomerNotificationMessage({
+                customerName: cleanName,
+                direction: isDebit ? 'debit' : 'credit',
+                amount: opAmount,
+                description: formNotes.trim() || (isDebit ? 'رصيد' : 'تسليم نقدي'),
+                currentBalance: balance,
+              }),
+            });
+          }
+          setShowAddModal(false);
         }
       }
-      setShowAddModal(false);
     } finally {
       setBusy(false);
     }
@@ -389,15 +441,58 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = React
         </div>
       </div>
 
-      {/* Add New Account CTA */}
-      <button
-        type="button"
-        onClick={openCreateModal}
-        className="w-full min-h-[48px] gold-btn-3d text-[#0F172A] font-extrabold text-sm rounded-2xl flex items-center justify-center gap-2 shadow-lg"
-      >
-        <UserPlus className="w-5 h-5" />
-        <span>+ إضافة حساب عميل جديد</span>
-      </button>
+      {/* Primary CTAs: Add New Account + Total Accounts + Admin Deduplication */}
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={openCreateModal}
+          className="min-h-[46px] gold-btn-3d text-[#0F172A] font-extrabold text-xs sm:text-sm rounded-2xl flex items-center justify-center gap-1.5 px-2.5 shadow-lg"
+        >
+          <UserPlus className="w-4 h-4 shrink-0" />
+          <span>إضافة حساب عميل</span>
+        </button>
+
+        {onNavigate && (
+          <button
+            type="button"
+            onClick={() => onNavigate('total_accounts')}
+            className="min-h-[46px] rounded-2xl bg-gradient-to-r from-[#1A365D] to-[#10B981] text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 px-2.5 shadow-lg border border-[#D4AF37]/50"
+          >
+            <Wallet className="w-4 h-4 text-[#FDE68A] shrink-0" />
+            <span>الحساب الإجمالي</span>
+          </button>
+        )}
+      </div>
+
+      {/* Super Admin One-Tap Deduplication Control */}
+      {(profile?.role === 'super_admin' || duplicateCustomerCount > 0) && (
+        <div className="rounded-2xl bg-slate-50 dark:bg-slate-900/90 border border-[#1A365D]/30 dark:border-blue-500/35 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] font-extrabold text-[#1A365D] dark:text-blue-200 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+              <span>محرك منع وتنظيف الأسماء المكررة</span>
+              {duplicateCustomerCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-md bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-300 text-[10px] font-black">
+                  {formatNumEn(duplicateCustomerCount)} مكرر
+                </span>
+              )}
+            </div>
+            {dedupeSummaryText && (
+              <p className="text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300 mt-0.5">
+                {dedupeSummaryText}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handleManualDeduplicate}
+            disabled={cleaningDuplicates}
+            className="px-3 py-1.5 rounded-xl bg-[#1A365D] hover:bg-[#163269] disabled:opacity-60 text-white text-[11px] font-extrabold shrink-0 shadow-xs"
+          >
+            {cleaningDuplicates ? 'جاري التنظيف...' : 'تنظيف الأسماء المكررة'}
+          </button>
+        </div>
+      )}
 
       {/* 4 Live Financial Summary Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -986,6 +1081,27 @@ export const CustomersLedgerScreen: React.FC<CustomersLedgerScreenProps> = React
                 className="w-full min-h-[40px] rounded-xl border-2 border-[#1A365D]/65 dark:border-[#60A5FA]/65 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold shadow-sm focus:border-[#2563EB] focus:outline-none"
               />
             </div>
+
+            {duplicateFound && !editingCustomer && (
+              <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/50 border-2 border-amber-400 dark:border-amber-600 p-3 space-y-2">
+                <p className="text-xs font-extrabold text-amber-900 dark:text-amber-200">
+                  هذا العميل/الرقم مسجّل مسبقاً: {duplicateFound.name}
+                  {duplicateFound.phone ? ` (${duplicateFound.phone})` : ''}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetId = duplicateFound.id;
+                    setDuplicateFound(null);
+                    setShowAddModal(false);
+                    setSelectedCustomerId(targetId);
+                  }}
+                  className="w-full min-h-[38px] rounded-xl bg-[#1A365D] text-white text-xs font-extrabold"
+                >
+                  فتح حسابه مباشرةً
+                </button>
+              </div>
+            )}
 
             <button
               type="submit"
