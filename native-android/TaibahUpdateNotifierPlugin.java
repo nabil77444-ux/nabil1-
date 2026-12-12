@@ -7,9 +7,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.SystemClock;
+import android.provider.Settings;
 
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import androidx.work.Constraints;
 import androidx.work.ExistingPeriodicWorkPolicy;
@@ -81,6 +84,7 @@ public class TaibahUpdateNotifierPlugin extends Plugin {
 
     private static final String PERIODIC_WORK_NAME = "taibah_periodic_update_check";
     private static final String IMMEDIATE_WORK_NAME = "taibah_immediate_update_check";
+    private static final String ORDERS_PERIODIC_WORK_NAME = "taibah_periodic_orders_check";
 
     public static final String OTA_PREFS_NAME = "taibah_ota_prefs";
     public static final String KEY_PREFS_ACTIVE_BUNDLE_PATH = "active_bundle_path";
@@ -113,9 +117,14 @@ public class TaibahUpdateNotifierPlugin extends Plugin {
         super.load();
         restoreActiveOtaBundleOnBoot();
         scheduleStartupOtaCleanup();
+        Context ctx = getContext();
+        if (ctx != null) {
+            TaibahOrdersCheckWorker.ensureOrdersNotificationChannel(ctx);
+        }
         Activity activity = getActivity();
         if (activity != null) {
             captureUpdateIntent(activity.getIntent(), false);
+            captureNotificationRouteIntent(activity.getIntent(), false);
         }
     }
 
@@ -219,6 +228,7 @@ public class TaibahUpdateNotifierPlugin extends Plugin {
     protected void handleOnNewIntent(Intent intent) {
         super.handleOnNewIntent(intent);
         captureUpdateIntent(intent, true);
+        captureNotificationRouteIntent(intent, true);
     }
 
     /**
@@ -303,6 +313,26 @@ public class TaibahUpdateNotifierPlugin extends Plugin {
             JSObject payload = new JSObject();
             payload.put("openUpdateDialog", true);
             notifyListeners("openUpdateDialog", payload, true);
+        }
+    }
+
+    private void captureNotificationRouteIntent(Intent intent, boolean emitEvent) {
+        if (intent == null) return;
+        String route = intent.getStringExtra(TaibahOrdersCheckWorker.EXTRA_NOTIFICATION_ROUTE);
+        if (route == null || route.trim().isEmpty()) return;
+        String cleanRoute = route.trim();
+        intent.removeExtra(TaibahOrdersCheckWorker.EXTRA_NOTIFICATION_ROUTE);
+
+        Context ctx = getContext();
+        if (ctx != null) {
+            SharedPreferences prefs = ctx.getSharedPreferences(TaibahOrdersCheckWorker.ORDERS_PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit().putString(TaibahOrdersCheckWorker.KEY_PENDING_ROUTE, cleanRoute).apply();
+        }
+
+        if (emitEvent) {
+            JSObject payload = new JSObject();
+            payload.put("route", cleanRoute);
+            notifyListeners("openNotificationRoute", payload, true);
         }
     }
 
@@ -422,9 +452,204 @@ public class TaibahUpdateNotifierPlugin extends Plugin {
     @PermissionCallback
     private void notificationsPermissionCallback(PluginCall call) {
         boolean granted = getPermissionState("notifications") == PermissionState.GRANTED;
+        Context ctx = getContext();
+        boolean enabled = ctx != null && NotificationManagerCompat.from(ctx).areNotificationsEnabled();
         JSObject out = new JSObject();
         out.put("granted", granted);
+        out.put("notificationsEnabled", enabled);
         call.resolve(out);
+    }
+
+    @PluginMethod
+    public void checkNotificationPermission(PluginCall call) {
+        Context ctx = getContext();
+        boolean granted = true;
+        boolean enabled = true;
+        if (ctx != null) {
+            enabled = NotificationManagerCompat.from(ctx).areNotificationsEnabled();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
+                        == PackageManager.PERMISSION_GRANTED;
+            }
+        }
+        JSObject out = new JSObject();
+        out.put("granted", granted && enabled);
+        out.put("runtimeGranted", granted);
+        out.put("notificationsEnabled", enabled);
+        out.put("sdkInt", Build.VERSION.SDK_INT);
+        call.resolve(out);
+    }
+
+    @PluginMethod
+    public void openNotificationSettings(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            if (ctx == null) {
+                call.resolve(new JSObject().put("opened", false));
+                return;
+            }
+            Intent intent;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                intent.putExtra(Settings.EXTRA_APP_PACKAGE, ctx.getPackageName());
+            } else {
+                intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                intent.setData(Uri.fromParts("package", ctx.getPackageName(), null));
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(intent);
+            call.resolve(new JSObject().put("opened", true));
+        } catch (Throwable t) {
+            JSObject out = new JSObject();
+            out.put("opened", false);
+            out.put("error", t.getMessage());
+            call.resolve(out);
+        }
+    }
+
+    @PluginMethod
+    public void showOrderNotification(PluginCall call) {
+        Context ctx = getContext();
+        if (ctx == null) {
+            call.resolve(new JSObject().put("shown", false).put("permissionGranted", false));
+            return;
+        }
+        String eventId = call.getString("id", "order_" + System.currentTimeMillis());
+        String title = call.getString("title", "إشعار جديد — طيبة نت");
+        String body = call.getString("body", "");
+        String route = call.getString("route", "notifications");
+
+        boolean permGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+                || ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED;
+        boolean enabled = NotificationManagerCompat.from(ctx).areNotificationsEnabled();
+
+        boolean shown = false;
+        if (permGranted && enabled) {
+            shown = TaibahOrdersCheckWorker.showSystemOrderNotification(
+                    ctx,
+                    eventId != null ? eventId : "order_" + System.currentTimeMillis(),
+                    title != null ? title : "إشعار جديد — طيبة نت",
+                    body != null ? body : "",
+                    route != null ? route : "notifications"
+            );
+        }
+
+        JSObject out = new JSObject();
+        out.put("shown", shown);
+        out.put("permissionGranted", permGranted && enabled);
+        call.resolve(out);
+    }
+
+    @PluginMethod
+    public void checkPendingRouteIntent(PluginCall call) {
+        String pendingRoute = "";
+        try {
+            Activity activity = getActivity();
+            if (activity != null) {
+                captureNotificationRouteIntent(activity.getIntent(), false);
+            }
+            Context ctx = getContext();
+            if (ctx != null) {
+                SharedPreferences prefs = ctx.getSharedPreferences(TaibahOrdersCheckWorker.ORDERS_PREFS_NAME, Context.MODE_PRIVATE);
+                pendingRoute = prefs.getString(TaibahOrdersCheckWorker.KEY_PENDING_ROUTE, "");
+                if (pendingRoute != null && !pendingRoute.isEmpty()) {
+                    prefs.edit().remove(TaibahOrdersCheckWorker.KEY_PENDING_ROUTE).apply();
+                }
+            }
+        } catch (Throwable ignored) {
+            pendingRoute = "";
+        }
+        JSObject out = new JSObject();
+        out.put("route", pendingRoute != null ? pendingRoute : "");
+        call.resolve(out);
+    }
+
+    @PluginMethod
+    public void configureOrdersBackgroundCheck(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            if (ctx == null) {
+                call.resolve(new JSObject().put("scheduled", false));
+                return;
+            }
+            TaibahOrdersCheckWorker.ensureOrdersNotificationChannel(ctx);
+
+            String uid = call.getString("uid", "");
+            String role = call.getString("role", "");
+            String projectId = call.getString("projectId", "");
+            String databaseId = call.getString("databaseId", "(default)");
+            String apiKey = call.getString("apiKey", "");
+            String refreshToken = call.getString("refreshToken", "");
+            String idToken = call.getString("idToken", "");
+
+            SharedPreferences prefs = ctx.getSharedPreferences(TaibahOrdersCheckWorker.ORDERS_PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit()
+                    .putString(TaibahOrdersCheckWorker.KEY_BG_UID, uid != null ? uid.trim() : "")
+                    .putString(TaibahOrdersCheckWorker.KEY_BG_ROLE, role != null ? role.trim() : "")
+                    .putString(TaibahOrdersCheckWorker.KEY_BG_PROJECT_ID, projectId != null ? projectId.trim() : "")
+                    .putString(TaibahOrdersCheckWorker.KEY_BG_DATABASE_ID, databaseId != null && !databaseId.trim().isEmpty() ? databaseId.trim() : "(default)")
+                    .putString(TaibahOrdersCheckWorker.KEY_BG_API_KEY, apiKey != null ? apiKey.trim() : "")
+                    .putString(TaibahOrdersCheckWorker.KEY_BG_REFRESH_TOKEN, refreshToken != null ? refreshToken.trim() : "")
+                    .putString(TaibahOrdersCheckWorker.KEY_BG_ID_TOKEN, idToken != null ? idToken.trim() : "")
+                    .apply();
+
+            // Seed known event IDs from foreground so background worker doesn't repeat them
+            JSArray seedIds = call.getArray("seedEventIds");
+            if (seedIds != null && seedIds.length() > 0) {
+                java.util.Set<String> existingSet = TaibahOrdersCheckWorker.loadNotifiedIds(prefs);
+                for (int i = 0; i < seedIds.length(); i++) {
+                    String s = seedIds.optString(i, "");
+                    if (!s.isEmpty()) existingSet.add(s);
+                }
+                TaibahOrdersCheckWorker.saveNotifiedIds(prefs, existingSet);
+            }
+
+            Constraints constraints = new Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build();
+
+            PeriodicWorkRequest periodicOrders = new PeriodicWorkRequest.Builder(
+                    TaibahOrdersCheckWorker.class,
+                    15,
+                    TimeUnit.MINUTES
+            )
+                    .setConstraints(constraints)
+                    .build();
+
+            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(
+                    ORDERS_PERIODIC_WORK_NAME,
+                    ExistingPeriodicWorkPolicy.UPDATE,
+                    periodicOrders
+            );
+
+            call.resolve(new JSObject().put("scheduled", true));
+        } catch (Throwable t) {
+            JSObject out = new JSObject();
+            out.put("scheduled", false);
+            out.put("error", t.getMessage());
+            call.resolve(out);
+        }
+    }
+
+    @PluginMethod
+    public void clearOrdersBackgroundCheck(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            if (ctx != null) {
+                WorkManager.getInstance(ctx).cancelUniqueWork(ORDERS_PERIODIC_WORK_NAME);
+                SharedPreferences prefs = ctx.getSharedPreferences(TaibahOrdersCheckWorker.ORDERS_PREFS_NAME, Context.MODE_PRIVATE);
+                prefs.edit()
+                        .remove(TaibahOrdersCheckWorker.KEY_BG_UID)
+                        .remove(TaibahOrdersCheckWorker.KEY_BG_ROLE)
+                        .remove(TaibahOrdersCheckWorker.KEY_BG_REFRESH_TOKEN)
+                        .remove(TaibahOrdersCheckWorker.KEY_BG_ID_TOKEN)
+                        .apply();
+            }
+            call.resolve(new JSObject().put("cleared", true));
+        } catch (Throwable ignored) {
+            call.resolve(new JSObject().put("cleared", false));
+        }
     }
 
     @PluginMethod

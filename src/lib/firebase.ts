@@ -82,6 +82,7 @@ export const db: Firestore = createOfflineFirstFirestore();
 export const auth = getAuth(app);
 export const firebaseProjectId = firebaseConfig.projectId;
 export const firestoreDatabaseId = firebaseConfig.firestoreDatabaseId;
+export const firebaseApiKey = firebaseConfig.apiKey;
 
 export enum OperationType {
   CREATE = 'create',

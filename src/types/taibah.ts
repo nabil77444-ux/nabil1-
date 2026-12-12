@@ -324,6 +324,20 @@ export interface NotificationDoc {
   id: string;
   recipientId: string;
   senderId?: string;
+  targetRole?: 'admin' | 'agent' | 'client';
+  toAdmin?: boolean;
+  targetAgentId?: string;
+  agentId?: string;
+  type?:
+    | 'join_request'
+    | 'topup_request'
+    | 'password_reset'
+    | 'topup_approved'
+    | 'topup_rejected'
+    | 'sale'
+    | 'payment_receipt'
+    | 'system';
+  eventId?: string;
   title: string;
   body: string;
   category:

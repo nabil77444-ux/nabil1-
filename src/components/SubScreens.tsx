@@ -28,6 +28,7 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  Volume2,
   X,
 } from 'lucide-react';
 import { useFirebase } from '../contexts/FirebaseContext';
@@ -286,6 +287,9 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
     markNotificationRead,
     markAllNotificationsRead,
     updateAppSettings,
+    notificationPermissionStatus,
+    openAndroidNotificationSettings,
+    testInstantNotification,
     enablePushNotifications,
     exportCloudBackup,
     restoreDeletedAgentsAndClients,
@@ -612,15 +616,72 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
         subtitle="مزامنة فورية مع Firebase Firestore و FCM"
         onBack={onBack}
       >
+        {/* Live System Notification Permission & Channel Status */}
+        <div
+          className={`rounded-2xl border-[1.5px] p-3.5 mb-3 flex flex-wrap items-center justify-between gap-2.5 ${
+            notificationPermissionStatus.granted
+              ? 'bg-emerald-50/90 dark:bg-emerald-950/35 border-emerald-400/80 text-emerald-900 dark:text-emerald-200'
+              : 'bg-amber-50/95 dark:bg-amber-950/40 border-amber-400/85 text-amber-950 dark:text-amber-200'
+          }`}
+        >
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                notificationPermissionStatus.granted
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-amber-500 text-white'
+              }`}
+            >
+              {notificationPermissionStatus.granted ? (
+                <ShieldCheck className="w-4 h-4" />
+              ) : (
+                <AlertTriangle className="w-4 h-4" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-black">
+                {notificationPermissionStatus.granted
+                  ? 'إشعارات النظام والشريط العلوي مفعّلة بنجاح'
+                  : 'إذن إشعارات الهاتف غير مفعّل حالياً'}
+              </div>
+              <p className="text-[11px] font-bold opacity-85 mt-0.5 leading-relaxed">
+                {notificationPermissionStatus.granted
+                  ? 'تصل طلبات الانضمام وتغذية الكروت واستعادة كلمة المرور فوراً بالصوت والاهتزاز والشريط العلوي حتى والتطبيق مغلق.'
+                  : 'قم بتفعيل الإذن لتظهر طلبات الانضمام وتغذية الكروت في الشريط العلوي للهاتف بصوت واهتزاز فوري.'}
+              </p>
+            </div>
+          </div>
+          {!notificationPermissionStatus.granted && (
+            <button
+              type="button"
+              onClick={() => void openAndroidNotificationSettings()}
+              className="min-h-[38px] px-3 rounded-xl bg-[#0F2147] text-white text-[11px] font-extrabold flex items-center gap-1.5 shrink-0"
+            >
+              <Settings className="w-3.5 h-3.5 text-amber-300" />
+              <span>فتح إعدادات إشعارات الهاتف</span>
+            </button>
+          )}
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <button
-            type="button"
-            onClick={enablePushNotifications}
-            className="min-h-[42px] px-4 rounded-xl gold-btn-3d text-[#0F172A] text-xs font-extrabold flex items-center gap-2"
-          >
-            <BellRing className="w-4 h-4" />
-            <span>تفعيل الإشعارات الخارجية (FCM)</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void enablePushNotifications()}
+              className="min-h-[42px] px-4 rounded-xl gold-btn-3d text-[#0F172A] text-xs font-extrabold flex items-center gap-2"
+            >
+              <BellRing className="w-4 h-4" />
+              <span>تفعيل الإشعارات الخارجية (FCM)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void testInstantNotification()}
+              className="min-h-[42px] px-3.5 rounded-xl bg-[#1D4ED8] hover:bg-blue-600 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm"
+            >
+              <Volume2 className="w-4 h-4" />
+              <span>اختبار الإشعار الآن</span>
+            </button>
+          </div>
           {notifications.some((n) => !n.isRead) && (
             <button
               type="button"

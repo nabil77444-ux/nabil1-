@@ -1368,11 +1368,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
         updatedAt: serverTimestamp(),
       });
 
-      // 3. Dispatch real-time notification to Super Admin
+      // 3. Dispatch real-time notification to Super Admin (always created — both manual & bot auto-activated)
       const notifId = generateSafeDocId('notif');
       await setDoc(doc(db, 'notifications', notifId), {
         recipientId: 'super_admin',
         senderId: uid,
+        targetRole: 'admin',
+        toAdmin: true,
+        type: 'join_request',
+        eventId: `reg_${reqId}`,
         title: shouldAutoActivate ? 'تفعيل حساب تلقائي بواسطة الروبوت ✅' : 'طلب انضمام حساب جديد',
         body: shouldAutoActivate
           ? `سجّل ${cleanName} (${cleanPhone}) كـ ${regRole === 'agent' ? 'وكيل' : 'عميل / نقطة بيع'} وتم تفعيل حسابه تلقائياً بواسطة روبوت طيبة نت ✅.`
@@ -1448,6 +1452,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+
+      // If a Firebase Auth session is active, also write an immediate cloud notification to Super Admin
+      if (auth.currentUser?.uid) {
+        const resetNotifId = `notif_pwd_${reqId}`;
+        await setDoc(doc(db, 'notifications', resetNotifId), {
+          recipientId: 'super_admin',
+          senderId: auth.currentUser.uid,
+          targetRole: 'admin',
+          toAdmin: true,
+          type: 'password_reset',
+          eventId: `pwd_${reqId}`,
+          title: 'طلب استعادة كلمة مرور',
+          body: `${cleanResetName || 'مستخدم'} (${cleaned})`,
+          category: 'password_reset',
+          targetRoute: 'agents_management',
+          isRead: false,
+          createdAt: serverTimestamp(),
+        }).catch(() => {});
+      }
 
       if (cleaned.includes('@') && !cleaned.endsWith('@taibah.net')) {
         await sendPasswordResetEmail(auth, cleaned.toLowerCase()).catch(() => {});

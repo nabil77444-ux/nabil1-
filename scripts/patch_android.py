@@ -195,6 +195,40 @@ def patch_main_activity() -> None:
         if last_brace != -1:
             src = src[:last_brace] + OTA_RESTORE_METHOD + "}\n"
 
+    notif_perm_method = """
+    private void requestPostNotificationsIfNeeded() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT < 33) return;
+            if (androidx.core.content.ContextCompat.checkSelfPermission(
+                    this, android.Manifest.permission.POST_NOTIFICATIONS)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+            android.content.SharedPreferences p = getSharedPreferences("taibah_orders_bg_prefs", MODE_PRIVATE);
+            if (p.getBoolean("auto_prompted_post_notif", false)) return;
+            p.edit().putBoolean("auto_prompted_post_notif", true).apply();
+            androidx.core.app.ActivityCompat.requestPermissions(
+                    this,
+                    new String[]{android.Manifest.permission.POST_NOTIFICATIONS},
+                    9133
+            );
+        } catch (Throwable ignored) {
+            // Non-fatal: permission can also be requested from Notifications Center
+        }
+    }
+"""
+    if "requestPostNotificationsIfNeeded();" not in src:
+        src = re.sub(
+            r"(restoreActiveOtaBundlePath\(\);)",
+            r"\1\n        requestPostNotificationsIfNeeded();",
+            src,
+            count=1,
+        )
+    if "private void requestPostNotificationsIfNeeded()" not in src:
+        last_brace = src.rfind("}")
+        if last_brace != -1:
+            src = src[:last_brace] + notif_perm_method + "}\n"
+
     with open(MAIN_ACTIVITY_JAVA, "w", encoding="utf-8") as f:
         f.write(src)
     print("=== Verified MainActivity.java ===")
@@ -251,9 +285,25 @@ def patch_manifest() -> None:
     xml = ensure_tag_attr(xml, "activity", "android:hardwareAccelerated", "true")
     xml = ensure_tag_attr(xml, "activity", "android:windowSoftInputMode", "adjustResize")
 
+    # Ensure Android 13+ POST_NOTIFICATIONS & VIBRATE permissions exist without touching READ/WRITE_CONTACTS
+    required_permissions = [
+        'android.permission.POST_NOTIFICATIONS',
+        'android.permission.VIBRATE',
+    ]
+    for perm in required_permissions:
+        if perm not in xml:
+            perm_tag = f'    <uses-permission android:name="{perm}" />\n'
+            if "<application" in xml:
+                xml = xml.replace("<application", f"{perm_tag}\n    <application", 1)
+            else:
+                xml = xml.replace("</manifest>", f"{perm_tag}</manifest>", 1)
+
     with open(ANDROID_MANIFEST_XML, "w", encoding="utf-8") as f:
         f.write(xml)
-    print("Verified hardwareAccelerated=true & windowSoftInputMode=adjustResize in AndroidManifest.xml")
+    print(
+        "Verified hardwareAccelerated=true, windowSoftInputMode=adjustResize, "
+        "POST_NOTIFICATIONS & VIBRATE in AndroidManifest.xml"
+    )
 
 
 def patch_gradle_build_config() -> None:

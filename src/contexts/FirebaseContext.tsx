@@ -36,6 +36,9 @@ import {
 import {
   auth,
   db,
+  firebaseApiKey,
+  firebaseProjectId,
+  firestoreDatabaseId,
   generateSafeDocId,
   handleFirestoreError,
   isFirestoreOfflineError,
@@ -46,6 +49,17 @@ import {
   requestFCMToken,
   testFirestoreConnection,
 } from '../lib/firebase';
+import {
+  clearBackgroundOrdersMonitor,
+  dispatchSystemOrderNotification,
+  getNotificationSystemStatus,
+  hasEventBeenNotified,
+  markEventNotified,
+  openNativeNotificationSettings,
+  requestUnifiedNotificationPermission,
+  syncBackgroundOrdersMonitor,
+  type NotificationSystemStatus,
+} from '../services/instantNotificationService';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import {
   DEFAULT_APP_SETTINGS,
@@ -269,6 +283,12 @@ interface FirebaseContextValue {
     body: string;
     category: NotificationDoc['category'];
     targetRoute: AppRoute;
+    targetRole?: NotificationDoc['targetRole'];
+    toAdmin?: boolean;
+    targetAgentId?: string;
+    agentId?: string;
+    type?: NotificationDoc['type'];
+    eventId?: string;
   }) => Promise<void>;
   markNotificationRead: (notificationId: string) => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
@@ -378,6 +398,10 @@ interface FirebaseContextValue {
   ) => Promise<AgentCardInventoryReport>;
   recallCardsFromUser: (input: RecallCardsInput) => Promise<RecallCardsResult>;
   // Push, Backup, Account Recovery & Super Admin Reset
+  notificationPermissionStatus: NotificationSystemStatus;
+  refreshNotificationPermissionStatus: () => Promise<NotificationSystemStatus>;
+  openAndroidNotificationSettings: () => Promise<boolean>;
+  testInstantNotification: () => Promise<boolean>;
   enablePushNotifications: () => Promise<boolean>;
   exportCloudBackup: () => Promise<void>;
   restoreDeletedAgentsAndClients: (
@@ -400,7 +424,13 @@ interface FirebaseContextValue {
 
 export interface LiveRequestAlert {
   id: string;
-  kind: 'topup' | 'registration' | 'password_reset' | 'topup_approved' | 'topup_rejected';
+  kind:
+    | 'topup'
+    | 'registration'
+    | 'password_reset'
+    | 'topup_approved'
+    | 'topup_rejected'
+    | 'notification';
   title: string;
   subtitle: string;
   targetRoute: AppRoute;
@@ -875,6 +905,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [pendingRegistrations, setPendingRegistrations] = useState<RegistrationRequest[]>([]);
   const [recentBotRegistrations, setRecentBotRegistrations] = useState<RegistrationRequest[]>([]);
   const [pendingPasswordResets, setPendingPasswordResets] = useState<PasswordResetRequest[]>([]);
+  const seenNotificationIdsRef = useRef<Set<string>>(new Set());
+  const notifListenerHydratedRef = useRef<boolean>(false);
   const autoProcessedResetIdsRef = useRef<Set<string>>(new Set());
   const seenRegistrationIdsRef = useRef<Set<string>>(new Set());
   const regListenerHydratedRef = useRef<boolean>(false);
@@ -882,6 +914,37 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const resetListenerHydratedRef = useRef<boolean>(false);
   const liveAlertTimerRef = useRef<number | null>(null);
   const [liveRequestAlert, setLiveRequestAlert] = useState<LiveRequestAlert | null>(null);
+  const [notificationPermissionStatus, setNotificationPermissionStatus] =
+    useState<NotificationSystemStatus>({
+      granted: false,
+      denied: false,
+      supported: true,
+      isNativeAndroid: false,
+      notificationsEnabled: false,
+    });
+
+  const refreshNotificationPermissionStatus =
+    useCallback(async (): Promise<NotificationSystemStatus> => {
+      const status = await getNotificationSystemStatus();
+      setNotificationPermissionStatus(status);
+      return status;
+    }, []);
+
+  useEffect(() => {
+    void refreshNotificationPermissionStatus();
+    const onFocusOrVisible = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void refreshNotificationPermissionStatus();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [refreshNotificationPermissionStatus]);
+
   const dismissLiveRequestAlert = useCallback(() => {
     if (liveAlertTimerRef.current !== null) {
       window.clearTimeout(liveAlertTimerRef.current);
@@ -889,47 +952,41 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
     setLiveRequestAlert(null);
   }, []);
-  const emitLiveRequestAlert = useCallback((alert: Omit<LiveRequestAlert, 'createdAtMs'>) => {
-    setLiveRequestAlert({ ...alert, createdAtMs: Date.now() });
-    if (liveAlertTimerRef.current !== null) {
-      window.clearTimeout(liveAlertTimerRef.current);
-    }
-    liveAlertTimerRef.current = window.setTimeout(() => {
-      liveAlertTimerRef.current = null;
-      setLiveRequestAlert(null);
-    }, 12000);
-    // Gentle non-intrusive acoustic chime + haptic tap
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (AudioCtx) {
-        const ctx = new AudioCtx();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(784, ctx.currentTime);
-        osc.frequency.exponentialRampToValueAtTime(1046.5, ctx.currentTime + 0.14);
-        gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.08, ctx.currentTime + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.24);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.25);
-        window.setTimeout(() => void ctx.close().catch(() => {}), 350);
+
+  const emitLiveRequestAlert = useCallback(
+    (
+      alert: Omit<LiveRequestAlert, 'createdAtMs'>,
+      options?: { force?: boolean }
+    ) => {
+      const force = Boolean(options?.force);
+      if (!force && alert.id && hasEventBeenNotified(alert.id)) {
+        return;
       }
-    } catch {
-      // ignore audio autoplay restrictions
-    }
-    try {
-      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        navigator.vibrate(25);
+      if (!force && alert.id) {
+        markEventNotified(alert.id);
       }
-    } catch {
-      // ignore
-    }
-  }, []);
+      setLiveRequestAlert({ ...alert, createdAtMs: Date.now() });
+      if (liveAlertTimerRef.current !== null) {
+        window.clearTimeout(liveAlertTimerRef.current);
+      }
+      liveAlertTimerRef.current = window.setTimeout(() => {
+        liveAlertTimerRef.current = null;
+        setLiveRequestAlert(null);
+      }, 14000);
+
+      // Multi-channel instant delivery: Web Audio chime + vibration + real Android status-bar Heads-Up (or Web Notification)
+      void dispatchSystemOrderNotification({
+        id: alert.id,
+        title: alert.title,
+        body: alert.subtitle,
+        route: alert.targetRoute,
+        kind: alert.kind,
+        force: true, // deduplication already applied above
+        playSound: true,
+      }).catch(() => {});
+    },
+    []
+  );
   const refreshMyInventoryRef = useRef<((forceServer?: boolean) => Promise<number>) | null>(null);
   const [topupRequests, setTopupRequests] = useState<TopupRequest[]>(() =>
     cachedProfileInitial?.uid ? loadCachedTopupRequests(cachedProfileInitial.uid) : []
@@ -2341,34 +2398,161 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       );
     }
 
-    // 2. Compact Notifications Stream (limit 15)
-    const notifQuery = isAdmin
-      ? query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(15))
-      : query(collection(db, 'notifications'), where('recipientId', '==', activeUser.uid), limit(15));
-    unsubscribers.push(
-      onSnapshot(
-        notifQuery,
-        (snap) => {
-          const items = snap.docs
-            .map((d) => ({
+    // Shared auto-resubscribe backoff timer for transient snapshot disconnects (zero silent dead listeners)
+    let retryTimerId: number | null = null;
+    const scheduleListenerRetry = (path: string, err: unknown) => {
+      handleFirestoreError(err, OperationType.LIST, path);
+      if (cancelled || retryTimerId !== null) return;
+      if (isFirestoreQuotaError(err)) return;
+      retryTimerId = window.setTimeout(() => {
+        retryTimerId = null;
+        if (!cancelled && (typeof navigator === 'undefined' || navigator.onLine)) {
+          setSyncNonce((n) => n + 1);
+        }
+      }, 4500);
+    };
+
+    const RECENT_WINDOW_MS = 10 * 60 * 1000;
+
+    // 2. Real-Time Notifications Stream (ZERO composite indexes; unified Admin/Agent/Client matching + instant alerts)
+    const publishNotificationsList = (rawItems: NotificationDoc[]) => {
+      if (cancelled) return;
+      const filtered = rawItems.filter((n) => {
+        if (isAdmin) {
+          return (
+            n.recipientId === activeUser.uid ||
+            n.recipientId === 'super_admin' ||
+            n.recipientId === 'admin' ||
+            n.targetRole === 'admin' ||
+            n.toAdmin === true
+          );
+        }
+        if (isAgent) {
+          return (
+            n.recipientId === activeUser.uid ||
+            n.targetAgentId === activeUser.uid ||
+            n.agentId === activeUser.uid
+          );
+        }
+        return n.recipientId === activeUser.uid;
+      });
+      const sorted = filtered.sort(
+        (a, b) => (b.createdAt?.toMillis?.() ?? Date.now()) - (a.createdAt?.toMillis?.() ?? Date.now())
+      );
+
+      const nowMs = Date.now();
+      for (const n of sorted) {
+        const dedupKey = n.eventId || `notif_${n.id}`;
+        const createdMs = n.createdAt?.toMillis?.() ?? nowMs;
+        const isFreshArrival = notifListenerHydratedRef.current
+          ? !seenNotificationIdsRef.current.has(n.id)
+          : !n.isRead && nowMs - createdMs <= RECENT_WINDOW_MS;
+
+        if (!n.isRead && isFreshArrival && !hasEventBeenNotified(dedupKey)) {
+          const kind: LiveRequestAlert['kind'] =
+            n.type === 'join_request' || n.category === 'registration'
+              ? 'registration'
+              : n.type === 'password_reset' || n.category === 'password_reset'
+                ? 'password_reset'
+                : n.type === 'topup_approved'
+                  ? 'topup_approved'
+                  : n.type === 'topup_rejected'
+                    ? 'topup_rejected'
+                    : n.type === 'topup_request' || n.category === 'topup'
+                      ? 'topup'
+                      : 'notification';
+          emitLiveRequestAlert({
+            id: dedupKey,
+            kind,
+            title: n.title || 'إشعار جديد — طيبة نت',
+            subtitle: n.body || '',
+            targetRoute: n.targetRoute || 'notifications',
+          });
+          break;
+        }
+      }
+      notifListenerHydratedRef.current = true;
+      for (const n of sorted) seenNotificationIdsRef.current.add(n.id);
+      setNotifications(sorted);
+    };
+
+    if (isAgent) {
+      let byRecipient: NotificationDoc[] = [];
+      let byTargetAgent: NotificationDoc[] = [];
+      let byAgentField: NotificationDoc[] = [];
+      const mergeAgentNotifications = () => {
+        const map = new Map<string, NotificationDoc>();
+        for (const item of byRecipient) map.set(item.id, item);
+        for (const item of byTargetAgent) map.set(item.id, item);
+        for (const item of byAgentField) map.set(item.id, item);
+        publishNotificationsList(Array.from(map.values()));
+      };
+      unsubscribers.push(
+        onSnapshot(
+          query(collection(db, 'notifications'), where('recipientId', '==', activeUser.uid), limit(30)),
+          (snap) => {
+            byRecipient = snap.docs.map((d) => ({
               id: d.id,
               ...(d.data() as Omit<NotificationDoc, 'id'>),
-            }))
-            .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
-          setNotifications(items);
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
-      )
-    );
+            }));
+            mergeAgentNotifications();
+          },
+          (err) => scheduleListenerRetry('notifications', err)
+        )
+      );
+      unsubscribers.push(
+        onSnapshot(
+          query(collection(db, 'notifications'), where('targetAgentId', '==', activeUser.uid), limit(25)),
+          (snap) => {
+            byTargetAgent = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<NotificationDoc, 'id'>),
+            }));
+            mergeAgentNotifications();
+          },
+          (err) => scheduleListenerRetry('notifications', err)
+        )
+      );
+      unsubscribers.push(
+        onSnapshot(
+          query(collection(db, 'notifications'), where('agentId', '==', activeUser.uid), limit(25)),
+          (snap) => {
+            byAgentField = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<NotificationDoc, 'id'>),
+            }));
+            mergeAgentNotifications();
+          },
+          (err) => scheduleListenerRetry('notifications', err)
+        )
+      );
+    } else {
+      const notifQuery = isAdmin
+        ? query(collection(db, 'notifications'), limit(45))
+        : query(collection(db, 'notifications'), where('recipientId', '==', activeUser.uid), limit(30));
+      unsubscribers.push(
+        onSnapshot(
+          notifQuery,
+          (snap) => {
+            const items = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<NotificationDoc, 'id'>),
+            }));
+            publishNotificationsList(items);
+          },
+          (err) => scheduleListenerRetry('notifications', err)
+        )
+      );
+    }
 
     // 3. Pending & Recent Bot-Activated Registration Requests (Real-time instant arrival for Admin/Agent)
     if (isAdmin || isAgent) {
       const regQuery = isAdmin
-        ? query(collection(db, 'registrationRequests'), limit(35))
+        ? query(collection(db, 'registrationRequests'), limit(40))
         : query(
             collection(db, 'registrationRequests'),
             where('parentAgentId', '==', activeUser.uid),
-            limit(20)
+            limit(25)
           );
       unsubscribers.push(
         onSnapshot(
@@ -2379,22 +2563,37 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 id: d.id,
                 ...(d.data() as Omit<RegistrationRequest, 'id'>),
               }))
-              .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+              .sort((a, b) => (b.createdAt?.toMillis?.() ?? Date.now()) - (a.createdAt?.toMillis?.() ?? Date.now()));
             const pendingList = allRegs.filter((r) => r.status === 'pending');
+            const botApprovedList = allRegs.filter(
+              (r) => r.status === 'approved' && r.activatedBy === BOT_ACTOR_ID
+            );
 
-            if (regListenerHydratedRef.current) {
-              for (const req of pendingList) {
-                if (!seenRegistrationIdsRef.current.has(req.id)) {
-                  const roleAr = req.requestedRole === 'agent' ? 'وكيل' : 'عميل / نقطة بيع';
-                  emitLiveRequestAlert({
-                    id: `reg_${req.id}`,
-                    kind: 'registration',
-                    title: 'طلب انضمام جديد وصل الآن',
-                    subtitle: `${req.name} (${roleAr}${req.phone ? ` • ${req.phone}` : ''})`,
-                    targetRoute: 'agents_management',
-                  });
-                  break;
-                }
+            const nowMs = Date.now();
+            const alertCandidates = isAdmin
+              ? [...pendingList, ...botApprovedList]
+              : pendingList;
+
+            for (const req of alertCandidates) {
+              const eventKey = `reg_${req.id}`;
+              const createdMs = req.createdAt?.toMillis?.() ?? nowMs;
+              const isNew = regListenerHydratedRef.current
+                ? !seenRegistrationIdsRef.current.has(req.id)
+                : nowMs - createdMs <= RECENT_WINDOW_MS;
+
+              if (isNew && !hasEventBeenNotified(eventKey)) {
+                const roleAr = req.requestedRole === 'agent' ? 'وكيل' : 'عميل / نقطة بيع';
+                const isBotDone = req.status === 'approved' && req.activatedBy === BOT_ACTOR_ID;
+                emitLiveRequestAlert({
+                  id: eventKey,
+                  kind: 'registration',
+                  title: isBotDone
+                    ? 'تسجيل وتفعيل تلقائي بالروبوت ✅'
+                    : 'طلب انضمام جديد وصل الآن',
+                  subtitle: `${req.name} (${roleAr}${req.phone ? ` • ${req.phone}` : ''})`,
+                  targetRoute: 'agents_management',
+                });
+                break;
               }
             }
             regListenerHydratedRef.current = true;
@@ -2402,14 +2601,10 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
             setPendingRegistrations(pendingList);
             if (isAdmin) {
-              setRecentBotRegistrations(
-                allRegs
-                  .filter((r) => r.status === 'approved' && r.activatedBy === BOT_ACTOR_ID)
-                  .slice(0, 15)
-              );
+              setRecentBotRegistrations(botApprovedList.slice(0, 15));
             }
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'registrationRequests')
+          (err) => scheduleListenerRetry('registrationRequests', err)
         )
       );
     }
@@ -2422,51 +2617,57 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       let initialSnapshotHydrated = false;
 
       const handleTopupListUpdate = (nextList: TopupRequest[]) => {
-        if (initialSnapshotHydrated && prevTopupStatusMapRef.current.size > 0) {
-          for (const item of nextList) {
-            const prevStatus = prevTopupStatusMapRef.current.get(item.id);
-            if (
-              item.requesterId === activeUser.uid &&
-              item.status === 'approved' &&
-              (prevStatus === 'pending' || prevStatus === 'processing')
-            ) {
-              notifySuccess(
-                `تمت الموافقة على طلب التغذية (${item.totalCards} كرت) وإضافة الكروت إلى مخزونك ✅`
-              );
-              emitLiveRequestAlert({
-                id: `topup_ok_${item.id}`,
-                kind: 'topup_approved',
-                title: 'تمت الموافقة على تغذية حسابك',
-                subtitle: `تمت إضافة ${item.transferredCount || item.totalCards} كرت إلى مخزونك فوراً`,
-                targetRoute: 'stock_count',
-              });
-              void refreshMyInventoryRef.current?.(true);
-              setSyncNonce((n) => n + 1);
-            } else if (
-              item.requesterId === activeUser.uid &&
-              item.status === 'rejected' &&
-              (prevStatus === 'pending' || prevStatus === 'processing')
-            ) {
-              emitLiveRequestAlert({
-                id: `topup_rej_${item.id}`,
-                kind: 'topup_rejected',
-                title: 'تم رفض طلب التغذية',
-                subtitle: item.rejectionReason || `طلب ${item.totalCards} كرت`,
-                targetRoute: 'topup_requests',
-              });
-            } else if (
-              item.requesterId !== activeUser.uid &&
-              item.status === 'pending' &&
-              !prevTopupStatusMapRef.current.has(item.id)
-            ) {
+        const nowMs = Date.now();
+        for (const item of nextList) {
+          const prevStatus = prevTopupStatusMapRef.current.get(item.id);
+          if (
+            initialSnapshotHydrated &&
+            prevTopupStatusMapRef.current.size > 0 &&
+            item.requesterId === activeUser.uid &&
+            item.status === 'approved' &&
+            (prevStatus === 'pending' || prevStatus === 'processing')
+          ) {
+            notifySuccess(
+              `تمت الموافقة على طلب التغذية (${item.totalCards} كرت) وإضافة الكروت إلى مخزونك ✅`
+            );
+            emitLiveRequestAlert({
+              id: `topup_ok_${item.id}`,
+              kind: 'topup_approved',
+              title: 'تمت الموافقة على تغذية حسابك',
+              subtitle: `تمت إضافة ${item.transferredCount || item.totalCards} كرت إلى مخزونك فوراً`,
+              targetRoute: 'stock_count',
+            });
+            void refreshMyInventoryRef.current?.(true);
+            setSyncNonce((n) => n + 1);
+          } else if (
+            initialSnapshotHydrated &&
+            prevTopupStatusMapRef.current.size > 0 &&
+            item.requesterId === activeUser.uid &&
+            item.status === 'rejected' &&
+            (prevStatus === 'pending' || prevStatus === 'processing')
+          ) {
+            emitLiveRequestAlert({
+              id: `topup_rej_${item.id}`,
+              kind: 'topup_rejected',
+              title: 'تم رفض طلب التغذية',
+              subtitle: item.rejectionReason || `طلب ${item.totalCards} كرت`,
+              targetRoute: 'topup_requests',
+            });
+          } else if (item.requesterId !== activeUser.uid && item.status === 'pending') {
+            const eventKey = `topup_new_${item.id}`;
+            const createdMs = item.createdAt?.toMillis?.() ?? nowMs;
+            const isNew = initialSnapshotHydrated
+              ? !prevTopupStatusMapRef.current.has(item.id)
+              : nowMs - createdMs <= RECENT_WINDOW_MS;
+            if (isNew && !hasEventBeenNotified(eventKey)) {
               notifyInfo(
-                `طلب تغذية جديد من عميلك ${item.requesterName} (${item.totalCards} كرت)`
+                `طلب كروت جديد من عميلك ${item.requesterName} (${item.totalCards} كرت)`
               );
               emitLiveRequestAlert({
-                id: `topup_new_${item.id}`,
+                id: eventKey,
                 kind: 'topup',
-                title: 'طلب تغذية جديد من عميلك',
-                subtitle: `${item.requesterName} • ${item.totalCards} كرت`,
+                title: 'طلب كروت جديد من عميلك',
+                subtitle: `${item.requesterName} • ${item.totalCards} كرت${item.totalAmount ? ` — ${item.totalAmount} ر.ي` : ''}`,
                 targetRoute: 'topup_requests',
               });
             }
@@ -2487,7 +2688,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         for (const item of outgoingList) merged.set(item.id, item);
         handleTopupListUpdate(
           Array.from(merged.values()).sort(
-            (a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0)
+            (a, b) => (b.createdAt?.toMillis?.() ?? Date.now()) - (a.createdAt?.toMillis?.() ?? Date.now())
           )
         );
       };
@@ -2502,7 +2703,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             }));
             publishMergedTopups();
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'topupRequests')
+          (err) => scheduleListenerRetry('topupRequests', err)
         )
       );
 
@@ -2516,7 +2717,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             }));
             publishMergedTopups();
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'topupRequests')
+          (err) => scheduleListenerRetry('topupRequests', err)
         )
       );
 
@@ -2530,10 +2731,11 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             }));
             publishMergedTopups();
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'topupRequests')
+          (err) => scheduleListenerRetry('topupRequests', err)
         )
       );
     } else {
+      let topupHydrated = false;
       const topupQuery = isAdmin
         ? query(collection(db, 'topupRequests'), limit(60))
         : query(collection(db, 'topupRequests'), where('requesterId', '==', activeUser.uid), limit(40));
@@ -2543,8 +2745,10 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           (snap) => {
             const list = snap.docs
               .map((d) => ({ id: d.id, ...(d.data() as Omit<TopupRequest, 'id'>) }))
-              .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
-            if (!isAdmin && prevTopupStatusMapRef.current.size > 0) {
+              .sort((a, b) => (b.createdAt?.toMillis?.() ?? Date.now()) - (a.createdAt?.toMillis?.() ?? Date.now()));
+            const nowMs = Date.now();
+
+            if (!isAdmin && topupHydrated && prevTopupStatusMapRef.current.size > 0) {
               for (const item of list) {
                 const prevStatus = prevTopupStatusMapRef.current.get(item.id);
                 if (
@@ -2582,9 +2786,15 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   });
                 }
               }
-            } else if (isAdmin && prevTopupStatusMapRef.current.size > 0) {
+            } else if (isAdmin) {
               for (const item of list) {
-                if (item.status === 'pending' && !prevTopupStatusMapRef.current.has(item.id)) {
+                if (item.status !== 'pending') continue;
+                const eventKey = `topup_new_${item.id}`;
+                const createdMs = item.createdAt?.toMillis?.() ?? nowMs;
+                const isNew = topupHydrated
+                  ? !prevTopupStatusMapRef.current.has(item.id)
+                  : nowMs - createdMs <= RECENT_WINDOW_MS;
+                if (isNew && !hasEventBeenNotified(eventKey)) {
                   const sourceTag =
                     item.requesterRole === 'agent'
                       ? 'وكيل'
@@ -2592,26 +2802,27 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                         ? `عميل للوكيل ${item.targetName}`
                         : 'عميل مباشر';
                   notifyInfo(
-                    `طلب تغذية جديد من ${item.requesterName} (${sourceTag} • ${item.totalCards} كرت)`
+                    `طلب كروت جديد من ${item.requesterName} (${sourceTag} • ${item.totalCards} كرت)`
                   );
                   emitLiveRequestAlert({
-                    id: `topup_new_${item.id}`,
+                    id: eventKey,
                     kind: 'topup',
-                    title: 'طلب تغذية جديد وصل الآن',
-                    subtitle: `${item.requesterName} (${sourceTag} • ${item.totalCards} كرت)`,
+                    title: 'طلب كروت جديد وصل الآن',
+                    subtitle: `${item.requesterName} (${sourceTag} • ${item.totalCards} كرت${item.totalAmount ? ` — ${item.totalAmount} ر.ي` : ''})`,
                     targetRoute: 'topup_requests',
                   });
                   break;
                 }
               }
             }
+            topupHydrated = true;
             const nextMap = new Map<string, TopupRequest['status']>();
             for (const item of list) nextMap.set(item.id, item.status);
             prevTopupStatusMapRef.current = nextMap;
             setTopupRequests(list);
             saveCachedTopupRequests(activeUser.uid, list);
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'topupRequests')
+          (err) => scheduleListenerRetry('topupRequests', err)
         )
       );
     }
@@ -2620,7 +2831,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (isAdmin) {
       unsubscribers.push(
         onSnapshot(
-          query(collection(db, 'passwordResetRequests'), limit(30)),
+          query(collection(db, 'passwordResetRequests'), limit(35)),
           (snap) => {
             const list = snap.docs
               .map((d) => ({
@@ -2628,23 +2839,45 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 ...(d.data() as Omit<PasswordResetRequest, 'id'>),
               }))
               .filter((r) => r.status !== 'rejected')
-              .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+              .sort((a, b) => (b.createdAt?.toMillis?.() ?? Date.now()) - (a.createdAt?.toMillis?.() ?? Date.now()));
 
-            if (resetListenerHydratedRef.current) {
-              for (const pr of list) {
-                if (
-                  (pr.status === 'pending' || pr.status === 'code_sent') &&
-                  !seenPasswordResetIdsRef.current.has(pr.id)
-                ) {
-                  emitLiveRequestAlert({
-                    id: `pwd_${pr.id}`,
-                    kind: 'password_reset',
-                    title: 'طلب استعادة كلمة مرور جديد',
-                    subtitle: `${pr.name || 'مستخدم'} • ${pr.phone || pr.identifier || ''}`,
+            const nowMs = Date.now();
+            for (const pr of list) {
+              if (pr.status !== 'pending' && pr.status !== 'code_sent') continue;
+              const eventKey = `pwd_${pr.id}`;
+              const createdMs = pr.createdAt?.toMillis?.() ?? nowMs;
+              const isNew = resetListenerHydratedRef.current
+                ? !seenPasswordResetIdsRef.current.has(pr.id)
+                : nowMs - createdMs <= RECENT_WINDOW_MS;
+
+              if (isNew && !hasEventBeenNotified(eventKey)) {
+                const subtitle = `${pr.name || 'مستخدم'} • ${pr.phone || pr.identifier || ''}`;
+                emitLiveRequestAlert({
+                  id: eventKey,
+                  kind: 'password_reset',
+                  title: 'طلب استعادة كلمة مرور جديد',
+                  subtitle,
+                  targetRoute: 'agents_management',
+                });
+                // Guarantee an unread cloud notification document exists for unauthenticated password reset requests
+                const deterministicNotifId = `notif_pwd_${pr.id}`;
+                if (!seenNotificationIdsRef.current.has(deterministicNotifId)) {
+                  void setDoc(doc(db, 'notifications', deterministicNotifId), {
+                    recipientId: 'super_admin',
+                    senderId: activeUser.uid,
+                    targetRole: 'admin',
+                    toAdmin: true,
+                    type: 'password_reset',
+                    eventId: eventKey,
+                    title: 'طلب استعادة كلمة مرور',
+                    body: subtitle.slice(0, 500),
+                    category: 'password_reset',
                     targetRoute: 'agents_management',
-                  });
-                  break;
+                    isRead: false,
+                    createdAt: serverTimestamp(),
+                  }).catch(() => {});
                 }
+                break;
               }
             }
             resetListenerHydratedRef.current = true;
@@ -2652,13 +2885,17 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
             setPendingPasswordResets(list);
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'passwordResetRequests')
+          (err) => scheduleListenerRetry('passwordResetRequests', err)
         )
       );
     }
 
     return () => {
       cancelled = true;
+      if (retryTimerId !== null) {
+        window.clearTimeout(retryTimerId);
+        retryTimerId = null;
+      }
       unsubscribers.forEach((u) => {
         try {
           u();
@@ -3985,14 +4222,33 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       body: string;
       category: NotificationDoc['category'];
       targetRoute: AppRoute;
+      targetRole?: NotificationDoc['targetRole'];
+      toAdmin?: boolean;
+      targetAgentId?: string;
+      agentId?: string;
+      type?: NotificationDoc['type'];
+      eventId?: string;
     }) => {
       const activeUser = auth.currentUser || firebaseUser;
       if (!activeUser) return;
       const notifId = generateSafeDocId('notif');
+      const isToAdmin =
+        params.toAdmin === true ||
+        params.targetRole === 'admin' ||
+        params.recipientId === 'super_admin' ||
+        params.recipientId === 'admin';
+      const resolvedTargetRole: NotificationDoc['targetRole'] | undefined =
+        params.targetRole || (isToAdmin ? 'admin' : params.targetAgentId ? 'agent' : undefined);
       try {
         await setDoc(doc(db, 'notifications', notifId), {
           recipientId: params.recipientId.slice(0, 128),
           senderId: activeUser.uid,
+          ...(resolvedTargetRole ? { targetRole: resolvedTargetRole } : {}),
+          ...(isToAdmin ? { toAdmin: true } : {}),
+          ...(params.targetAgentId ? { targetAgentId: params.targetAgentId.slice(0, 128) } : {}),
+          ...(params.agentId ? { agentId: params.agentId.slice(0, 128) } : {}),
+          ...(params.type ? { type: params.type } : {}),
+          ...(params.eventId ? { eventId: params.eventId.slice(0, 128) } : {}),
           title: params.title.slice(0, 150),
           body: params.body.slice(0, 500),
           category: params.category,
@@ -4448,6 +4704,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       markManualSignOutForBiometric();
       clearActiveSession(true);
       clearMemorySessionCredentials();
+      void clearBackgroundOrdersMonitor();
       setProfile(null);
       setProfileLoading(false);
       setAdminDocApproved(false);
@@ -6602,7 +6859,13 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         // When a client linked to an Agent submits a topup request, notify BOTH the parent Agent AND Super Admin!
         void sendCloudNotification({
           recipientId: targetId,
-          title: 'طلب تغذية جديد',
+          targetRole: targetId === 'super_admin' ? 'admin' : 'agent',
+          toAdmin: targetId === 'super_admin',
+          targetAgentId: targetId !== 'super_admin' ? targetId : undefined,
+          agentId: targetId !== 'super_admin' ? targetId : undefined,
+          type: 'topup_request',
+          eventId: `topup_new_${reqId}`,
+          title: 'طلب كروت جديد',
           body: `أرسل ${safeName} طلب تغذية (${totalCards} كرت — ${totalAmount} ر.ي)`,
           category: 'topup',
           targetRoute: 'topup_requests',
@@ -6611,7 +6874,11 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (targetId !== 'super_admin') {
           void sendCloudNotification({
             recipientId: 'super_admin',
-            title: 'طلب تغذية عميل جديد',
+            targetRole: 'admin',
+            toAdmin: true,
+            type: 'topup_request',
+            eventId: `topup_new_${reqId}`,
+            title: 'طلب كروت عميل جديد',
             body: `أرسل العميل ${safeName} (تابع للوكيل ${targetName}) طلب تغذية (${totalCards} كرت — ${totalAmount} ر.ي)`,
             category: 'topup',
             targetRoute: 'topup_requests',
@@ -7944,12 +8211,104 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [notifyError, notifySuccess, notifyWarning, profile]
   );
 
+  // Sync native Android background WorkManager order/join monitor when an active user session is present
+  useEffect(() => {
+    const activeUser = auth.currentUser || firebaseUser;
+    if (!authReady || !activeUser || !profile || profile.status !== 'active') return;
+    let disposed = false;
+    void (async () => {
+      try {
+        const idToken = await activeUser.getIdToken().catch(() => '');
+        if (disposed || !idToken) return;
+        await syncBackgroundOrdersMonitor({
+          uid: activeUser.uid,
+          role: profile.role,
+          projectId: firebaseProjectId || '',
+          databaseId: firestoreDatabaseId || '(default)',
+          apiKey: firebaseApiKey || '',
+          refreshToken: activeUser.refreshToken || '',
+          idToken,
+        });
+      } catch {
+        // Non-fatal on web preview
+      }
+    })();
+    return () => {
+      disposed = true;
+    };
+  }, [authReady, firebaseUser, profile]);
+
+  const openAndroidNotificationSettings = useCallback(async (): Promise<boolean> => {
+    const opened = await openNativeNotificationSettings();
+    if (!opened) {
+      notifyInfo(
+        'إعدادات الإشعارات',
+        'افتح إعدادات المتصفح أو الهاتف واسمح بالإشعارات لتطبيق «كروت طيبة نت».'
+      );
+    }
+    return opened;
+  }, [notifyInfo]);
+
+  const testInstantNotification = useCallback(async (): Promise<boolean> => {
+    const status = await refreshNotificationPermissionStatus();
+    const testId = `test_notif_${Date.now()}`;
+    emitLiveRequestAlert(
+      {
+        id: testId,
+        kind: 'notification',
+        title: 'اختبار إشعار طيبة نت الفوري ✅',
+        subtitle: 'التنبيه الصوتي والاهتزاز والشريط العلوي يعملان بنجاح الآن',
+        targetRoute: 'notifications',
+      },
+      { force: true }
+    );
+    if (!status.granted) {
+      notifyWarning(
+        'إذن إشعارات النظام مغلق حالياً',
+        'تم تشغيل التنبيه داخل التطبيق بنجاح — اضغط «تفعيل الإشعارات الخارجية» أو «فتح إعدادات إشعارات الهاتف» لظهورها في الشريط العلوي للهاتف.'
+      );
+      return false;
+    }
+    notifySuccess('تم إرسال إشعار الاختبار بالصوت والاهتزاز والشريط العلوي بنجاح ✅');
+    return true;
+  }, [emitLiveRequestAlert, notifySuccess, notifyWarning, refreshNotificationPermissionStatus]);
+
   const enablePushNotifications = useCallback(async (): Promise<boolean> => {
     const activeUser = auth.currentUser || firebaseUser;
     if (!activeUser || !profile) return false;
+
+    const permStatus = await requestUnifiedNotificationPermission();
+    setNotificationPermissionStatus(permStatus);
+
+    if (!permStatus.granted) {
+      notifyWarning(
+        'الإشعارات مغلقة في إعدادات الجهاز',
+        'اضغط على زر «فتح إعدادات إشعارات الهاتف» لتفعيل إشعارات طيبة نت بالصوت والشريط العلوي.'
+      );
+      return false;
+    }
+
+    // Re-sync Android WorkManager background orders checker immediately upon granting permission
+    try {
+      const idToken = await activeUser.getIdToken().catch(() => '');
+      if (idToken) {
+        await syncBackgroundOrdersMonitor({
+          uid: activeUser.uid,
+          role: profile.role,
+          projectId: firebaseProjectId || '',
+          databaseId: firestoreDatabaseId || '(default)',
+          apiKey: firebaseApiKey || '',
+          refreshToken: activeUser.refreshToken || '',
+          idToken,
+        });
+      }
+    } catch {
+      // Non-fatal
+    }
+
     const token = await requestFCMToken();
     if (!token) {
-      notifySuccess('الإشعارات اللحظية مفعّلة بنجاح على هذا المتصفح');
+      notifySuccess('تم تفعيل الإشعارات الفورية بالصوت والشريط العلوي والعمل في الخلفية بنجاح ✅');
       return true;
     }
     try {
@@ -7959,13 +8318,14 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         fcmTokens: nextTokens,
         updatedAt: serverTimestamp(),
       });
-      notifySuccess('تم تفعيل الإشعارات الخارجية (FCM) لهذا الجهاز');
+      notifySuccess('تم تفعيل الإشعارات الخارجية (FCM) والعمل في الخلفية لهذا الجهاز بنجاح ✅');
       return true;
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${activeUser.uid}`);
-      return false;
+      notifySuccess('تم تفعيل إذن الإشعارات الفورية على هذا الجهاز بنجاح ✅');
+      return true;
     }
-  }, [firebaseUser, notifySuccess, profile]);
+  }, [firebaseUser, notifySuccess, notifyWarning, profile]);
 
   const exportCloudBackup = useCallback(async () => {
     if (!profile) return;
@@ -10590,6 +10950,10 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       completeMandatoryPasswordChange,
       fetchUserCardInventory,
       recallCardsFromUser,
+      notificationPermissionStatus,
+      refreshNotificationPermissionStatus,
+      openAndroidNotificationSettings,
+      testInstantNotification,
       enablePushNotifications,
       exportCloudBackup,
       restoreDeletedAgentsAndClients,
@@ -10682,6 +11046,10 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       completeMandatoryPasswordChange,
       fetchUserCardInventory,
       recallCardsFromUser,
+      notificationPermissionStatus,
+      refreshNotificationPermissionStatus,
+      openAndroidNotificationSettings,
+      testInstantNotification,
       enablePushNotifications,
       exportCloudBackup,
       restoreDeletedAgentsAndClients,

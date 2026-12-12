@@ -511,7 +511,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
             {!warningDismissed && (
               <div
                 className={`min-h-[28px] rounded-xl pr-2.5 pl-1 border flex items-center justify-between gap-1 text-[11px] font-bold transition-colors ${
-                  role === 'super_admin' && pendingTopups.length > 0
+                  (role === 'super_admin' || role === 'agent') &&
+                  (pendingTopups.length > 0 || agentsBadgeTotal > 0)
                     ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-400 text-amber-900 dark:text-amber-200'
                     : isLowStock || Boolean(lowestPackage)
                       ? 'bg-red-50 dark:bg-red-950/50 border-red-400/80 text-red-700 dark:text-red-300'
@@ -521,8 +522,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => {
-                    if (role === 'super_admin' && pendingTopups.length > 0) {
+                    if ((role === 'super_admin' || role === 'agent') && pendingTopups.length > 0) {
                       onNavigate('topup_requests');
+                    } else if (
+                      (role === 'super_admin' || role === 'agent') &&
+                      agentsBadgeTotal > 0
+                    ) {
+                      onNavigate('agents_management');
                     } else if (role !== 'super_admin' && lowestPackage) {
                       openTopupForPackage(lowestPackage.id);
                     } else {
@@ -531,25 +537,34 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                   }}
                   className="flex-1 min-w-0 flex items-center gap-1.5 text-right truncate"
                 >
-                  {role === 'super_admin' && pendingTopups.length > 0 ? (
+                  {(role === 'super_admin' || role === 'agent') &&
+                  (pendingTopups.length > 0 || agentsBadgeTotal > 0) ? (
                     <Bell className="w-3.5 h-3.5 shrink-0 text-red-600 dark:text-amber-300" />
                   ) : (
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                   )}
                   <span className="truncate tabular-nums">
                     {role === 'super_admin'
-                      ? pendingTopups.length > 0
-                        ? `طلبات تغذية جديدة بانتظار التنفيذ (${pendingTopups.length}) — اضغط للعرض`
-                        : isLowStock
-                          ? `تحذير المخزن: المتبقي (${formatCount(totalAvailableCards, hideNumbers)} كرت)`
-                          : `حالة المخزن: المتبقي (${formatCount(totalAvailableCards, hideNumbers)} كرت)`
-                      : lowestPackage
-                        ? `تنبيه نقص باقة ${lowestPackage.price} (${formatCount(lowestPackage.availableCount, hideNumbers)} كرت) — اضغط لطلب تغذية`
-                        : isLowStock
-                          ? `مخزون حسابك منخفض: المتبقي (${formatCount(totalAvailableCards, hideNumbers)} كرت)`
-                          : pendingTopups.length > 0
-                            ? `رصيدك (${formatCount(totalAvailableCards, hideNumbers)} كرت) • لديك ${pendingTopups.length} طلب تغذية معلق`
-                            : `رصيد الكروت المتاحة بحسابك: (${formatCount(totalAvailableCards, hideNumbers)} كرت)`}
+                      ? pendingTopups.length > 0 && agentsBadgeTotal > 0
+                        ? `طلبات جديدة: (${pendingTopups.length} تغذية • ${agentsBadgeTotal} انضمام/استعادة) — اضغط للعرض`
+                        : pendingTopups.length > 0
+                          ? `طلبات تغذية جديدة بانتظار التنفيذ (${pendingTopups.length}) — اضغط للعرض`
+                          : agentsBadgeTotal > 0
+                            ? `طلبات انضمام / استعادة بانتظار المراجعة (${agentsBadgeTotal}) — اضغط للعرض`
+                            : isLowStock
+                              ? `تحذير المخزن: المتبقي (${formatCount(totalAvailableCards, hideNumbers)} كرت)`
+                              : `حالة المخزن: المتبقي (${formatCount(totalAvailableCards, hideNumbers)} كرت)`
+                      : role === 'agent' && pendingTopups.length > 0
+                        ? `طلبات كروت واردة من عملائك (${pendingTopups.length}) — اضغط للعرض`
+                        : role === 'agent' && agentsBadgeTotal > 0
+                          ? `طلبات انضمام عملاء جديدة (${agentsBadgeTotal}) — اضغط للعرض`
+                          : lowestPackage
+                            ? `تنبيه نقص باقة ${lowestPackage.price} (${formatCount(lowestPackage.availableCount, hideNumbers)} كرت) — اضغط لطلب تغذية`
+                            : isLowStock
+                              ? `مخزون حسابك منخفض: المتبقي (${formatCount(totalAvailableCards, hideNumbers)} كرت)`
+                              : pendingTopups.length > 0
+                                ? `رصيدك (${formatCount(totalAvailableCards, hideNumbers)} كرت) • لديك ${pendingTopups.length} طلب تغذية معلق`
+                                : `رصيد الكروت المتاحة بحسابك: (${formatCount(totalAvailableCards, hideNumbers)} كرت)`}
                   </span>
                 </button>
                 {role !== 'super_admin' && lowestPackage && (

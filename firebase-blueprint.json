@@ -237,6 +237,12 @@
       "properties": {
         "recipientId": { "type": "string", "maxLength": 128 },
         "senderId": { "type": "string", "maxLength": 128 },
+        "targetRole": { "type": "string", "enum": ["admin", "agent", "client"] },
+        "toAdmin": { "type": "boolean" },
+        "targetAgentId": { "type": "string", "maxLength": 128 },
+        "agentId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["join_request", "topup_request", "password_reset", "topup_approved", "topup_rejected", "sale", "payment_receipt", "system"] },
+        "eventId": { "type": "string", "maxLength": 128 },
         "title": { "type": "string", "minLength": 1, "maxLength": 150 },
         "body": { "type": "string", "minLength": 1, "maxLength": 500 },
         "category": { "type": "string", "enum": ["registration", "topup", "sale", "invoice", "password_reset", "inventory", "account", "system"] },

@@ -33,6 +33,10 @@ import {
   type LastUpdateCheckInfo,
 } from './services/updaterService';
 import { runSafeStorageCleanup } from './services/storageCleanupService';
+import {
+  consumePendingNotificationRoute,
+  subscribeNotificationRouteOpen,
+} from './services/instantNotificationService';
 import { BellRing, X } from 'lucide-react';
 import type { AppRoute } from './types/taibah';
 
@@ -308,6 +312,18 @@ const TaibahAppShell: React.FC = () => {
       }
     });
 
+    // If user opened app by tapping an Android system-bar order/join/reset notification, navigate directly
+    void consumePendingNotificationRoute().then((targetRoute) => {
+      if (!cancelled && targetRoute) {
+        setActiveRoute(targetRoute);
+      }
+    });
+    const unsubscribeRouteOpen = subscribeNotificationRouteOpen((targetRoute) => {
+      if (!cancelled) {
+        setActiveRoute(targetRoute);
+      }
+    });
+
     void listenForUpdateDialogIntent(() => {
       if (!cancelled) {
         void runUpdateCheck(false, true);
@@ -351,11 +367,12 @@ const TaibahAppShell: React.FC = () => {
       window.clearTimeout(notifPermTimer);
       window.clearTimeout(initialCheckTimer);
       listenerBox.remove?.();
+      unsubscribeRouteOpen();
       if (appStateHandle) {
         void appStateHandle.remove().catch(() => {});
       }
     };
-  }, [appSettings?.apkDownloadUrl, isFullyVerifiedSession, runUpdateCheck]);
+  }, [appSettings?.apkDownloadUrl, isFullyVerifiedSession, runUpdateCheck, setActiveRoute]);
 
   const [isDark, setIsDark] = useState<boolean>(() => {
     try {
@@ -551,7 +568,7 @@ const TaibahAppShell: React.FC = () => {
               }}
               className="px-2.5 py-1.5 rounded-xl bg-[#2563EB] hover:bg-blue-500 text-white text-[11px] font-extrabold whitespace-nowrap shrink-0"
             >
-              فتح الطلب
+              فتح الطلب الآن
             </button>
             <button
               type="button"

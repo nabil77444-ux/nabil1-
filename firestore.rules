@@ -407,9 +407,18 @@ service cloud.firestore {
 
     function isValidNotificationDoc(data) {
       return data.keys().hasAll(['recipientId', 'title', 'body', 'category', 'targetRoute', 'isRead', 'createdAt']) &&
-        data.keys().hasOnly(['recipientId', 'senderId', 'title', 'body', 'category', 'targetRoute', 'isRead', 'createdAt']) &&
+        data.keys().hasOnly([
+          'recipientId', 'senderId', 'targetRole', 'toAdmin', 'targetAgentId', 'agentId', 'type', 'eventId',
+          'title', 'body', 'category', 'targetRoute', 'isRead', 'createdAt'
+        ]) &&
         isValidString(data.recipientId, 1, 128) &&
         (!('senderId' in data) || isValidString(data.senderId, 0, 128)) &&
+        (!('targetRole' in data) || data.targetRole in ['admin', 'agent', 'client']) &&
+        (!('toAdmin' in data) || data.toAdmin is bool) &&
+        (!('targetAgentId' in data) || isValidString(data.targetAgentId, 0, 128)) &&
+        (!('agentId' in data) || isValidString(data.agentId, 0, 128)) &&
+        (!('type' in data) || data.type in ['join_request', 'topup_request', 'password_reset', 'topup_approved', 'topup_rejected', 'sale', 'payment_receipt', 'system']) &&
+        (!('eventId' in data) || isValidString(data.eventId, 0, 128)) &&
         isValidString(data.title, 1, 150) &&
         isValidString(data.body, 1, 500) &&
         data.category in ['registration', 'topup', 'sale', 'invoice', 'password_reset', 'inventory', 'account', 'system'] &&
@@ -975,11 +984,15 @@ service cloud.firestore {
     match /notifications/{notificationId} {
       allow get: if isValidId(notificationId) && isSignedIn() && (
         isSuperAdmin() ||
-        existing().recipientId == request.auth.uid
+        existing().recipientId == request.auth.uid ||
+        (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid) ||
+        (('agentId' in existing()) && existing().agentId == request.auth.uid)
       );
       allow list: if isSignedIn() && (
         isSuperAdmin() ||
-        resource.data.recipientId == request.auth.uid
+        resource.data.recipientId == request.auth.uid ||
+        (('targetAgentId' in resource.data) && resource.data.targetAgentId == request.auth.uid) ||
+        (('agentId' in resource.data) && resource.data.agentId == request.auth.uid)
       );
       allow create: if isValidId(notificationId) && isSignedIn() && isValidNotificationDoc(incoming()) &&
         incoming().createdAt == request.time &&
@@ -989,11 +1002,20 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt && (
           isSuperAdmin() ||
           (
-            existing().recipientId == request.auth.uid &&
+            (
+              existing().recipientId == request.auth.uid ||
+              (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid) ||
+              (('agentId' in existing()) && existing().agentId == request.auth.uid)
+            ) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['isRead'])
           )
         );
-      allow delete: if isValidId(notificationId) && isSignedIn() && (isSuperAdmin() || existing().recipientId == request.auth.uid);
+      allow delete: if isValidId(notificationId) && isSignedIn() && (
+        isSuperAdmin() ||
+        existing().recipientId == request.auth.uid ||
+        (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid) ||
+        (('agentId' in existing()) && existing().agentId == request.auth.uid)
+      );
     }
 
     // =========================================================================

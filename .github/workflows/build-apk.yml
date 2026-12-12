@@ -210,10 +210,12 @@ jobs:
           mkdir -p "$JAVA_PKG_DIR"
           cp -f native-android/TaibahBiometricPlugin.java "$JAVA_PKG_DIR/TaibahBiometricPlugin.java"
           cp -f native-android/UpdateCheckWorker.java "$JAVA_PKG_DIR/UpdateCheckWorker.java"
+          cp -f native-android/TaibahOrdersCheckWorker.java "$JAVA_PKG_DIR/TaibahOrdersCheckWorker.java"
           cp -f native-android/TaibahUpdateNotifierPlugin.java "$JAVA_PKG_DIR/TaibahUpdateNotifierPlugin.java"
           cp -f native-android/TaibahAppSharePlugin.java "$JAVA_PKG_DIR/TaibahAppSharePlugin.java"
           test -s "$JAVA_PKG_DIR/TaibahBiometricPlugin.java" || { echo "::error::TaibahBiometricPlugin.java copy failed"; exit 1; }
           test -s "$JAVA_PKG_DIR/UpdateCheckWorker.java" || { echo "::error::UpdateCheckWorker.java copy failed"; exit 1; }
+          test -s "$JAVA_PKG_DIR/TaibahOrdersCheckWorker.java" || { echo "::error::TaibahOrdersCheckWorker.java copy failed"; exit 1; }
           test -s "$JAVA_PKG_DIR/TaibahUpdateNotifierPlugin.java" || { echo "::error::TaibahUpdateNotifierPlugin.java copy failed"; exit 1; }
           test -s "$JAVA_PKG_DIR/TaibahAppSharePlugin.java" || { echo "::error::TaibahAppSharePlugin.java copy failed"; exit 1; }
 
