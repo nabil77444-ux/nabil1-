@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   Clock,
@@ -26,6 +27,7 @@ import {
   formatYER,
   getPackageThemeStyle,
   getRoleArabicLabel,
+  isPendingTopupStatus,
   SUPER_ADMIN_CONFIG,
   TAIBAH_ASSETS,
   type PackageDoc,
@@ -144,15 +146,15 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
       })
       .sort((a, b) => {
         // Pending requests strictly pinned at the top, then newest-first
-        const aPending = a.status === 'pending' ? 1 : 0;
-        const bPending = b.status === 'pending' ? 1 : 0;
+        const aPending = isPendingTopupStatus(a.status) ? 1 : 0;
+        const bPending = isPendingTopupStatus(b.status) ? 1 : 0;
         if (aPending !== bPending) return bPending - aPending;
         return (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0);
       });
   }, [isAgent, profile?.uid, topupRequests, mySubClientIds]);
 
   const agentIncomingPendingCount = useMemo(
-    () => agentIncomingRequests.filter((r) => r.status === 'pending').length,
+    () => agentIncomingRequests.filter((r) => isPendingTopupStatus(r.status)).length,
     [agentIncomingRequests]
   );
 
@@ -176,8 +178,8 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
   const allAdminVisibleRequests = useMemo(() => {
     if (!isAdmin) return [];
     return [...topupRequests].sort((a, b) => {
-      const aPending = a.status === 'pending' ? 1 : 0;
-      const bPending = b.status === 'pending' ? 1 : 0;
+      const aPending = isPendingTopupStatus(a.status) ? 1 : 0;
+      const bPending = isPendingTopupStatus(b.status) ? 1 : 0;
       if (aPending !== bPending) return bPending - aPending;
       return (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0);
     });
@@ -223,9 +225,10 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
           : '';
 
       const existing = map.get(req.requesterId);
+      const isReqPending = isPendingTopupStatus(req.status);
       if (existing) {
         existing.requests.push(req);
-        if (req.status === 'pending') existing.pendingCount += 1;
+        if (isReqPending) existing.pendingCount += 1;
         if (isOff) existing.offlinePendingCount += 1;
         existing.totalCards += Number(req.totalCards) || 0;
         existing.totalAmount += Number(req.totalAmount) || 0;
@@ -246,7 +249,7 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
           targetName: parentAgentLabel || req.targetName || SUPER_ADMIN_CONFIG.name,
           parentAgentLabel,
           requests: [req],
-          pendingCount: req.status === 'pending' ? 1 : 0,
+          pendingCount: isReqPending ? 1 : 0,
           offlinePendingCount: isOff ? 1 : 0,
           totalCards: Number(req.totalCards) || 0,
           totalAmount: Number(req.totalAmount) || 0,
@@ -266,7 +269,15 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
   const [showNewModal, setShowNewModal] = useState(false);
   const [reqCart, setReqCart] = useState<Record<string, number>>({});
   const [reqNotes, setReqNotes] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [submittingNew, setSubmittingNew] = useState(false);
+
+  // Per-request execution lock (NEVER locks other cards or leaves buttons stuck)
+  const [processingRequestId, setProcessingRequestId] = useState<string | null>(null);
+  const [processingAction, setProcessingAction] = useState<'approve' | 'reject' | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<{
+    type: 'error' | 'success';
+    text: string;
+  } | null>(null);
 
   // Last submitted request summary for optional WhatsApp copy button
   const [lastSubmittedSummary, setLastSubmittedSummary] = useState<{
@@ -281,6 +292,89 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
   // Reject reason modal
   const [rejectTarget, setRejectTarget] = useState<TopupRequest | null>(null);
   const [rejectReason, setRejectReason] = useState('');
+
+  // Safe per-request approve handler with guaranteed finally unlock + 22s UI fail-safe
+  const handleApproveRequest = async (req: TopupRequest) => {
+    if (processingRequestId === req.id) return;
+    setActionFeedback(null);
+    setProcessingRequestId(req.id);
+    setProcessingAction('approve');
+    let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const result = await Promise.race([
+        approveTopupRequest(req),
+        new Promise<{ ok: false; message: string }>((resolve) => {
+          safetyTimer = setTimeout(() => {
+            resolve({
+              ok: false,
+              message: 'استغرقت العملية وقتاً أطول من المعتاد (20 ثانية). تحقق من الإنترنت وأعد المحاولة.',
+            });
+          }, 22000);
+        }),
+      ]);
+      if (result.ok) {
+        setActionFeedback({
+          type: 'success',
+          text: result.message || 'تم قبول التغذية ونقل الكروت بنجاح',
+        });
+      } else if (result.message) {
+        setActionFeedback({ type: 'error', text: result.message });
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'حدث خطأ غير متوقع أثناء تنفيذ التغذية. حاول مرة أخرى.';
+      setActionFeedback({ type: 'error', text: msg });
+    } finally {
+      if (safetyTimer) clearTimeout(safetyTimer);
+      setProcessingRequestId((cur) => (cur === req.id ? null : cur));
+      setProcessingAction((cur) => (cur === 'approve' ? null : cur));
+    }
+  };
+
+  // Safe per-request reject handler with guaranteed finally unlock + 22s UI fail-safe
+  const handleConfirmReject = async () => {
+    if (!rejectTarget || processingRequestId === rejectTarget.id) return;
+    const targetReq = rejectTarget;
+    setActionFeedback(null);
+    setProcessingRequestId(targetReq.id);
+    setProcessingAction('reject');
+    let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const result = await Promise.race([
+        rejectTopupRequest(targetReq, rejectReason),
+        new Promise<{ ok: false; message: string }>((resolve) => {
+          safetyTimer = setTimeout(() => {
+            resolve({
+              ok: false,
+              message: 'انتهت مهلة الاتصال بالسحابة أثناء رفض الطلب. حاول مرة أخرى.',
+            });
+          }, 22000);
+        }),
+      ]);
+      if (result.ok) {
+        setRejectTarget(null);
+        setRejectReason('');
+        setActionFeedback({
+          type: 'success',
+          text: result.message || 'تم رفض طلب التغذية بنجاح',
+        });
+      } else if (result.message) {
+        setActionFeedback({ type: 'error', text: result.message });
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'تعذر رفض الطلب. تحقق من الاتصال وأعد المحاولة.';
+      setActionFeedback({ type: 'error', text: msg });
+    } finally {
+      if (safetyTimer) clearTimeout(safetyTimer);
+      setProcessingRequestId((cur) => (cur === targetReq.id ? null : cur));
+      setProcessingAction((cur) => (cur === 'reject' ? null : cur));
+    }
+  };
 
   // Auto-open composer pre-filled when navigating via low-stock "اطلب تغذية" shortcut
   useEffect(() => {
@@ -331,8 +425,8 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
   };
 
   const handleSubmitNewTopup = async () => {
-    if (composedItems.length === 0 || busy) return;
-    setBusy(true);
+    if (composedItems.length === 0 || submittingNew) return;
+    setSubmittingNew(true);
     const snapshotItems = [...composedItems];
     const snapshotCards = composedTotals.cards;
     const snapshotAmount = composedTotals.amount;
@@ -356,7 +450,7 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
         if (isAgent) setAgentTab('outgoing');
       }
     } finally {
-      setBusy(false);
+      setSubmittingNew(false);
     }
   };
 
@@ -388,7 +482,7 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
         </span>
       );
     }
-    if (req.status === 'pending') {
+    if (isPendingTopupStatus(req.status)) {
       return (
         <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-lg flex items-center gap-1 bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
           <Clock className="w-3 h-3 shrink-0" /> قيد الانتظار
@@ -510,6 +604,35 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
           />
         </div>
       </div>
+
+      {/* Inline Action Feedback Banner (shows exact stock shortage or Firestore error immediately) */}
+      {actionFeedback && !selectedGroup && (
+        <div
+          dir="rtl"
+          className={`rounded-2xl border-2 px-3.5 py-2.5 flex items-start justify-between gap-2 shadow-sm text-xs font-extrabold ${
+            actionFeedback.type === 'error'
+              ? 'bg-red-50 dark:bg-red-950/45 border-red-500 text-red-800 dark:text-red-200'
+              : 'bg-emerald-50 dark:bg-emerald-950/45 border-emerald-500 text-emerald-800 dark:text-emerald-200'
+          }`}
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            {actionFeedback.type === 'error' ? (
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600 dark:text-red-300" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-300" />
+            )}
+            <span className="leading-relaxed">{actionFeedback.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionFeedback(null)}
+            aria-label="إغلاق التنبيه"
+            className="w-6 h-6 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* CLIENT ROUTING TARGET BANNER */}
       {isClient && (
@@ -651,7 +774,9 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
             <div className="space-y-3">
               {agentIncomingRequests.map((req) => {
                 const firstLetter = req.requesterName.trim().charAt(0) || 'ع';
-                const isPending = req.status === 'pending' && !isOfflineQueuedTopupId(req.id);
+                const isPending = isPendingTopupStatus(req.status) && !isOfflineQueuedTopupId(req.id);
+                const isThisReqProcessing = processingRequestId === req.id;
+                const isThisReqApproving = isThisReqProcessing && processingAction === 'approve';
                 return (
                   <div
                     key={req.id}
@@ -752,28 +877,33 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                       <div className="grid grid-cols-2 gap-2 pt-0.5">
                         <button
                           type="button"
-                          disabled={busy}
-                          onClick={async () => {
-                            setBusy(true);
-                            try {
-                              await approveTopupRequest(req);
-                            } finally {
-                              setBusy(false);
-                            }
+                          disabled={isThisReqProcessing}
+                          onClick={() => {
+                            void handleApproveRequest(req);
                           }}
-                          className="min-h-[42px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-60"
+                          className="min-h-[42px] rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition-all disabled:opacity-60"
                         >
-                          <CheckCircle2 className="w-4 h-4 shrink-0" />
-                          <span>موافقة وتغذية العميل</span>
+                          {isThisReqApproving ? (
+                            <>
+                              <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                              <span>جاري التغذية...</span>
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                              <span>موافقة وتغذية العميل</span>
+                            </>
+                          )}
                         </button>
                         <button
                           type="button"
-                          disabled={busy}
+                          disabled={isThisReqProcessing}
                           onClick={() => {
+                            setActionFeedback(null);
                             setRejectTarget(req);
                             setRejectReason('');
                           }}
-                          className="min-h-[42px] rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-60"
+                          className="min-h-[42px] rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition-all disabled:opacity-60"
                         >
                           <XCircle className="w-4 h-4 shrink-0" />
                           <span>رفض الطلب</span>
@@ -885,11 +1015,14 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
             <div className="space-y-3">
               {groupedAdminCards.map((group) => {
                 const firstLetter = group.requesterName.trim().charAt(0) || 'ط';
-                const hasPending = group.pendingCount > 0;
-                const latestApproved = group.requests.find((r) => r.status === 'approved');
-                const actionablePending = group.requests.find(
-                  (r) => r.status === 'pending' && !isOfflineQueuedTopupId(r.id)
+                const pendingRequests = group.requests.filter(
+                  (r) => isPendingTopupStatus(r.status) && !isOfflineQueuedTopupId(r.id)
                 );
+                const hasPending = group.pendingCount > 0 || pendingRequests.length > 0;
+                const singlePending = pendingRequests.length === 1 ? pendingRequests[0] : null;
+                const isCardProcessing = Boolean(singlePending && processingRequestId === singlePending.id);
+                const isCardApproving = isCardProcessing && processingAction === 'approve';
+                const latestApproved = group.requests.find((r) => r.status === 'approved');
                 const groupFulfilledText = latestApproved
                   ? latestApproved.processedByRole === 'agent' && latestApproved.processedByName
                     ? `تمت التغذية بواسطة الوكيل ${latestApproved.processedByName}`
@@ -980,33 +1113,48 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                       </div>
                     </div>
 
-                    {/* Row 5: Two Equal Action Buttons (h-11, single clean icon, no duplicate emoji) */}
-                    {actionablePending && (
+                    {/* Row 5: Two Equal Active Action Buttons (1 pending -> direct execute; >1 pending -> open Details Modal) */}
+                    {pendingRequests.length > 0 && (
                       <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
-                          disabled={busy}
-                          onClick={async () => {
-                            setBusy(true);
-                            try {
-                              await approveTopupRequest(actionablePending);
-                            } finally {
-                              setBusy(false);
+                          disabled={isCardProcessing}
+                          onClick={() => {
+                            if (singlePending) {
+                              void handleApproveRequest(singlePending);
+                            } else {
+                              setActionFeedback(null);
+                              setSelectedGroupId(group.requesterId);
                             }
                           }}
-                          className="h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs whitespace-nowrap disabled:opacity-60"
+                          className="h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs whitespace-nowrap transition-all disabled:opacity-60"
                         >
-                          <CheckCircle2 className="w-4 h-4 shrink-0" />
-                          <span>قبول وتغذية</span>
+                          {isCardApproving ? (
+                            <>
+                              <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                              <span>جاري التغذية...</span>
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                              <span>قبول وتغذية</span>
+                            </>
+                          )}
                         </button>
                         <button
                           type="button"
-                          disabled={busy}
+                          disabled={isCardProcessing}
                           onClick={() => {
-                            setRejectTarget(actionablePending);
-                            setRejectReason('');
+                            if (singlePending) {
+                              setActionFeedback(null);
+                              setRejectTarget(singlePending);
+                              setRejectReason('');
+                            } else {
+                              setActionFeedback(null);
+                              setSelectedGroupId(group.requesterId);
+                            }
                           }}
-                          className="h-11 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs whitespace-nowrap disabled:opacity-60"
+                          className="h-11 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs whitespace-nowrap transition-all disabled:opacity-60"
                         >
                           <XCircle className="w-4 h-4 shrink-0" />
                           <span>رفض الطلب</span>
@@ -1054,9 +1202,39 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {actionFeedback && (
+                <div
+                  dir="rtl"
+                  className={`rounded-2xl border-2 px-3 py-2.5 flex items-start justify-between gap-2 text-xs font-extrabold ${
+                    actionFeedback.type === 'error'
+                      ? 'bg-red-50 dark:bg-red-950/45 border-red-500 text-red-800 dark:text-red-200'
+                      : 'bg-emerald-50 dark:bg-emerald-950/45 border-emerald-500 text-emerald-800 dark:text-emerald-200'
+                  }`}
+                >
+                  <div className="flex items-start gap-2 min-w-0">
+                    {actionFeedback.type === 'error' ? (
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600 dark:text-red-300" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-300" />
+                    )}
+                    <span className="leading-relaxed">{actionFeedback.text}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActionFeedback(null)}
+                    aria-label="إغلاق التنبيه"
+                    className="w-6 h-6 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               {selectedGroup.requests.map((req) => {
                 const isOffQueued = isOfflineQueuedTopupId(req.id);
-                const canExecute = req.status === 'pending' && !isOffQueued && isAdmin;
+                const canExecute = isPendingTopupStatus(req.status) && !isOffQueued && isAdmin;
+                const isThisReqProcessing = processingRequestId === req.id;
+                const isThisReqApproving = isThisReqProcessing && processingAction === 'approve';
 
                 return (
                   <div
@@ -1106,31 +1284,36 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                       <div className="grid grid-cols-2 gap-2 pt-1">
                         <button
                           type="button"
-                          disabled={busy}
-                          onClick={async () => {
-                            setBusy(true);
-                            try {
-                              await approveTopupRequest(req);
-                            } finally {
-                              setBusy(false);
-                            }
+                          disabled={isThisReqProcessing}
+                          onClick={() => {
+                            void handleApproveRequest(req);
                           }}
-                          className="min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1"
+                          className="h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs transition-all disabled:opacity-60"
                         >
-                          <CheckCircle2 className="w-4 h-4" />
-                          قبول وتغذية مباشرة ✅
+                          {isThisReqApproving ? (
+                            <>
+                              <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                              <span>جاري التنفيذ...</span>
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                              <span>قبول وتغذية مباشرة</span>
+                            </>
+                          )}
                         </button>
                         <button
                           type="button"
-                          disabled={busy}
+                          disabled={isThisReqProcessing}
                           onClick={() => {
+                            setActionFeedback(null);
                             setRejectTarget(req);
                             setRejectReason('');
                           }}
-                          className="min-h-[40px] rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold flex items-center justify-center gap-1"
+                          className="h-11 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs transition-all disabled:opacity-60"
                         >
-                          <XCircle className="w-4 h-4" />
-                          رفض مع السبب
+                          <XCircle className="w-4 h-4 shrink-0" />
+                          <span>رفض مع السبب</span>
                         </button>
                       </div>
                     )}
@@ -1280,11 +1463,11 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
 
               <button
                 type="button"
-                disabled={busy || composedItems.length === 0}
+                disabled={submittingNew || composedItems.length === 0}
                 onClick={handleSubmitNewTopup}
                 className="w-full min-h-[46px] gold-btn-3d text-[#0F172A] text-sm font-extrabold rounded-xl disabled:opacity-50"
               >
-                {busy
+                {submittingNew
                   ? 'جاري إرسال الطلب...'
                   : isOnline
                     ? 'تأكيد وإرسال طلب التغذية فوراً'
@@ -1295,22 +1478,27 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
         </div>
       )}
 
-      {/* REJECT REASON MODAL */}
+      {/* REJECT REASON MODAL (z-[60] so it always appears cleanly above Details Modal) */}
       {rejectTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4">
           <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border-2 border-red-500 p-5 shadow-2xl space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-red-600">سبب رفض طلب التغذية</h3>
               <button
                 type="button"
+                disabled={processingRequestId === rejectTarget.id}
                 onClick={() => setRejectTarget(null)}
-                className="p-1.5 rounded-full bg-slate-100 dark:bg-slate-800"
+                className="p-1.5 rounded-full bg-slate-100 dark:bg-slate-800 disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="text-xs font-bold text-slate-600 dark:text-slate-300">
-              صاحب الطلب: <span className="font-extrabold text-slate-900 dark:text-white">{rejectTarget.requesterName}</span> ({rejectTarget.totalCards} كرت)
+              صاحب الطلب:{' '}
+              <span className="font-extrabold text-slate-900 dark:text-white">
+                {rejectTarget.requesterName}
+              </span>{' '}
+              ({rejectTarget.totalCards} كرت)
             </div>
             <textarea
               rows={3}
@@ -1319,21 +1507,28 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
               placeholder="اكتب سبب الرفض (اختياري) لإشعار صاحب الطلب..."
               className="w-full rounded-xl border-2 border-red-500/75 dark:border-red-400/70 bg-slate-50 dark:bg-slate-800 p-3 text-xs font-bold shadow-sm focus:border-red-600 focus:outline-none"
             />
+            {actionFeedback?.type === 'error' && (
+              <div className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-400 px-3 py-2 text-[11px] font-extrabold text-red-700 dark:text-red-200 flex items-start gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>{actionFeedback.text}</span>
+              </div>
+            )}
             <button
               type="button"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  await rejectTopupRequest(rejectTarget, rejectReason);
-                  setRejectTarget(null);
-                } finally {
-                  setBusy(false);
-                }
+              disabled={processingRequestId === rejectTarget.id}
+              onClick={() => {
+                void handleConfirmReject();
               }}
-              className="w-full min-h-[42px] rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold disabled:opacity-60"
+              className="w-full min-h-[42px] rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all disabled:opacity-60"
             >
-              تأكيد الرفض وإرسال الإشعار
+              {processingRequestId === rejectTarget.id ? (
+                <>
+                  <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                  <span>جاري تنفيذ الرفض...</span>
+                </>
+              ) : (
+                <span>تأكيد الرفض وإرسال الإشعار</span>
+              )}
             </button>
           </div>
         </div>

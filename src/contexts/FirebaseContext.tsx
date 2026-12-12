@@ -65,6 +65,7 @@ import {
   DEFAULT_APP_SETTINGS,
   EXCLUSIVE_PACKAGES,
   formatYER,
+  isPendingTopupStatus,
   SUPER_ADMIN_CONFIG,
   type AgentCardInventoryReport,
   type AgentPackageCardSummary,
@@ -88,6 +89,7 @@ import {
   type RegistrationRequest,
   type SaleDoc,
   type SaleLineItem,
+  type TopupActionResult,
   type TopupLineItem,
   type TopupRequest,
   type UserProfile,
@@ -359,8 +361,8 @@ interface FirebaseContextValue {
     items: TopupLineItem[];
     notes?: string;
   }) => Promise<boolean>;
-  approveTopupRequest: (req: TopupRequest) => Promise<boolean>;
-  rejectTopupRequest: (req: TopupRequest, reason: string) => Promise<void>;
+  approveTopupRequest: (req: TopupRequest) => Promise<TopupActionResult>;
+  rejectTopupRequest: (req: TopupRequest, reason: string) => Promise<TopupActionResult>;
   // Agents, Clients, Join Requests, Password Resets
   approveRegistration: (req: RegistrationRequest, roleOverride?: 'agent' | 'client') => Promise<void>;
   rejectRegistration: (req: RegistrationRequest, reason: string) => Promise<void>;
@@ -6907,32 +6909,121 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // =========================================================================
   // ATOMIC TOPUP APPROVAL (Real Card Ownership Transfer BEFORE Approval + Anti-Double-Execution Lock)
   // - Supports BOTH Agent (own clients only) AND Super Admin (all requests: agents + direct & agent-linked clients).
-  // - Locks topup request to `processing` via runTransaction so Agent & Admin can NEVER double-execute.
-  // - Transfers real available cards with `ownerId: requesterId`, `status: 'available'` (NEVER `'sold'`),
-  //   `ownerPhone`, `ownerName`, `ownerRole`, `agentId`/`assignedBy`, normalized `packageId`/`price`/`cardType`.
-  // - Marks `approved` & sends notification ONLY AFTER card transfer commits to Firestore!
+  // =========================================================================
+  // TOPUP SAFETY HELPERS: stripUndefinedDeep, 20s timeout guard, error mapper
+  // =========================================================================
+  const stripUndefinedDeep = <T,>(value: T): T => {
+    if (value === null || value === undefined) return value;
+    if (Array.isArray(value)) {
+      return value
+        .filter((item) => item !== undefined)
+        .map((item) => stripUndefinedDeep(item)) as unknown as T;
+    }
+    if (typeof value === 'object') {
+      const proto = Object.getPrototypeOf(value);
+      // Preserve Firestore FieldValue / Timestamp / Date / class instances intact
+      if (proto !== Object.prototype && proto !== null) {
+        return value;
+      }
+      const cleaned: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (v !== undefined) {
+          cleaned[k] = stripUndefinedDeep(v);
+        }
+      }
+      return cleaned as T;
+    }
+    return value;
+  };
+
+  const raceWithTopupTimeout = <T,>(
+    promise: Promise<T>,
+    stageLabel: string,
+    timeoutMs = 20000
+  ): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error(`TOPUP_TIMEOUT:${stageLabel}`));
+      }, timeoutMs);
+      promise.then(
+        (res) => {
+          clearTimeout(timer);
+          resolve(res);
+        },
+        (err) => {
+          clearTimeout(timer);
+          reject(err);
+        }
+      );
+    });
+
+  const formatTopupErrorMessage = (err: unknown): string => {
+    const rawMsg = err instanceof Error ? err.message : String(err || '');
+    const code = String((err as { code?: string })?.code || '').toLowerCase();
+    if (rawMsg.startsWith('TOPUP_ALREADY_PROCESSED:')) {
+      const who = rawMsg.split(':')[1] || 'طرف آخر';
+      return `تمت معالجة هذا الطلب مسبقاً بواسطة ${who}`;
+    }
+    if (rawMsg === 'TOPUP_ALREADY_PROCESSED') {
+      return 'تمت معالجة هذا الطلب مسبقاً';
+    }
+    if (rawMsg === 'TOPUP_NOT_FOUND') {
+      return 'طلب التغذية غير موجود في السحابة أو تم حذفه.';
+    }
+    if (rawMsg.startsWith('TOPUP_TIMEOUT:')) {
+      return 'انتهت مهلة الاتصال بالسحابة (20 ثانية) بسبب بطء الشبكة؛ يرجى المحاولة مرة أخرى.';
+    }
+    if (code.includes('permission-denied') || rawMsg.toLowerCase().includes('permission')) {
+      return 'تعذر التنفيذ بسبب صلاحيات السحابة (permission-denied). تأكد من تحديث الجلسة وصلاحية الحساب.';
+    }
+    if (
+      code.includes('unavailable') ||
+      code.includes('deadline-exceeded') ||
+      rawMsg.toLowerCase().includes('network')
+    ) {
+      return 'تعذر الوصول إلى خادم Firestore حالياً. تحقق من اتصال الإنترنت وأعد المحاولة.';
+    }
+    if (rawMsg === 'NO_CARDS_SELECTED') {
+      return 'لم يتم العثور على كروت مطابقة للباقات المطلوبة في المخزون المتاح.';
+    }
+    return rawMsg
+      ? `تعذر إتمام العملية: ${rawMsg.slice(0, 140)}`
+      : 'تعذر تنفيذ طلب التغذية؛ يرجى التحقق من المخزون واتصال الإنترنت ثم المحاولة مجدداً.';
+  };
+
+  // - Fast 1-doc runTransaction lock (`pending`/`waiting` -> `processing`) prevents double-execution.
+  // - Transfers real available cards via Chunked writeBatch (max 350 ops/chunk) with 20s timeout guard.
+  // - Marks `approved` (with approvedById/Name/At + processedBy*) ONLY AFTER all card chunks commit!
+  // - Notifications & audit logs are fully isolated in try/catch so they never block or cancel approval.
   // =========================================================================
   const approveTopupRequest = useCallback(
-    async (req: TopupRequest): Promise<boolean> => {
+    async (req: TopupRequest): Promise<TopupActionResult> => {
       const activeUser = auth.currentUser || firebaseUser;
-      if (!activeUser || !profile) return false;
-      if (req.status !== 'pending') {
+      if (!activeUser || !profile) {
+        const msg = 'يرجى تسجيل الدخول أولاً لتنفيذ طلب التغذية.';
+        notifyError(msg);
+        return { ok: false, message: msg };
+      }
+
+      if (!isPendingTopupStatus(req.status)) {
         const who =
           req.processedByRole === 'agent' && req.processedByName
             ? `الوكيل ${req.processedByName}`
-            : 'الإدارة';
-        notifyWarning(`تمت معالجة هذا الطلب مسبقاً بواسطة ${who}`);
-        return false;
+            : req.approvedByName || 'الإدارة';
+        const msg = `تمت معالجة هذا الطلب مسبقاً بواسطة ${who}`;
+        notifyWarning(msg);
+        return { ok: false, message: msg };
       }
 
       if (!navigator.onLine || !auth.currentUser) {
-        notifyWarning('يلزم الاتصال بالإنترنت لتنفيذ طلب التغذية ونقل ملكية الكروت فوراً.');
-        return false;
+        const msg = 'يلزم الاتصال بالإنترنت لتنفيذ طلب التغذية ونقل ملكية الكروت فوراً.';
+        notifyWarning(msg);
+        return { ok: false, message: msg };
       }
 
       // Authorization check:
-      // - Agent: strictly own clients ONLY
       // - Super Admin: ALL pending requests (agents + direct clients + agent-linked clients)
+      // - Agent: strictly own clients ONLY
       const routing = resolveTopupRouting(req, managedUsers);
       if (profile.role === 'agent') {
         const isTargetedToMe =
@@ -6941,31 +7032,36 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             req.targetId === activeUser.uid ||
             routing.targetAgentId === activeUser.uid);
         if (!isTargetedToMe) {
-          notifyError('هذا الطلب غير موجّه إلى حسابك ولا يمكنك تنفيذه');
-          return false;
+          const msg = 'هذا الطلب غير موجّه إلى حسابك ولا يمكنك تنفيذه';
+          notifyError(msg);
+          return { ok: false, message: msg };
         }
       } else if (profile.role !== 'super_admin') {
-        notifyError('ليس لديك صلاحية تنفيذ طلبات التغذية');
-        return false;
+        const msg = 'ليس لديك صلاحية تنفيذ طلبات التغذية';
+        notifyError(msg);
+        return { ok: false, message: msg };
       }
 
       const opKey = `topup_approve_${req.id}`;
       if (inFlightOpsRef.current.has(opKey)) {
-        notifyWarning('جاري اعتماد طلب التغذية بالفعل...');
-        return false;
+        const msg = 'جاري اعتماد طلب التغذية بالفعل...';
+        notifyWarning(msg);
+        return { ok: false, message: msg };
       }
       inFlightOpsRef.current.add(opKey);
 
       const reqRef = doc(db, 'topupRequests', req.id);
       let lockedToProcessing = false;
+      let approvalCommitted = false;
       const lockedCardNumbers: string[] = [];
       const lockedCardIds: string[] = [];
 
       try {
-        const items = (req.items || []).filter((i) => i.quantity > 0);
+        const items = (req.items || []).filter((i) => Number(i.quantity) > 0);
         if (items.length === 0) {
-          notifyWarning('لا توجد باقات مطلوبة داخل طلب التغذية');
-          return false;
+          const msg = 'لا توجد باقات مطلوبة داخل طلب التغذية';
+          notifyWarning(msg);
+          return { ok: false, message: msg };
         }
 
         // STEP 1: Fetch REAL available cards directly from Firestore for approver BEFORE locking
@@ -6976,17 +7072,29 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               query(collection(db, 'cards'), where('ownerId', '==', activeUser.uid), limit(4000)),
               query(collection(db, 'cards'), where('status', '==', 'available'), limit(4000)),
             ]
-          : [query(collection(db, 'cards'), where('ownerId', '==', activeUser.uid), limit(4000))];
+          : [
+              query(collection(db, 'cards'), where('ownerId', '==', activeUser.uid), limit(4000)),
+              query(collection(db, 'cards'), where('agentId', '==', activeUser.uid), limit(4000)),
+            ];
 
         const seenDocIds = new Set<string>();
         const liveCandidates: CachedAvailableCard[] = [];
+        let queryErrorCount = 0;
+        let lastQueryError: unknown = null;
+
         for (const qSrc of sourceQueries) {
           try {
-            const snap = await getDocs(qSrc);
+            const snap = await raceWithTopupTimeout(getDocs(qSrc), 'fetch_cards', 20000);
             for (const d of snap.docs) {
               if (seenDocIds.has(d.id)) continue;
-              const raw = d.data() as CardDoc & { price?: number | string; categoryId?: string };
+              const raw = d.data() as CardDoc & {
+                price?: number | string;
+                categoryId?: string;
+                ownerRole?: string;
+                agentId?: string;
+              };
               if (!raw.cardNumber) continue;
+
               const st = String(raw.status || '').trim().toLowerCase();
               const isAvail =
                 st === 'available' ||
@@ -6995,103 +7103,160 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 st === 'transferred' ||
                 st === '';
               if (!isAvail) continue;
-              // Never steal cards already owned by the requester or another agent/client!
-              if (!isAdminActor && raw.ownerId !== activeUser.uid) continue;
-              if (
-                isAdminActor &&
-                raw.ownerId &&
-                raw.ownerId !== activeUser.uid &&
-                raw.ownerId !== 'super_admin' &&
-                raw.ownerId !== 'admin'
-              ) {
-                // Only take unassigned/admin-owned cards so we never take another agent's stock
-                continue;
+
+              // Strict owner matching:
+              // - Agent: must own the card (`ownerId === uid`, or legacy empty ownerId with `agentId === uid`)
+              // - Super Admin: central stock (`ownerId` empty / activeUser.uid / 'super_admin' / 'admin', OR ownerRole admin/super_admin)
+              const rawOwnerId = String(raw.ownerId || '').trim();
+              const rawOwnerRole = String(raw.ownerRole || '').trim().toLowerCase();
+              if (!isAdminActor) {
+                const ownedByAgent =
+                  rawOwnerId === activeUser.uid ||
+                  (!rawOwnerId && String(raw.agentId || '').trim() === activeUser.uid);
+                if (!ownedByAgent) continue;
+              } else {
+                const isCentralStock =
+                  !rawOwnerId ||
+                  rawOwnerId === activeUser.uid ||
+                  rawOwnerId === 'super_admin' ||
+                  rawOwnerId === 'admin' ||
+                  rawOwnerRole === 'super_admin' ||
+                  rawOwnerRole === 'admin';
+                if (!isCentralStock) continue;
               }
+
+              // Never transfer cards already owned by requester or locally locked/pending sold or paper
+              if (rawOwnerId && rawOwnerId === req.requesterId) continue;
               if (isCardLocallyLocked(raw.cardNumber, d.id) || pendingSoldIds.has(d.id)) continue;
               if (resolveCardKind(raw) === 'paper') continue;
 
               const pkgId = canonicalPackageId(raw.packageId || raw.categoryId || raw.price);
-              if (!pkgId) continue;
+              const cardPrice = parseNormalizedPrice(raw.price) || parseNormalizedPrice(pkgId) || 0;
+              if (!pkgId && !cardPrice) continue;
+
               seenDocIds.add(d.id);
               liveCandidates.push({
                 id: d.id,
-                packageId: pkgId,
+                packageId: pkgId || canonicalPackageId(cardPrice),
                 categoryId: raw.categoryId,
-                price: parseNormalizedPrice(raw.price) || undefined,
+                price: cardPrice || undefined,
                 cardNumber: raw.cardNumber,
-                ownerId: raw.ownerId || activeUser.uid,
+                ownerId: rawOwnerId || activeUser.uid,
                 status: 'available',
                 cardType: 'electronic',
               });
             }
-          } catch {
-            // Continue with collected queries
+          } catch (qErr) {
+            queryErrorCount += 1;
+            lastQueryError = qErr;
           }
         }
 
-        // Verify full requested stock per package BEFORE locking or mutating anything
-        const pickedByPkg: Record<string, CachedAvailableCard[]> = {};
+        if (liveCandidates.length === 0 && queryErrorCount === sourceQueries.length && lastQueryError) {
+          throw lastQueryError;
+        }
+
+        // Verify full requested stock per denomination/package BEFORE locking or mutating anything
+        const pickedByItemIndex: CachedAvailableCard[][] = [];
         const shortages: string[] = [];
         const usedIds = new Set<string>();
 
-        for (const item of items) {
-          const normPkgId = canonicalPackageId(item.packageId || item.price);
-          const matching = liveCandidates.filter(
-            (c) => !usedIds.has(c.id) && canonicalPackageId(c.packageId) === normPkgId
-          );
-          if (matching.length < item.quantity) {
-            const pkgMeta = packages.find((p) => p.id === normPkgId);
-            const label = item.packageLabel || (pkgMeta ? `باقة ${pkgMeta.price} ر.ي` : normPkgId);
-            shortages.push(`${label} (المتوفر: ${matching.length}، المطلوب: ${item.quantity})`);
+        for (let idx = 0; idx < items.length; idx++) {
+          const item = items[idx];
+          const requestedQty = Math.max(0, Math.floor(Number(item.quantity) || 0));
+          const normalizedItemPrice =
+            Number(item.packagePrice || item.price || item.denomination || 0) ||
+            parseNormalizedPrice(item.packageId) ||
+            0;
+          const normPkgId = canonicalPackageId(item.packageId || normalizedItemPrice);
+
+          const matching = liveCandidates.filter((c) => {
+            if (usedIds.has(c.id)) return false;
+            const cPkgId = canonicalPackageId(c.packageId || c.categoryId || c.price);
+            if (normPkgId && cPkgId === normPkgId) return true;
+            const cPrice = Number(c.price || 0) || parseNormalizedPrice(cPkgId) || 0;
+            if (normalizedItemPrice > 0 && cPrice === normalizedItemPrice) return true;
+            return false;
+          });
+
+          if (matching.length < requestedQty) {
+            const pkgMeta = packages.find(
+              (p) => p.id === normPkgId || (normalizedItemPrice > 0 && p.price === normalizedItemPrice)
+            );
+            const denomLabel =
+              pkgMeta?.price || normalizedItemPrice || item.packageLabel || normPkgId;
+            shortages.push(
+              `المخزون المتوفر غير كافٍ لفئة ${denomLabel}: المطلوب ${requestedQty} كرت، المتوفر ${matching.length} كرت`
+            );
+            pickedByItemIndex.push([]);
           } else {
-            const chosen = matching.slice(0, item.quantity);
+            const chosen = matching.slice(0, requestedQty);
             for (const c of chosen) usedIds.add(c.id);
-            pickedByPkg[normPkgId] = chosen;
+            pickedByItemIndex.push(chosen);
           }
         }
 
         if (shortages.length > 0) {
-          notifyError(
-            'مخزونك غير كافٍ لتنفيذ طلب التغذية',
-            `النقص في الباقات: ${shortages.join(' • ')}`
-          );
-          return false;
+          const detailMsg = shortages.join(' • ');
+          notifyError('المخزون المتوفر غير كافٍ لتنفيذ التغذية', detailMsg);
+          return { ok: false, message: detailMsg };
         }
 
-        // STEP 2: ATOMIC LOCK (`pending` -> `processing`) inside `runTransaction`
-        // Prevents double-execution even if Agent & Super Admin tap Approve at the exact same millisecond!
-        await runTransaction(db, async (tx) => {
-          const freshSnap = await tx.get(reqRef);
-          if (!freshSnap.exists()) {
-            throw new Error('TOPUP_NOT_FOUND');
-          }
-          const freshData = freshSnap.data() as TopupRequest;
-          if (freshData.status !== 'pending') {
-            const who =
-              freshData.processedByRole === 'agent' && freshData.processedByName
-                ? `الوكيل ${freshData.processedByName}`
-                : 'الإدارة';
-            throw new Error(`TOPUP_ALREADY_PROCESSED:${who}`);
-          }
-          tx.update(reqRef, {
-            status: 'processing',
-            processedBy: activeUser.uid,
-            processedByName: (profile.name || (isAdminActor ? 'الإدارة' : 'الوكيل')).slice(0, 100),
-            processedByRole: profile.role,
-            updatedAt: serverTimestamp(),
-          });
-        });
+        // STEP 2: FAST 1-DOC ATOMIC LOCK (`pending`/`waiting` -> `processing`)
+        // Prevents double-execution if Agent & Super Admin tap Approve at the same millisecond.
+        const actorName = (profile.name || (isAdminActor ? 'الإدارة' : 'الوكيل')).slice(0, 100);
+        await raceWithTopupTimeout(
+          runTransaction(db, async (tx) => {
+            const freshSnap = await tx.get(reqRef);
+            if (!freshSnap.exists()) {
+              throw new Error('TOPUP_NOT_FOUND');
+            }
+            const freshData = freshSnap.data() as TopupRequest;
+            const freshPending = isPendingTopupStatus(freshData.status);
+            // Allow reclaiming a stale `processing` lock left behind > 90s ago by a dropped mobile connection
+            const updatedAtMs =
+              freshData.updatedAt && typeof freshData.updatedAt.toMillis === 'function'
+                ? freshData.updatedAt.toMillis()
+                : 0;
+            const isStaleProcessing =
+              String(freshData.status || '').toLowerCase() === 'processing' &&
+              updatedAtMs > 0 &&
+              Date.now() - updatedAtMs > 90_000;
+
+            if (!freshPending && !isStaleProcessing) {
+              const who =
+                freshData.processedByRole === 'agent' && freshData.processedByName
+                  ? `الوكيل ${freshData.processedByName}`
+                  : freshData.approvedByName || 'الإدارة';
+              throw new Error(`TOPUP_ALREADY_PROCESSED:${who}`);
+            }
+
+            tx.update(
+              reqRef,
+              stripUndefinedDeep({
+                status: 'processing',
+                processedBy: activeUser.uid,
+                processedByName: actorName,
+                processedByRole: profile.role,
+                updatedAt: serverTimestamp(),
+              })
+            );
+          }),
+          'lock_request',
+          20000
+        );
         lockedToProcessing = true;
 
         // Resolve buyer metadata accurately from `users/{requesterId}` or request fields
         const buyerProfileHint = managedUsers.find((u) => u.uid === req.requesterId);
         const buyerPhone = normalizeDigits(req.requesterPhone || buyerProfileHint?.phone || '').slice(0, 32);
         const buyerName = (req.requesterName || buyerProfileHint?.name || 'عميل طيبة نت').slice(0, 100);
-        const buyerRole = req.requesterRole || 'client';
-        const discountRate =
+        const buyerRole: 'agent' | 'client' = req.requesterRole === 'agent' ? 'agent' : 'client';
+        const rawDiscountRate =
           req.discountRate ||
           buyerProfileHint?.discountRate ||
           (buyerRole === 'agent' ? appSettings.agentDiscountPercent : appSettings.clientDiscountPercent);
+        const discountRate = Math.min(100, Math.max(0, Number(rawDiscountRate) || 100));
 
         const nowMs = Date.now();
         const invoiceNumber = `TN-${String(nowMs).slice(-6)}`;
@@ -7103,14 +7268,22 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         let faceValueTotal = 0;
         let totalCardsTransferred = 0;
 
-        for (const item of items) {
-          const normPkgId = canonicalPackageId(item.packageId || item.price);
+        for (let idx = 0; idx < items.length; idx++) {
+          const item = items[idx];
+          const requestedQty = Math.max(0, Math.floor(Number(item.quantity) || 0));
+          const normalizedItemPrice =
+            Number(item.packagePrice || item.price || item.denomination || 0) ||
+            parseNormalizedPrice(item.packageId) ||
+            0;
+          const normPkgId = canonicalPackageId(item.packageId || normalizedItemPrice);
           const pkgMeta =
-            packages.find((p) => p.id === normPkgId) ||
-            (EXCLUSIVE_PACKAGES.find((p) => p.id === normPkgId) as PackageDoc | undefined);
-          const pkgPrice = pkgMeta?.price || item.price || parseNormalizedPrice(normPkgId) || 100;
+            packages.find((p) => p.id === normPkgId || (normalizedItemPrice > 0 && p.price === normalizedItemPrice)) ||
+            (EXCLUSIVE_PACKAGES.find(
+              (p) => p.id === normPkgId || (normalizedItemPrice > 0 && p.price === normalizedItemPrice)
+            ) as PackageDoc | undefined);
+          const pkgPrice = pkgMeta?.price || normalizedItemPrice || parseNormalizedPrice(normPkgId) || 100;
           const unitPrice = Math.round((pkgPrice * discountRate) / 100);
-          const chosen = pickedByPkg[normPkgId] || [];
+          const chosen = pickedByItemIndex[idx] || [];
           deliveredByPkg[normPkgId] = (deliveredByPkg[normPkgId] || 0) + chosen.length;
 
           for (const c of chosen) {
@@ -7126,13 +7299,13 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               : item.packageLabel || `باقة ${pkgPrice} ر.ي`,
             price: pkgPrice,
             unitPrice,
-            quantity: item.quantity,
+            quantity: requestedQty,
             delivered: chosen.length,
             returned: 0,
             cardNumbers: chosen.map((c) => c.cardNumber),
           });
-          totalAmount += unitPrice * item.quantity;
-          faceValueTotal += pkgPrice * item.quantity;
+          totalAmount += unitPrice * requestedQty;
+          faceValueTotal += pkgPrice * requestedQty;
           totalCardsTransferred += chosen.length;
         }
 
@@ -7144,7 +7317,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         markCardIdsPendingSold(lockedCardIds);
 
         const expectedProfit = Math.max(0, totalAmount - Math.round(faceValueTotal * 0.65));
-        const saleDocPayload = {
+        const saleDocPayload = stripUndefinedDeep({
           invoiceNumber,
           sellerId: activeUser.uid,
           buyerId: req.requesterId,
@@ -7162,164 +7335,123 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           totalCards: totalCardsTransferred,
           deliveredCards: totalCardsTransferred,
           returnedCards: 0,
-          items: lineItems,
+          items: lineItems.slice(0, 20),
           cardNumbers: lockedCardNumbers.slice(0, 200),
           status: 'partial' as const,
           notes: `تنفيذ طلب التغذية #${req.id.slice(-6)}`.slice(0, 500),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        };
-
-        const buildCardTransferUpdate = (pkgId: string, pkgPrice: number) => ({
-          status: 'available',
-          ownerId: req.requesterId,
-          ownerPhone: buyerPhone,
-          ownerName: buyerName,
-          ownerRole: buyerRole,
-          agentId: activeUser.uid,
-          assignedBy: activeUser.uid,
-          previousOwnerId: activeUser.uid,
-          packageId: pkgId,
-          price: pkgPrice,
-          cardType: 'electronic',
-          soldTo: (buyerPhone || buyerName).slice(0, 128),
-          soldToName: buyerName,
-          soldToPhone: buyerPhone,
-          saleType: 'electronic_wholesale',
-          saleId,
-          updatedAt: serverTimestamp(),
         });
 
+        const buildCardTransferUpdate = (pkgId: string, pkgPrice: number) =>
+          stripUndefinedDeep({
+            status: 'available',
+            ownerId: req.requesterId,
+            ownerPhone: buyerPhone,
+            ownerName: buyerName,
+            ownerRole: buyerRole,
+            agentId: activeUser.uid,
+            assignedBy: activeUser.uid,
+            previousOwnerId: activeUser.uid,
+            packageId: pkgId,
+            price: Math.min(100000, Math.max(0, Number(pkgPrice) || 100)),
+            cardType: 'electronic',
+            soldTo: (buyerPhone || buyerName).slice(0, 128),
+            soldToName: buyerName,
+            soldToPhone: buyerPhone,
+            saleType: 'electronic_wholesale',
+            saleId,
+            updatedAt: serverTimestamp(),
+          });
+
         const transferredCardIdsPreview = lockedCardIds.slice(0, 450);
-        const approvalUpdatePayload = {
+        const approvalUpdatePayload = stripUndefinedDeep({
           status: 'approved' as const,
+          approvedById: activeUser.uid,
+          approvedByName: actorName,
+          approvedAt: serverTimestamp(),
           processedBy: activeUser.uid,
-          processedByName: (profile.name || (isAdminActor ? 'الإدارة' : 'الوكيل')).slice(0, 100),
+          processedByName: actorName,
           processedByRole: profile.role,
           processedAt: serverTimestamp(),
           transferredCardIds: transferredCardIdsPreview,
           transferredCount: totalCardsTransferred,
           updatedAt: serverTimestamp(),
-        };
+        });
 
         const touchedPkgIds = Object.keys(deliveredByPkg);
 
-        // STEP 3: ATOMIC CARD TRANSFER + SALE RECORD + FINAL APPROVAL COMMIT
-        if (allPickedCards.length <= 35) {
-          await runTransaction(db, async (tx) => {
-            // Read phase: verify every card still exists & is still available, plus package & buyer docs
-            const verifiedEntries: Array<{ ref: ReturnType<typeof doc>; pkgId: string; price: number }> = [];
-            for (const entry of allPickedCards) {
-              const cRef = doc(db, 'cards', entry.card.id);
-              const cSnap = await tx.get(cRef);
-              if (!cSnap.exists()) {
-                throw new Error('CARD_UNAVAILABLE');
-              }
-              const cData = cSnap.data() as CardDoc;
-              const st = String(cData.status || '').toLowerCase();
-              if (st === 'sold' || st === 'recalled') {
-                throw new Error('CARD_ALREADY_USED');
-              }
-              if (!isAdminActor && cData.ownerId !== activeUser.uid) {
-                throw new Error('CARD_OWNER_CHANGED');
-              }
-              verifiedEntries.push({ ref: cRef, pkgId: entry.pkgId, price: entry.price });
-            }
+        // STEP 3: CHUNKED WRITEBATCH (max 350 ops/chunk) — fast, reliable over mobile LongPolling!
+        // Transfers all cards -> updates central package counters -> creates sale record -> updates balance -> marks `approved`
+        type BatchOp = (b: ReturnType<typeof writeBatch>) => void;
+        const ops: BatchOp[] = [];
+        for (const entry of allPickedCards) {
+          const cRef = doc(db, 'cards', entry.card.id);
+          ops.push((b) => b.update(cRef, buildCardTransferUpdate(entry.pkgId, entry.price)));
+        }
 
-            const pkgUpdates: Array<{ ref: ReturnType<typeof doc>; availableCount: number; soldCount: number }> = [];
-            if (isAdminActor) {
-              for (const pkgId of touchedPkgIds) {
-                const pRef = doc(db, 'packages', pkgId);
-                const pSnap = await tx.get(pRef);
-                if (pSnap.exists()) {
-                  const pData = pSnap.data() as PackageDoc;
-                  const delta = deliveredByPkg[pkgId] || 0;
-                  pkgUpdates.push({
-                    ref: pRef,
-                    availableCount: Math.max(0, (Number(pData.availableCount) || 0) - delta),
-                    soldCount: (Number(pData.soldCount) || 0) + delta,
-                  });
-                }
-              }
-            }
-
-            let buyerBalanceUpdate: { ref: ReturnType<typeof doc>; nextBalance: number } | null = null;
-            if (totalAmount > 0) {
-              const buyerRef = doc(db, 'users', req.requesterId);
-              const bSnap = await tx.get(buyerRef);
-              if (bSnap.exists()) {
-                const bData = bSnap.data() as UserProfile;
-                if (isAdminActor || bData.parentAgentId === activeUser.uid) {
-                  buyerBalanceUpdate = {
-                    ref: buyerRef,
-                    nextBalance: (Number(bData.balance) || 0) + totalAmount,
-                  };
-                }
-              }
-            }
-
-            // Write phase: transfer all cards -> update packages & balance -> create sale -> mark approved
-            for (const v of verifiedEntries) {
-              tx.update(v.ref, buildCardTransferUpdate(v.pkgId, v.price));
-            }
-            for (const pu of pkgUpdates) {
-              tx.update(pu.ref, {
-                availableCount: pu.availableCount,
-                soldCount: pu.soldCount,
-                updatedAt: serverTimestamp(),
-              });
-            }
-            if (buyerBalanceUpdate) {
-              tx.update(buyerBalanceUpdate.ref, {
-                balance: buyerBalanceUpdate.nextBalance,
-                updatedAt: serverTimestamp(),
-              });
-            }
-            tx.set(doc(db, 'sales', saleId), saleDocPayload);
-            tx.update(reqRef, approvalUpdatePayload);
-          });
-        } else {
-          // Large topup (> 35 cards): chunked atomic writeBatch (400 ops/chunk), THEN mark `approved` ONLY after all chunks commit!
-          type BatchOp = (b: ReturnType<typeof writeBatch>) => void;
-          const ops: BatchOp[] = [];
-          for (const entry of allPickedCards) {
-            const cRef = doc(db, 'cards', entry.card.id);
-            ops.push((b) => b.update(cRef, buildCardTransferUpdate(entry.pkgId, entry.price)));
-          }
-          if (isAdminActor) {
-            const pkgSnaps = await Promise.all(touchedPkgIds.map((pid) => getDoc(doc(db, 'packages', pid))));
+        if (isAdminActor && touchedPkgIds.length > 0) {
+          try {
+            const pkgSnaps = await raceWithTopupTimeout(
+              Promise.all(touchedPkgIds.map((pid) => getDoc(doc(db, 'packages', pid)))),
+              'fetch_packages',
+              15000
+            );
             for (const pSnap of pkgSnaps) {
               if (!pSnap.exists()) continue;
               const pData = pSnap.data() as PackageDoc;
               const delta = deliveredByPkg[pSnap.id] || 0;
               ops.push((b) =>
-                b.update(doc(db, 'packages', pSnap.id), {
-                  availableCount: Math.max(0, (Number(pData.availableCount) || 0) - delta),
-                  soldCount: (Number(pData.soldCount) || 0) + delta,
-                  updatedAt: serverTimestamp(),
-                })
+                b.update(
+                  doc(db, 'packages', pSnap.id),
+                  stripUndefinedDeep({
+                    availableCount: Math.max(0, (Number(pData.availableCount) || 0) - delta),
+                    soldCount: (Number(pData.soldCount) || 0) + delta,
+                    updatedAt: serverTimestamp(),
+                  })
+                )
               );
             }
+          } catch {
+            // Non-fatal: card transfer still proceeds accurately
           }
-          ops.push((b) => b.set(doc(db, 'sales', saleId), saleDocPayload));
-
-          const CHUNK_SIZE = 400;
-          for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
-            const batch = writeBatch(db);
-            for (const fn of ops.slice(i, i + CHUNK_SIZE)) fn(batch);
-            await batch.commit();
-          }
-
-          if (totalAmount > 0) {
-            await updateDoc(doc(db, 'users', req.requesterId), {
-              balance: increment(totalAmount),
-              updatedAt: serverTimestamp(),
-            }).catch(() => {});
-          }
-
-          // Mark request `approved` strictly AFTER every card chunk committed!
-          await updateDoc(reqRef, approvalUpdatePayload);
         }
+
+        ops.push((b) => b.set(doc(db, 'sales', saleId), saleDocPayload));
+
+        const CHUNK_SIZE = 350;
+        for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+          const batch = writeBatch(db);
+          for (const fn of ops.slice(i, i + CHUNK_SIZE)) fn(batch);
+          await raceWithTopupTimeout(batch.commit(), `commit_chunk_${Math.floor(i / CHUNK_SIZE) + 1}`, 20000);
+        }
+
+        // Update buyer accounting balance safely (isolated so missing legacy profile doc never blocks approval)
+        if (totalAmount > 0) {
+          try {
+            await raceWithTopupTimeout(
+              updateDoc(
+                doc(db, 'users', req.requesterId),
+                stripUndefinedDeep({
+                  balance: increment(totalAmount),
+                  updatedAt: serverTimestamp(),
+                })
+              ),
+              'update_buyer_balance',
+              15000
+            );
+          } catch {
+            // Isolated: sale record already captures the debt in Total Accounts
+          }
+        }
+
+        // Mark request `approved` strictly AFTER every card transfer chunk committed!
+        await raceWithTopupTimeout(
+          updateDoc(reqRef, approvalUpdatePayload),
+          'mark_approved',
+          20000
+        );
+        approvalCommitted = true;
 
         // STEP 4: Update approver local caches + stats/summary + buyer stats/user_{requesterId}
         const approverOwnerIds = buildOwnerIdentifiers(profile, activeUser.uid);
@@ -7354,58 +7486,73 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           );
         }
 
-        // STEP 5: Send confirmation notification strictly AFTER real transfer committed!
+        // STEP 5: Isolated secondary notifications & audit log (NEVER block or cancel approval)
         const fulfilledByLabel = isAdminActor ? 'الإدارة' : `الوكيل ${profile.name}`;
-        await sendCloudNotification({
-          recipientId: req.requesterId,
-          title: 'تمت الموافقة وتنفيذ طلب التغذية ✅',
-          body: `تمت تغذية حسابك بـ ${totalCardsTransferred} كرت (${totalAmount} ر.ي) بواسطة ${fulfilledByLabel} — الكروت متاحة الآن في مخزونك والبيع المباشر.`,
-          category: 'topup',
-          targetRoute: 'stock_count',
-        }).catch(() => {});
-
-        // If Super Admin fulfilled a client request belonging to an Agent, inform the Agent too
-        if (isAdminActor && routing.targetAgentId && routing.targetAgentId !== activeUser.uid) {
-          void sendCloudNotification({
-            recipientId: routing.targetAgentId,
-            title: 'تمت تغذية طلب عميلك من الإدارة',
-            body: `قامت الإدارة بتغذية طلب العميل ${buyerName} (${totalCardsTransferred} كرت) مباشرة.`,
+        try {
+          await sendCloudNotification({
+            recipientId: req.requesterId,
+            title: 'تمت الموافقة وتنفيذ طلب التغذية ✅',
+            body: `تمت تغذية حسابك بـ ${totalCardsTransferred} كرت (${totalAmount} ر.ي) بواسطة ${fulfilledByLabel} — الكروت متاحة الآن في مخزونك والبيع المباشر.`,
             category: 'topup',
-            targetRoute: 'topup_requests',
-          }).catch(() => {});
+            targetRoute: 'stock_count',
+          });
+        } catch {
+          // Isolated secondary notification failure
         }
 
-        await writeAuditLog(
-          'تنفيذ طلب تغذية',
-          `نقل ملكية ${totalCardsTransferred} كرت إلى ${buyerName} (${buyerPhone}) بواسطة ${fulfilledByLabel} — فاتورة ${invoiceNumber}`
-        ).catch(() => {});
+        if (isAdminActor && routing.targetAgentId && routing.targetAgentId !== activeUser.uid) {
+          try {
+            void sendCloudNotification({
+              recipientId: routing.targetAgentId,
+              title: 'تمت تغذية طلب عميلك من الإدارة',
+              body: `قامت الإدارة بتغذية طلب العميل ${buyerName} (${totalCardsTransferred} كرت) مباشرة.`,
+              category: 'topup',
+              targetRoute: 'topup_requests',
+            }).catch(() => {});
+          } catch {
+            // Isolated
+          }
+        }
+
+        try {
+          await writeAuditLog(
+            'تنفيذ طلب تغذية',
+            `نقل ملكية ${totalCardsTransferred} كرت إلى ${buyerName} (${buyerPhone}) بواسطة ${fulfilledByLabel} — فاتورة ${invoiceNumber}`
+          );
+        } catch {
+          // Isolated secondary audit log failure
+        }
 
         autoSyncEngine.triggerPostOperationSync('topup_approve');
-        notifySuccess(`تم قبول ونقل ${totalCardsTransferred} كرت إلى ${buyerName} بنجاح ✅`);
-        return true;
+        const successMsg = `تم قبول ونقل ${totalCardsTransferred} كرت إلى ${buyerName} بنجاح`;
+        notifySuccess(successMsg);
+        return { ok: true, message: successMsg, transferredCount: totalCardsTransferred };
       } catch (err) {
         if (lockedCardNumbers.length > 0) releaseCardLocksLocally(lockedCardNumbers);
         if (lockedCardIds.length > 0) releasePendingSoldCardIds(lockedCardIds);
 
-        // Rollback `processing` lock back to `pending` if transfer failed mid-flight
-        if (lockedToProcessing) {
-          await updateDoc(reqRef, {
-            status: 'pending',
-            processedBy: '',
-            processedByName: '',
-            updatedAt: serverTimestamp(),
-          }).catch(() => {});
+        // Rollback `processing` lock back to `pending` ONLY if approval has not committed
+        if (lockedToProcessing && !approvalCommitted) {
+          await updateDoc(
+            reqRef,
+            stripUndefinedDeep({
+              status: 'pending',
+              processedBy: '',
+              processedByName: '',
+              updatedAt: serverTimestamp(),
+            })
+          ).catch(() => {});
         }
 
-        const errMsg = err instanceof Error ? err.message : '';
-        if (errMsg.startsWith('TOPUP_ALREADY_PROCESSED:')) {
-          const who = errMsg.split(':')[1] || 'طرف آخر';
-          notifyWarning(`تمت معالجة هذا الطلب مسبقاً بواسطة ${who}`);
-          return false;
+        const friendlyMsg = formatTopupErrorMessage(err);
+        const rawErrMsg = err instanceof Error ? err.message : '';
+        if (rawErrMsg.startsWith('TOPUP_ALREADY_PROCESSED')) {
+          notifyWarning(friendlyMsg);
+          return { ok: false, message: friendlyMsg };
         }
         handleFirestoreError(err, OperationType.UPDATE, `topupRequests/${req.id}`);
-        notifyError('تعذر تنفيذ طلب التغذية', 'يرجى التحقق من المخزون واتصال الإنترنت ثم المحاولة مجدداً.');
-        return false;
+        notifyError('تعذر تنفيذ طلب التغذية', friendlyMsg);
+        return { ok: false, message: friendlyMsg };
       } finally {
         inFlightOpsRef.current.delete(opKey);
       }
@@ -7414,9 +7561,19 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const rejectTopupRequest = useCallback(
-    async (req: TopupRequest, reason: string) => {
+    async (req: TopupRequest, reason: string): Promise<TopupActionResult> => {
       const activeUser = auth.currentUser || firebaseUser;
-      if (!activeUser || !profile) return;
+      if (!activeUser || !profile) {
+        const msg = 'يرجى تسجيل الدخول أولاً لرفض الطلب.';
+        notifyError(msg);
+        return { ok: false, message: msg };
+      }
+
+      if (!navigator.onLine || !auth.currentUser) {
+        const msg = 'يلزم الاتصال بالإنترنت لرفض طلب التغذية ومزامنة حالته.';
+        notifyWarning(msg);
+        return { ok: false, message: msg };
+      }
 
       const routing = resolveTopupRouting(req, managedUsers);
       if (profile.role === 'agent') {
@@ -7426,51 +7583,97 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             req.targetId === activeUser.uid ||
             routing.targetAgentId === activeUser.uid);
         if (!isTargetedToMe) {
-          notifyError('هذا الطلب غير موجّه إلى حسابك ولا يمكنك رفضه');
-          return;
+          const msg = 'هذا الطلب غير موجّه إلى حسابك ولا يمكنك رفضه';
+          notifyError(msg);
+          return { ok: false, message: msg };
         }
       } else if (profile.role !== 'super_admin') {
-        notifyError('ليس لديك صلاحية رفض طلبات التغذية');
-        return;
+        const msg = 'ليس لديك صلاحية رفض طلبات التغذية';
+        notifyError(msg);
+        return { ok: false, message: msg };
       }
+
+      const opKey = `topup_reject_${req.id}`;
+      if (inFlightOpsRef.current.has(opKey)) {
+        const msg = 'جاري تنفيذ رفض الطلب بالفعل...';
+        notifyWarning(msg);
+        return { ok: false, message: msg };
+      }
+      inFlightOpsRef.current.add(opKey);
 
       const defaultReason =
         profile.role === 'agent' ? 'تم رفض الطلب من الوكيل' : 'تم رفض الطلب من الإدارة';
       const cleanReason = reason.trim().slice(0, 300) || defaultReason;
+      const actorName = (profile.name || (profile.role === 'super_admin' ? 'الإدارة' : 'الوكيل')).slice(0, 100);
+
       try {
         const reqRef = doc(db, 'topupRequests', req.id);
-        await runTransaction(db, async (tx) => {
-          const freshSnap = await tx.get(reqRef);
-          if (!freshSnap.exists() || (freshSnap.data() as TopupRequest).status !== 'pending') {
-            throw new Error('TOPUP_ALREADY_PROCESSED');
-          }
-          tx.update(reqRef, {
-            status: 'rejected',
-            rejectionReason: cleanReason,
-            processedBy: activeUser.uid,
-            processedByName: (profile.name || (profile.role === 'super_admin' ? 'الإدارة' : 'الوكيل')).slice(0, 100),
-            processedByRole: profile.role,
-            processedAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
+        await raceWithTopupTimeout(
+          runTransaction(db, async (tx) => {
+            const freshSnap = await tx.get(reqRef);
+            if (!freshSnap.exists()) {
+              throw new Error('TOPUP_NOT_FOUND');
+            }
+            const freshData = freshSnap.data() as TopupRequest;
+            if (!isPendingTopupStatus(freshData.status)) {
+              const who =
+                freshData.processedByRole === 'agent' && freshData.processedByName
+                  ? `الوكيل ${freshData.processedByName}`
+                  : freshData.approvedByName || 'الإدارة';
+              throw new Error(`TOPUP_ALREADY_PROCESSED:${who}`);
+            }
+            tx.update(
+              reqRef,
+              stripUndefinedDeep({
+                status: 'rejected',
+                rejectionReason: cleanReason,
+                processedBy: activeUser.uid,
+                processedByName: actorName,
+                processedByRole: profile.role,
+                processedAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              })
+            );
+          }),
+          'reject_request',
+          20000
+        );
+
+        // Isolated secondary notifications & audit log (NEVER cancel or fail rejection)
+        try {
+          await sendCloudNotification({
+            recipientId: req.requesterId,
+            title: 'تم رفض طلب التغذية',
+            body: `السبب: ${cleanReason}`,
+            category: 'topup',
+            targetRoute: 'topup_requests',
           });
-        });
-        await sendCloudNotification({
-          recipientId: req.requesterId,
-          title: 'تم رفض طلب التغذية',
-          body: `السبب: ${cleanReason}`,
-          category: 'topup',
-          targetRoute: 'topup_requests',
-        });
-        await writeAuditLog('رفض طلب تغذية', `رفض طلب ${req.requesterName} — السبب: ${cleanReason}`);
+        } catch {
+          // Isolated
+        }
+
+        try {
+          await writeAuditLog('رفض طلب تغذية', `رفض طلب ${req.requesterName} — السبب: ${cleanReason}`);
+        } catch {
+          // Isolated
+        }
+
         autoSyncEngine.triggerPostOperationSync('topup_reject');
-        notifySuccess('تم رفض طلب التغذية وإشعار صاحب الطلب');
+        const successMsg = 'تم رفض طلب التغذية وإشعار صاحب الطلب';
+        notifySuccess(successMsg);
+        return { ok: true, message: successMsg };
       } catch (err) {
-        if (err instanceof Error && err.message === 'TOPUP_ALREADY_PROCESSED') {
-          notifyWarning('تمت معالجة هذا الطلب مسبقاً');
-          return;
+        const friendlyMsg = formatTopupErrorMessage(err);
+        const rawErrMsg = err instanceof Error ? err.message : '';
+        if (rawErrMsg.startsWith('TOPUP_ALREADY_PROCESSED')) {
+          notifyWarning(friendlyMsg);
+          return { ok: false, message: friendlyMsg };
         }
         handleFirestoreError(err, OperationType.UPDATE, `topupRequests/${req.id}`);
-        notifyError('تعذر رفض الطلب');
+        notifyError('تعذر رفض الطلب', friendlyMsg);
+        return { ok: false, message: friendlyMsg };
+      } finally {
+        inFlightOpsRef.current.delete(opKey);
       }
     },
     [firebaseUser, managedUsers, notifyError, notifySuccess, notifyWarning, profile, sendCloudNotification, writeAuditLog]

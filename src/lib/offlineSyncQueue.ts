@@ -271,7 +271,7 @@ interface SerializedTopup {
   items?: TopupLineItem[];
   totalCards: number;
   totalAmount: number;
-  status: 'pending' | 'processing' | 'approved' | 'rejected';
+  status: TopupRequest['status'];
   rejectionReason?: string;
   notes?: string;
   processedBy?: string;

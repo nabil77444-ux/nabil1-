@@ -378,10 +378,11 @@ service cloud.firestore {
           'requesterId', 'requesterName', 'requesterPhone', 'requesterRole', 'discountRate',
           'targetId', 'targetAgentId', 'targetRole', 'targetName', 'items', 'totalCards', 'totalAmount',
           'status', 'rejectionReason', 'notes', 'processedBy', 'processedByName', 'processedByRole',
-          'processedAt', 'transferredCardIds', 'transferredCount', 'createdAt', 'updatedAt'
+          'processedAt', 'approvedById', 'approvedByName', 'approvedAt',
+          'transferredCardIds', 'transferredCount', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.requesterId) &&
-        isValidString(data.requesterName, 2, 100) &&
+        isValidString(data.requesterName, 1, 100) &&
         (!('requesterPhone' in data) || isValidString(data.requesterPhone, 0, 20)) &&
         data.requesterRole in ['agent', 'client'] &&
         (!('discountRate' in data) || (data.discountRate is number && data.discountRate >= 0 && data.discountRate <= 100)) &&
@@ -392,13 +393,16 @@ service cloud.firestore {
         (!('items' in data) || (data.items is list && data.items.size() <= 20 && (data.items.size() == 0 || data.items[0] is map))) &&
         data.totalCards is number && data.totalCards >= 1 &&
         data.totalAmount is number && data.totalAmount >= 0 &&
-        data.status in ['pending', 'processing', 'approved', 'rejected'] &&
+        data.status in ['pending', 'waiting', 'processing', 'approved', 'rejected'] &&
         (!('rejectionReason' in data) || isValidString(data.rejectionReason, 0, 300)) &&
         (!('notes' in data) || isValidString(data.notes, 0, 500)) &&
         (!('processedBy' in data) || isValidString(data.processedBy, 0, 128)) &&
         (!('processedByName' in data) || isValidString(data.processedByName, 0, 100)) &&
         (!('processedByRole' in data) || data.processedByRole in ['super_admin', 'agent']) &&
         (!('processedAt' in data) || data.processedAt is timestamp) &&
+        (!('approvedById' in data) || isValidString(data.approvedById, 0, 128)) &&
+        (!('approvedByName' in data) || isValidString(data.approvedByName, 0, 100)) &&
+        (!('approvedAt' in data) || data.approvedAt is timestamp) &&
         (!('transferredCardIds' in data) || (data.transferredCardIds is list && data.transferredCardIds.size() <= 500 && (data.transferredCardIds.size() == 0 || (data.transferredCardIds[0] is string && data.transferredCardIds[0].size() <= 128)))) &&
         (!('transferredCount' in data) || (data.transferredCount is number && data.transferredCount >= 0)) &&
         data.createdAt is timestamp &&
@@ -832,7 +836,10 @@ service cloud.firestore {
           isSuperAdmin() ||
           (
             incoming().createdAt == existing().createdAt &&
-            existing().ownerId == request.auth.uid &&
+            (
+              existing().ownerId == request.auth.uid ||
+              ((!('ownerId' in existing()) || existing().ownerId == '') && ('agentId' in existing()) && existing().agentId == request.auth.uid)
+            ) &&
             incoming().status in ['available', 'assigned_to_agent', 'assigned', 'transferred', 'sold', 'returned'] &&
             (!('previousOwnerId' in incoming()) || incoming().previousOwnerId == request.auth.uid || (('previousOwnerId' in existing()) && incoming().previousOwnerId == existing().previousOwnerId)) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
@@ -945,7 +952,8 @@ service cloud.firestore {
         isSuperAdmin() ||
         existing().requesterId == request.auth.uid ||
         existing().targetId == request.auth.uid ||
-        (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid)
+        (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid) ||
+        isParentAgentOfOwner(existing().requesterId)
       );
       allow list: if isSignedIn() && (
         isSuperAdmin() ||
@@ -964,14 +972,16 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           isSuperAdmin() ||
           (
-            existing().status in ['pending', 'processing'] &&
+            existing().status in ['pending', 'waiting', 'processing'] &&
             (
               existing().targetId == request.auth.uid ||
-              (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid)
+              (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid) ||
+              isParentAgentOfOwner(existing().requesterId)
             ) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'rejectionReason', 'notes', 'processedBy', 'processedByName', 'processedByRole',
-              'processedAt', 'transferredCardIds', 'transferredCount', 'updatedAt'
+              'processedAt', 'approvedById', 'approvedByName', 'approvedAt',
+              'transferredCardIds', 'transferredCount', 'updatedAt'
             ])
           )
         );

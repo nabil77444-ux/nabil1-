@@ -289,8 +289,26 @@ export interface TopupLineItem {
   packageId: string;
   packageLabel: string;
   price: number;
+  packagePrice?: number;
+  denomination?: number;
   unitPrice: number;
   quantity: number;
+}
+
+export interface TopupActionResult {
+  ok: boolean;
+  message?: string;
+  transferredCount?: number;
+}
+
+export function isPendingTopupStatus(status?: string | null): boolean {
+  const normalized = String(status || '').trim().toLowerCase();
+  return (
+    normalized === 'pending' ||
+    normalized === 'waiting' ||
+    normalized === 'قيد الانتظار' ||
+    normalized === 'بانتظار الموافقة'
+  );
 }
 
 export interface TopupRequest {
@@ -307,13 +325,16 @@ export interface TopupRequest {
   items?: TopupLineItem[];
   totalCards: number;
   totalAmount: number;
-  status: 'pending' | 'processing' | 'approved' | 'rejected';
+  status: 'pending' | 'waiting' | 'processing' | 'approved' | 'rejected' | string;
   rejectionReason?: string;
   notes?: string;
   processedBy?: string;
   processedByName?: string;
   processedByRole?: UserRole;
   processedAt?: Timestamp;
+  approvedById?: string;
+  approvedByName?: string;
+  approvedAt?: Timestamp;
   transferredCardIds?: string[];
   transferredCount?: number;
   createdAt?: Timestamp;
