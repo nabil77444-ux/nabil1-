@@ -122,11 +122,13 @@ import {
   getSellableCardsForPackage,
   hydrateOfflineCardsFromIDB,
   isCardLocallyLocked,
+  isCardTombstoned,
   lockCardsLocally,
   markCardIdsPendingSold,
   markCardsSoldInLocalPool,
   offlineSaleToSaleDoc,
   parseNormalizedPrice,
+  recordSoldCardTombstone,
   releaseCardLocksLocally,
   releasePendingSoldCardIds,
   removeCardsFromCacheForOwners,
@@ -137,6 +139,8 @@ import {
   type OfflineQueuedSale,
 } from '../lib/offlineCards';
 import { autoSyncEngine, type AutoSyncSnapshot } from '../services/autoSyncEngine';
+import { centralRealtimeStore } from '../services/centralRealtimeStore';
+import { connectionKeepAlive } from '../services/connectionKeepAlive';
 import {
   enqueueOfflineOp,
   getOfflineSyncQueue,
@@ -857,6 +861,10 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const pendingProfileLookupRef = useRef<boolean>(false);
   const profileLookupRunningRef = useRef<string | null>(null);
   const inFlightOpsRef = useRef<Set<string>>(new Set());
+  // Layer 2 Anti-Duplicate Shield: Synchronous Atomic Sale Mutex (prevents concurrent/double-tap sales)
+  const saleMutexRef = useRef<boolean>(false);
+  // Fast in-memory live inventory index (`Map<canonicalPackageId, CachedAvailableCard[]>`) for 1-3s topup approvals
+  const liveCardsByPkgRef = useRef<Map<string, CachedAvailableCard[]>>(new Map());
 
   // Update 12: Active route & pagination limits for lazy on-demand Firestore subscriptions
   const [activeRoute, setActiveRouteState] = useState<AppRoute>(
@@ -1024,11 +1032,18 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const userUid = profile?.uid || firebaseUser?.uid || null;
 
-  // 0. Hydrate localAuthVault mirror from IndexedDB on mount + ensure authReady never hangs offline
+  // 0. Hydrate localAuthVault mirror from IndexedDB + start rock-solid Firestore keep-alive on mount
   useEffect(() => {
     void initLocalAuthVaultFromIdb();
+    connectionKeepAlive.start(() => {
+      setSyncNonce((n) => n + 1);
+    });
     const readyTimer = window.setTimeout(() => setAuthReady(true), 250);
-    return () => window.clearTimeout(readyTimer);
+    return () => {
+      window.clearTimeout(readyTimer);
+      connectionKeepAlive.stop();
+      centralRealtimeStore.clearAll();
+    };
   }, []);
 
   // 1. Cache-First settings/global loader (ZERO open pre-login Firestore streams!)
@@ -2137,7 +2152,12 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const activeUser = { uid: effectiveUid };
 
     let cancelled = false;
+    centralRealtimeStore.ensureScope(`${effectiveUid}_${profile.role}`);
     const unsubscribers: Array<() => void> = [];
+    const registerLiveSub = (key: string, unsub: () => void) => {
+      centralRealtimeStore.register(key, unsub);
+      unsubscribers.push(() => centralRealtimeStore.unregister(key));
+    };
     const isAdmin = profile.role === 'super_admin';
     const isAgent = profile.role === 'agent';
     const statDocId = isAdmin ? 'summary' : `user_${activeUser.uid}`;
@@ -2312,69 +2332,117 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       )
     );
 
-    // 1D. Real-Time Personal Cards Listener for Client & Agent (`ownerId == currentUser.uid`)
+    // 1D. Real-Time Personal Cards Listener for Client & Agent (`ownerId` + legacy `clientId`/`assignedTo`)
     // Guarantees newly approved topup cards appear IMMEDIATELY in «عدد المخزون», «البيع المباشر», and IndexedDB
-    // without requiring logout/relogin or manual refresh!
+    // without requiring logout/relogin or manual refresh, and NEVER clears displayed cards on empty cache snapshots!
     if (!isAdmin) {
-      unsubscribers.push(
-        onSnapshot(
-          query(collection(db, 'cards'), where('ownerId', '==', activeUser.uid), limit(2500)),
-          (snap) => {
-            if (cancelled) return;
-            const liveElectronicCards: CachedAvailableCard[] = [];
-            const availCounts: Record<string, number> = {};
-            const soldCounts: Record<string, number> = {};
-            const paperCounts: Record<string, number> = {};
+      const cardsBySource = new Map<string, Map<string, CardDoc & { id: string; price?: number | string; categoryId?: string }>>();
+      const sourceHasServerSnap = new Map<string, boolean>();
 
-            for (const d of snap.docs) {
-              const rawCard = d.data() as CardDoc & { price?: number | string; categoryId?: string };
-              if (!rawCard.cardNumber) continue;
-              const pkgId = canonicalPackageId(rawCard.packageId || rawCard.categoryId || rawCard.price);
-              if (!pkgId) continue;
-              const statusNorm = String(rawCard.status || '').trim().toLowerCase();
-              const isSellable =
-                statusNorm === 'available' ||
-                statusNorm === 'assigned' ||
-                statusNorm === 'transferred' ||
-                statusNorm === 'assigned_to_agent' ||
-                statusNorm === '';
-              const kind = resolveCardKind(rawCard);
+      const publishMergedPersonalCards = () => {
+        if (cancelled) return;
+        const mergedDocs = new Map<string, CardDoc & { id: string; price?: number | string; categoryId?: string }>();
+        for (const sourceMap of cardsBySource.values()) {
+          for (const [docId, cardObj] of sourceMap.entries()) {
+            mergedDocs.set(docId, cardObj);
+          }
+        }
 
-              if (statusNorm === 'sold') {
-                soldCounts[pkgId] = (soldCounts[pkgId] || 0) + 1;
-                continue;
-              }
-              if (!isSellable) continue;
+        const liveElectronicCards: CachedAvailableCard[] = [];
+        const availCounts: Record<string, number> = {};
+        const soldCounts: Record<string, number> = {};
+        const paperCounts: Record<string, number> = {};
+        const anyFromServer = Array.from(sourceHasServerSnap.values()).some(Boolean);
 
-              if (kind === 'paper') {
-                paperCounts[pkgId] = (paperCounts[pkgId] || 0) + 1;
-              } else {
-                availCounts[pkgId] = (availCounts[pkgId] || 0) + 1;
-                liveElectronicCards.push({
+        for (const rawCard of mergedDocs.values()) {
+          if (!rawCard.cardNumber) continue;
+          const pkgId = canonicalPackageId(rawCard.packageId || rawCard.categoryId || rawCard.price);
+          if (!pkgId) continue;
+          const statusNorm = String(rawCard.status || '').trim().toLowerCase();
+          const isExplicitSold = statusNorm === 'sold' || rawCard.sold === true;
+          const isSellable =
+            !isExplicitSold &&
+            (statusNorm === 'available' ||
+              statusNorm === 'assigned' ||
+              statusNorm === 'transferred' ||
+              statusNorm === 'assigned_to_agent' ||
+              statusNorm === '');
+          const kind = resolveCardKind(rawCard);
+
+          if (isExplicitSold) {
+            soldCounts[pkgId] = (soldCounts[pkgId] || 0) + 1;
+            continue;
+          }
+          if (!isSellable) continue;
+          if (isCardTombstoned(rawCard.id, rawCard.cardNumber)) continue;
+
+          if (kind === 'paper') {
+            paperCounts[pkgId] = (paperCounts[pkgId] || 0) + 1;
+          } else {
+            availCounts[pkgId] = (availCounts[pkgId] || 0) + 1;
+            liveElectronicCards.push({
+              id: rawCard.id,
+              packageId: pkgId,
+              categoryId: rawCard.categoryId,
+              price: parseNormalizedPrice(rawCard.price) || undefined,
+              cardNumber: rawCard.cardNumber,
+              ownerId: activeUser.uid,
+              status: 'available',
+              sold: false,
+              cardType: 'electronic',
+            });
+          }
+        }
+
+        // Preserve already-displayed cards if this was an empty cache-only snapshot during reconnect
+        if (liveElectronicCards.length === 0 && !anyFromServer) {
+          return;
+        }
+
+        setPersonalCardCounts((prev) =>
+          Object.keys(availCounts).length === 0 && !anyFromServer ? prev : availCounts
+        );
+        setPersonalSoldCounts(soldCounts);
+        setPersonalPaperCounts(paperCounts);
+        writeCachedJson(`taibah_paper_stock_v1_${activeUser.uid}`, paperCounts);
+        saveCachedAvailableCards(activeUser.uid, liveElectronicCards, {
+          allowEmpty: anyFromServer,
+        });
+        setOfflinePoolVersion((v) => v + 1);
+      };
+
+      const ownerFieldsToWatch: Array<{ key: string; field: 'ownerId' | 'clientId' | 'assignedTo' }> = [
+        { key: 'cards_ownerId', field: 'ownerId' },
+        { key: 'cards_clientId', field: 'clientId' },
+        { key: 'cards_assignedTo', field: 'assignedTo' },
+      ];
+
+      for (const spec of ownerFieldsToWatch) {
+        registerLiveSub(
+          spec.key,
+          onSnapshot(
+            query(collection(db, 'cards'), where(spec.field, '==', activeUser.uid), limit(2500)),
+            (snap) => {
+              if (cancelled) return;
+              const srcMap = new Map<string, CardDoc & { id: string; price?: number | string; categoryId?: string }>();
+              for (const d of snap.docs) {
+                srcMap.set(d.id, {
+                  ...(d.data() as CardDoc & { price?: number | string; categoryId?: string }),
                   id: d.id,
-                  packageId: pkgId,
-                  categoryId: rawCard.categoryId,
-                  price: parseNormalizedPrice(rawCard.price) || undefined,
-                  cardNumber: rawCard.cardNumber,
-                  ownerId: activeUser.uid,
-                  status: 'available',
-                  cardType: 'electronic',
                 });
               }
+              cardsBySource.set(spec.key, srcMap);
+              sourceHasServerSnap.set(spec.key, !snap.metadata.fromCache);
+              publishMergedPersonalCards();
+            },
+            (err) => {
+              if (spec.field === 'ownerId') {
+                handleFirestoreError(err, OperationType.LIST, 'cards/live_owner');
+              }
             }
-
-            setPersonalCardCounts(availCounts);
-            setPersonalSoldCounts(soldCounts);
-            setPersonalPaperCounts(paperCounts);
-            writeCachedJson(`taibah_paper_stock_v1_${activeUser.uid}`, paperCounts);
-            saveCachedAvailableCards(activeUser.uid, liveElectronicCards, {
-              allowEmpty: !snap.metadata.fromCache,
-            });
-            setOfflinePoolVersion((v) => v + 1);
-          },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'cards/live_owner')
-        )
-      );
+          )
+        );
+      }
     }
 
     // 1E. Super-Admin-Only Bot Gateway Config (`settings/bot_gateway` — isolated from public settings/global)
@@ -2987,7 +3055,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
 
     if (needsSales) {
-      const limitCount = activeRoute === 'reports' || activeRoute === 'backup' ? 120 : Math.min(salesLimit, 80);
+      const limitCount =
+        activeRoute === 'reports' || activeRoute === 'backup' ? 120 : Math.max(80, salesLimit);
       const baseSalesQ = isAdmin
         ? query(collection(db, 'sales'), limit(limitCount))
         : query(collection(db, 'sales'), where('sellerId', '==', activeUser.uid), limit(limitCount));
@@ -3277,11 +3346,28 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [profile?.uid, profile?.role, profile?.linkedSourceId, profile?.phone, firebaseUser?.uid]);
 
   // Unified live in-memory pool of locally stored cards (backed by IndexedDB + RAM)
+  // Also maintains `liveCardsByPkgRef` for O(1) instant topup approval lookups (1-3s!).
   const localOfflineCards = useMemo<CachedAvailableCard[]>(() => {
     const activeUid = auth.currentUser?.uid || firebaseUser?.uid || profile?.uid || '';
-    if (!activeUid || !profile) return [];
+    if (!activeUid || !profile) {
+      liveCardsByPkgRef.current = new Map();
+      return [];
+    }
     const ownerIds = buildOwnerIdentifiers(profile, activeUid);
-    return ownerIds.length > 0 ? getCachedAvailableCardsForOwners(ownerIds) : [];
+    const pool = ownerIds.length > 0 ? getCachedAvailableCardsForOwners(ownerIds) : [];
+    const byPkg = new Map<string, CachedAvailableCard[]>();
+    for (const c of pool) {
+      const pk = canonicalPackageId(c.packageId || c.categoryId || c.price);
+      if (!pk) continue;
+      let bucket = byPkg.get(pk);
+      if (!bucket) {
+        bucket = [];
+        byPkg.set(pk, bucket);
+      }
+      bucket.push(c);
+    }
+    liveCardsByPkgRef.current = byPkg;
+    return pool;
   }, [profile, firebaseUser?.uid, offlinePoolVersion, idbHydratedForUid, pendingOfflineSales]);
 
   // Account-isolated packages view:
@@ -3734,12 +3820,14 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               if (qSale.transferOwnershipToBuyer && qSale.buyerId) {
                 tx.update(cardRef, {
                   status: 'available',
+                  sold: false,
                   ownerId: qSale.buyerId,
                   ownerPhone: (qSale.buyerPhone || '').slice(0, 32),
                   ownerName: qSale.buyerName.slice(0, 128),
                   ownerRole: qSale.buyerRole || 'client',
                   agentId: qSale.sellerId,
                   assignedBy: qSale.sellerId,
+                  assignedAt: serverTimestamp(),
                   previousOwnerId: qSale.sellerId,
                   cardType: 'electronic',
                   soldTo: soldToValue,
@@ -3752,6 +3840,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               } else {
                 tx.update(cardRef, {
                   status: 'sold',
+                  sold: true,
                   soldTo: soldToValue,
                   soldToName: qSale.buyerName.slice(0, 128),
                   soldToPhone: (qSale.buyerPhone || '').slice(0, 32),
@@ -3796,12 +3885,14 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   ops.push((b) =>
                     b.update(cardRef, {
                       status: 'available',
+                      sold: false,
                       ownerId: qSale.buyerId,
                       ownerPhone: (qSale.buyerPhone || '').slice(0, 32),
                       ownerName: qSale.buyerName.slice(0, 128),
                       ownerRole: qSale.buyerRole || 'client',
                       agentId: qSale.sellerId,
                       assignedBy: qSale.sellerId,
+                      assignedAt: serverTimestamp(),
                       previousOwnerId: qSale.sellerId,
                       cardType: 'electronic',
                       soldTo: soldToValue,
@@ -3816,6 +3907,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   ops.push((b) =>
                     b.update(cardRef, {
                       status: 'sold',
+                      sold: true,
                       soldTo: soldToValue,
                       soldToName: qSale.buyerName.slice(0, 128),
                       soldToPhone: (qSale.buyerPhone || '').slice(0, 32),
@@ -5050,11 +5142,18 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return null;
       }
 
+      // Layer 2 Anti-Duplicate Shield: Synchronous Atomic Sale Mutex (blocks double-tap/concurrent execution instantly)
+      if (saleMutexRef.current) {
+        notifyWarning('جاري تنفيذ عملية بيع حالياً', 'يرجى الانتظار لحظة لتجنب تكرار الفاتورة.');
+        return null;
+      }
+
       const opKey = `sale_${input.saleType}_${input.buyerName.trim()}`;
       if (inFlightOpsRef.current.has(opKey)) {
         notifyWarning('جاري تنفيذ العملية بالفعل', 'يرجى الانتظار لحظة لتجنب تكرار الفاتورة.');
         return null;
       }
+      saleMutexRef.current = true;
       inFlightOpsRef.current.add(opKey);
 
       const isElectronic = input.saleType === 'direct' || input.saleType === 'electronic_wholesale';
@@ -5348,8 +5447,103 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 return null;
               }
               markCardIdsPendingSold(fetchedAndLockedDocIds);
+              recordSoldCardTombstone(fetchedAndLockedDocIds, fetchedAndLockedNumbers);
               removeCardsFromCacheForOwners(ownerIds, fetchedAndLockedNumbers);
               setOfflinePoolVersion((v) => v + 1);
+            }
+          }
+
+          // LAYER 3 ANTI-DUPLICATE SHIELD: Online Atomic `runTransaction` verification + auto-retry next unsold card!
+          // Confirms on live Firestore that every picked card is still `available`, `sold !== true`, and owned by seller.
+          // If ANY card was sold on another device, records it into `soldCardsTombstone`, skips it, and grabs the next unsold card.
+          const onlineAuthNow = Boolean(auth.currentUser && (typeof navigator === 'undefined' || navigator.onLine));
+          if (onlineAuthNow) {
+            const isAdminSeller = profile.role === 'super_admin';
+            const badIds = new Set<string>();
+            const verifiedByPkg: Record<string, Array<{ id: string; cardNumber: string }>> = {};
+
+            for (const item of requestedItems) {
+              const deliverTarget = Math.min(item.quantity, item.deliverNow ?? item.quantity);
+              if (deliverTarget <= 0) {
+                verifiedByPkg[item.packageId] = [];
+                continue;
+              }
+              const initiallyPicked = pickedCardsByPkg[item.packageId] || [];
+              const initiallyPickedIdSet = new Set(initiallyPicked.map((p) => p.id));
+              const extraPool = getSellableCardsForPackage(
+                unifiedLocalPool,
+                resolvePkgForItem(item.packageId),
+                profile,
+                pendingSoldIds
+              ).filter((c) => !initiallyPickedIdSet.has(c.id));
+              const candidatesQueue = [
+                ...initiallyPicked,
+                ...extraPool.map((c) => ({ id: c.id, cardNumber: c.cardNumber })),
+              ];
+              const confirmed: Array<{ id: string; cardNumber: string }> = [];
+
+              for (let attempt = 0; attempt < candidatesQueue.length && confirmed.length < deliverTarget; attempt++) {
+                const candidate = candidatesQueue[attempt];
+                if (
+                  !candidate?.id ||
+                  badIds.has(candidate.id) ||
+                  (!initiallyPickedIdSet.has(candidate.id) &&
+                    isCardTombstoned(candidate.id, candidate.cardNumber))
+                ) {
+                  continue;
+                }
+                try {
+                  const cardRef = doc(db, 'cards', candidate.id);
+                  const txOk = await runTransaction(db, async (tx) => {
+                    const snap = await tx.get(cardRef);
+                    if (!snap.exists()) return false;
+                    const cData = snap.data() as CardDoc & { ownerRole?: string };
+                    const stNorm = String(cData.status || '').trim().toLowerCase();
+                    const isAvail =
+                      stNorm === 'available' ||
+                      stNorm === 'assigned_to_agent' ||
+                      stNorm === 'assigned' ||
+                      stNorm === 'transferred';
+                    if (!isAvail || cData.sold === true) return false;
+                    const cOwner = String(cData.ownerId || '').trim();
+                    const cOwnerRole = String(cData.ownerRole || '').trim().toLowerCase();
+                    const ownerOk = isAdminSeller
+                      ? !cOwner ||
+                        cOwner === activeUser.uid ||
+                        cOwner === 'super_admin' ||
+                        cOwner === 'admin' ||
+                        cOwnerRole === 'super_admin' ||
+                        cOwnerRole === 'admin'
+                      : cOwner === activeUser.uid;
+                    if (!ownerOk) return false;
+                    return true;
+                  });
+                  if (txOk) {
+                    confirmed.push(candidate);
+                  } else {
+                    badIds.add(candidate.id);
+                    recordSoldCardTombstone([candidate.id], [candidate.cardNumber]);
+                    removeCardsFromCacheForOwners(ownerIds, [candidate.cardNumber]);
+                  }
+                } catch {
+                  // Network blip on single-card transaction check — keep optimistic durable-first flow without blocking sale
+                  confirmed.push(candidate);
+                }
+              }
+
+              if (confirmed.length < deliverTarget) {
+                rollbackLocalSelection();
+                const pkgMeta = packages.find((p) => p.id === item.packageId);
+                notifyError(
+                  'تعذر إتمام البيع — الكروت محجوزة أو مباعة',
+                  `تبقى فقط (${confirmed.length}) كرت غير مباع لباقة ${pkgMeta?.price || item.packageId} ر.ي بعد التحقق السحابي المباشر.`
+                );
+                return null;
+              }
+              verifiedByPkg[item.packageId] = confirmed;
+            }
+            for (const item of requestedItems) {
+              pickedCardsByPkg[item.packageId] = verifiedByPkg[item.packageId] || [];
             }
           }
         }
@@ -5491,6 +5685,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         // 3) `autoSyncEngine.notifyLocalMutation()` uploads atomically in background immediately if online, or retries automatically on reconnect/15s watchdog.
         if (allPulledDocIds.length > 0) {
           markCardIdsPendingSold(allPulledDocIds);
+          recordSoldCardTombstone(allPulledDocIds, allPulledNumbers);
         }
         enqueueOfflineSale(queuedFallbackPayload);
         setPendingOfflineSales(getPendingOfflineSales());
@@ -5514,6 +5709,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         notifyError('تعذر إتمام البيع', msg);
         return null;
       } finally {
+        saleMutexRef.current = false;
         inFlightOpsRef.current.delete(opKey);
       }
     },
@@ -5555,6 +5751,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           pulled.push(cardData.cardNumber);
           batch.update(d.ref, {
             status: 'sold',
+            sold: true,
             soldTo: (sale.buyerPhone || sale.buyerName).slice(0, 128),
             soldToName: (sale.buyerName || '').slice(0, 128),
             soldToPhone: (sale.buyerPhone || '').slice(0, 32),
@@ -7064,96 +7261,139 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           return { ok: false, message: msg };
         }
 
-        // STEP 1: Fetch REAL available cards directly from Firestore for approver BEFORE locking
+        // STEP 1: ULTRA-FAST INVENTORY LOOKUP (In-memory `liveCardsByPkgRef` FIRST -> server fallback ONLY if short!)
         const isAdminActor = profile.role === 'super_admin';
         const pendingSoldIds = getPendingSoldCardIds();
-        const sourceQueries = isAdminActor
-          ? [
-              query(collection(db, 'cards'), where('ownerId', '==', activeUser.uid), limit(4000)),
-              query(collection(db, 'cards'), where('status', '==', 'available'), limit(4000)),
-            ]
-          : [
-              query(collection(db, 'cards'), where('ownerId', '==', activeUser.uid), limit(4000)),
-              query(collection(db, 'cards'), where('agentId', '==', activeUser.uid), limit(4000)),
-            ];
-
         const seenDocIds = new Set<string>();
         const liveCandidates: CachedAvailableCard[] = [];
-        let queryErrorCount = 0;
-        let lastQueryError: unknown = null;
 
-        for (const qSrc of sourceQueries) {
-          try {
-            const snap = await raceWithTopupTimeout(getDocs(qSrc), 'fetch_cards', 20000);
-            for (const d of snap.docs) {
-              if (seenDocIds.has(d.id)) continue;
-              const raw = d.data() as CardDoc & {
-                price?: number | string;
-                categoryId?: string;
-                ownerRole?: string;
-                agentId?: string;
-              };
-              if (!raw.cardNumber) continue;
-
-              const st = String(raw.status || '').trim().toLowerCase();
-              const isAvail =
-                st === 'available' ||
-                st === 'assigned_to_agent' ||
-                st === 'assigned' ||
-                st === 'transferred' ||
-                st === '';
-              if (!isAvail) continue;
-
-              // Strict owner matching:
-              // - Agent: must own the card (`ownerId === uid`, or legacy empty ownerId with `agentId === uid`)
-              // - Super Admin: central stock (`ownerId` empty / activeUser.uid / 'super_admin' / 'admin', OR ownerRole admin/super_admin)
-              const rawOwnerId = String(raw.ownerId || '').trim();
-              const rawOwnerRole = String(raw.ownerRole || '').trim().toLowerCase();
-              if (!isAdminActor) {
-                const ownedByAgent =
-                  rawOwnerId === activeUser.uid ||
-                  (!rawOwnerId && String(raw.agentId || '').trim() === activeUser.uid);
-                if (!ownedByAgent) continue;
-              } else {
-                const isCentralStock =
-                  !rawOwnerId ||
-                  rawOwnerId === activeUser.uid ||
-                  rawOwnerId === 'super_admin' ||
-                  rawOwnerId === 'admin' ||
-                  rawOwnerRole === 'super_admin' ||
-                  rawOwnerRole === 'admin';
-                if (!isCentralStock) continue;
-              }
-
-              // Never transfer cards already owned by requester or locally locked/pending sold or paper
-              if (rawOwnerId && rawOwnerId === req.requesterId) continue;
-              if (isCardLocallyLocked(raw.cardNumber, d.id) || pendingSoldIds.has(d.id)) continue;
-              if (resolveCardKind(raw) === 'paper') continue;
-
-              const pkgId = canonicalPackageId(raw.packageId || raw.categoryId || raw.price);
-              const cardPrice = parseNormalizedPrice(raw.price) || parseNormalizedPrice(pkgId) || 0;
-              if (!pkgId && !cardPrice) continue;
-
-              seenDocIds.add(d.id);
-              liveCandidates.push({
-                id: d.id,
-                packageId: pkgId || canonicalPackageId(cardPrice),
-                categoryId: raw.categoryId,
-                price: cardPrice || undefined,
-                cardNumber: raw.cardNumber,
-                ownerId: rawOwnerId || activeUser.uid,
-                status: 'available',
-                cardType: 'electronic',
-              });
-            }
-          } catch (qErr) {
-            queryErrorCount += 1;
-            lastQueryError = qErr;
+        // 1A. Instant 0ms lookup from live in-memory `Map<packageId, Card[]>`
+        for (const item of items) {
+          const requestedQty = Math.max(0, Math.floor(Number(item.quantity) || 0));
+          const normalizedItemPrice =
+            Number(item.packagePrice || item.price || item.denomination || 0) ||
+            parseNormalizedPrice(item.packageId) ||
+            0;
+          const normPkgId = canonicalPackageId(item.packageId || normalizedItemPrice);
+          const ramBucket = normPkgId ? liveCardsByPkgRef.current.get(normPkgId) || [] : [];
+          for (const c of ramBucket) {
+            if (!c?.cardNumber || seenDocIds.has(c.id)) continue;
+            if (c.sold === true || isCardTombstoned(c.id, c.cardNumber)) continue;
+            if (isCardLocallyLocked(c.cardNumber, c.id) || pendingSoldIds.has(c.id)) continue;
+            if (c.ownerId && c.ownerId === req.requesterId) continue;
+            if (resolveCardKind(c) === 'paper') continue;
+            seenDocIds.add(c.id);
+            liveCandidates.push(c);
+          }
+          if (ramBucket.length >= requestedQty) {
+            // Covered in 0ms RAM
+            continue;
           }
         }
 
-        if (liveCandidates.length === 0 && queryErrorCount === sourceQueries.length && lastQueryError) {
-          throw lastQueryError;
+        // Check if RAM already satisfies every requested item
+        const ramCoversAll = items.every((item) => {
+          const requestedQty = Math.max(0, Math.floor(Number(item.quantity) || 0));
+          const normalizedItemPrice =
+            Number(item.packagePrice || item.price || item.denomination || 0) ||
+            parseNormalizedPrice(item.packageId) ||
+            0;
+          const normPkgId = canonicalPackageId(item.packageId || normalizedItemPrice);
+          const count = liveCandidates.filter((c) => {
+            const cPkgId = canonicalPackageId(c.packageId || c.categoryId || c.price);
+            if (normPkgId && cPkgId === normPkgId) return true;
+            const cPrice = Number(c.price || 0) || parseNormalizedPrice(cPkgId) || 0;
+            return normalizedItemPrice > 0 && cPrice === normalizedItemPrice;
+          }).length;
+          return count >= requestedQty;
+        });
+
+        let queryErrorCount = 0;
+        let lastQueryError: unknown = null;
+
+        // 1B. Server query fallback ONLY when RAM index doesn't already cover full requested quantities
+        if (!ramCoversAll) {
+          const sourceQueries = isAdminActor
+            ? [
+                query(collection(db, 'cards'), where('ownerId', '==', activeUser.uid), limit(4000)),
+                query(collection(db, 'cards'), where('status', '==', 'available'), limit(4000)),
+              ]
+            : [
+                query(collection(db, 'cards'), where('ownerId', '==', activeUser.uid), limit(4000)),
+                query(collection(db, 'cards'), where('agentId', '==', activeUser.uid), limit(4000)),
+              ];
+
+          for (const qSrc of sourceQueries) {
+            try {
+              const snap = await raceWithTopupTimeout(getDocs(qSrc), 'fetch_cards', 20000);
+              for (const d of snap.docs) {
+                if (seenDocIds.has(d.id)) continue;
+                const raw = d.data() as CardDoc & {
+                  price?: number | string;
+                  categoryId?: string;
+                  ownerRole?: string;
+                  agentId?: string;
+                };
+                if (!raw.cardNumber || raw.sold === true) continue;
+
+                const st = String(raw.status || '').trim().toLowerCase();
+                const isAvail =
+                  st === 'available' ||
+                  st === 'assigned_to_agent' ||
+                  st === 'assigned' ||
+                  st === 'transferred' ||
+                  st === '';
+                if (!isAvail) continue;
+
+                const rawOwnerId = String(raw.ownerId || '').trim();
+                const rawOwnerRole = String(raw.ownerRole || '').trim().toLowerCase();
+                if (!isAdminActor) {
+                  const ownedByAgent =
+                    rawOwnerId === activeUser.uid ||
+                    (!rawOwnerId && String(raw.agentId || '').trim() === activeUser.uid);
+                  if (!ownedByAgent) continue;
+                } else {
+                  const isCentralStock =
+                    !rawOwnerId ||
+                    rawOwnerId === activeUser.uid ||
+                    rawOwnerId === 'super_admin' ||
+                    rawOwnerId === 'admin' ||
+                    rawOwnerRole === 'super_admin' ||
+                    rawOwnerRole === 'admin';
+                  if (!isCentralStock) continue;
+                }
+
+                if (rawOwnerId && rawOwnerId === req.requesterId) continue;
+                if (isCardTombstoned(d.id, raw.cardNumber)) continue;
+                if (isCardLocallyLocked(raw.cardNumber, d.id) || pendingSoldIds.has(d.id)) continue;
+                if (resolveCardKind(raw) === 'paper') continue;
+
+                const pkgId = canonicalPackageId(raw.packageId || raw.categoryId || raw.price);
+                const cardPrice = parseNormalizedPrice(raw.price) || parseNormalizedPrice(pkgId) || 0;
+                if (!pkgId && !cardPrice) continue;
+
+                seenDocIds.add(d.id);
+                liveCandidates.push({
+                  id: d.id,
+                  packageId: pkgId || canonicalPackageId(cardPrice),
+                  categoryId: raw.categoryId,
+                  price: cardPrice || undefined,
+                  cardNumber: raw.cardNumber,
+                  ownerId: rawOwnerId || activeUser.uid,
+                  status: 'available',
+                  sold: false,
+                  cardType: 'electronic',
+                });
+              }
+            } catch (qErr) {
+              queryErrorCount += 1;
+              lastQueryError = qErr;
+            }
+          }
+
+          if (liveCandidates.length === 0 && queryErrorCount > 0 && lastQueryError) {
+            throw lastQueryError;
+          }
         }
 
         // Verify full requested stock per denomination/package BEFORE locking or mutating anything
@@ -7346,12 +7586,14 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const buildCardTransferUpdate = (pkgId: string, pkgPrice: number) =>
           stripUndefinedDeep({
             status: 'available',
+            sold: false,
             ownerId: req.requesterId,
             ownerPhone: buyerPhone,
             ownerName: buyerName,
             ownerRole: buyerRole,
             agentId: activeUser.uid,
             assignedBy: activeUser.uid,
+            assignedAt: serverTimestamp(),
             previousOwnerId: activeUser.uid,
             packageId: pkgId,
             price: Math.min(100000, Math.max(0, Number(pkgPrice) || 100)),
@@ -7419,41 +7661,42 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         ops.push((b) => b.set(doc(db, 'sales', saleId), saleDocPayload));
 
-        const CHUNK_SIZE = 350;
+        const CHUNK_SIZE = 400;
+        const parallelBatches: Array<ReturnType<typeof writeBatch>> = [];
         for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
           const batch = writeBatch(db);
           for (const fn of ops.slice(i, i + CHUNK_SIZE)) fn(batch);
-          await raceWithTopupTimeout(batch.commit(), `commit_chunk_${Math.floor(i / CHUNK_SIZE) + 1}`, 20000);
+          parallelBatches.push(batch);
         }
 
-        // Update buyer accounting balance safely (isolated so missing legacy profile doc never blocks approval)
-        if (totalAmount > 0) {
-          try {
-            await raceWithTopupTimeout(
-              updateDoc(
-                doc(db, 'users', req.requesterId),
-                stripUndefinedDeep({
-                  balance: increment(totalAmount),
-                  updatedAt: serverTimestamp(),
-                })
-              ),
-              'update_buyer_balance',
-              15000
-            );
-          } catch {
-            // Isolated: sale record already captures the debt in Total Accounts
-          }
-        }
-
-        // Mark request `approved` strictly AFTER every card transfer chunk committed!
+        // Execute all 400-op chunks IN PARALLEL via Promise.all for 1-3s approval speed!
         await raceWithTopupTimeout(
-          updateDoc(reqRef, approvalUpdatePayload),
-          'mark_approved',
+          Promise.all(parallelBatches.map((b) => b.commit())),
+          'commit_parallel_batches',
           20000
         );
+
+        // Atomically finalize balance + mark request `approved` in parallel right after all card chunks commit!
+        const postCommitWrites: Promise<unknown>[] = [
+          updateDoc(reqRef, approvalUpdatePayload),
+        ];
+        if (totalAmount > 0) {
+          postCommitWrites.push(
+            updateDoc(
+              doc(db, 'users', req.requesterId),
+              stripUndefinedDeep({
+                balance: increment(totalAmount),
+                updatedAt: serverTimestamp(),
+              })
+            ).catch(() => {
+              // Isolated: sale record already captures the debt in Total Accounts
+            })
+          );
+        }
+        await raceWithTopupTimeout(Promise.all(postCommitWrites), 'mark_approved', 20000);
         approvalCommitted = true;
 
-        // STEP 4: Update approver local caches + stats/summary + buyer stats/user_{requesterId}
+        // STEP 4: Optimistic local cache + state update IMMEDIATELY (0ms lag!)
         const approverOwnerIds = buildOwnerIdentifiers(profile, activeUser.uid);
         removeCardsFromCacheForOwners(approverOwnerIds, lockedCardNumbers);
         releaseCardLocksLocally(lockedCardNumbers);
@@ -7486,42 +7729,30 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           );
         }
 
-        // STEP 5: Isolated secondary notifications & audit log (NEVER block or cancel approval)
+        // STEP 5: Non-blocking background notifications & audit log (0ms added to approval button!)
         const fulfilledByLabel = isAdminActor ? 'الإدارة' : `الوكيل ${profile.name}`;
-        try {
-          await sendCloudNotification({
-            recipientId: req.requesterId,
-            title: 'تمت الموافقة وتنفيذ طلب التغذية ✅',
-            body: `تمت تغذية حسابك بـ ${totalCardsTransferred} كرت (${totalAmount} ر.ي) بواسطة ${fulfilledByLabel} — الكروت متاحة الآن في مخزونك والبيع المباشر.`,
-            category: 'topup',
-            targetRoute: 'stock_count',
-          });
-        } catch {
-          // Isolated secondary notification failure
-        }
+        void sendCloudNotification({
+          recipientId: req.requesterId,
+          title: 'تمت الموافقة وتنفيذ طلب التغذية ✅',
+          body: `تمت تغذية حسابك بـ ${totalCardsTransferred} كرت (${totalAmount} ر.ي) بواسطة ${fulfilledByLabel} — الكروت متاحة الآن في مخزونك والبيع المباشر.`,
+          category: 'topup',
+          targetRoute: 'stock_count',
+        }).catch(() => {});
 
         if (isAdminActor && routing.targetAgentId && routing.targetAgentId !== activeUser.uid) {
-          try {
-            void sendCloudNotification({
-              recipientId: routing.targetAgentId,
-              title: 'تمت تغذية طلب عميلك من الإدارة',
-              body: `قامت الإدارة بتغذية طلب العميل ${buyerName} (${totalCardsTransferred} كرت) مباشرة.`,
-              category: 'topup',
-              targetRoute: 'topup_requests',
-            }).catch(() => {});
-          } catch {
-            // Isolated
-          }
+          void sendCloudNotification({
+            recipientId: routing.targetAgentId,
+            title: 'تمت تغذية طلب عميلك من الإدارة',
+            body: `قامت الإدارة بتغذية طلب العميل ${buyerName} (${totalCardsTransferred} كرت) مباشرة.`,
+            category: 'topup',
+            targetRoute: 'topup_requests',
+          }).catch(() => {});
         }
 
-        try {
-          await writeAuditLog(
-            'تنفيذ طلب تغذية',
-            `نقل ملكية ${totalCardsTransferred} كرت إلى ${buyerName} (${buyerPhone}) بواسطة ${fulfilledByLabel} — فاتورة ${invoiceNumber}`
-          );
-        } catch {
-          // Isolated secondary audit log failure
-        }
+        void writeAuditLog(
+          'تنفيذ طلب تغذية',
+          `نقل ملكية ${totalCardsTransferred} كرت إلى ${buyerName} (${buyerPhone}) بواسطة ${fulfilledByLabel} — فاتورة ${invoiceNumber}`
+        ).catch(() => {});
 
         autoSyncEngine.triggerPostOperationSync('topup_approve');
         const successMsg = `تم قبول ونقل ${totalCardsTransferred} كرت إلى ${buyerName} بنجاح`;

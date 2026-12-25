@@ -36,11 +36,13 @@ import com.getcapacitor.annotation.PermissionCallback;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
@@ -963,6 +965,349 @@ public class TaibahUpdateNotifierPlugin extends Plugin {
                 downloadInProgress.set(false);
             }
         });
+    }
+
+    /**
+     * Smart Differential OTA Downloader:
+     * Clones the currently active OTA bundle, downloads ONLY the changed files listed in `files`,
+     * verifies each file's SHA-256 digest, removes stale deleted files, and switches `setServerBasePath` atomically.
+     * If no active base bundle exists or any file fails across all mirrors, resolves `{ applied: false, fallbackRequired: true }`
+     * so JS seamlessly falls back to full `update.zip`.
+     */
+    @PluginMethod
+    public void downloadAndApplyDeltaOta(PluginCall call) {
+        final Context ctx = getContext();
+        if (ctx == null) {
+            JSObject out = new JSObject();
+            out.put("applied", false);
+            out.put("fallbackRequired", true);
+            call.resolve(out);
+            return;
+        }
+
+        SharedPreferences otaPrefsCheck = ctx.getSharedPreferences(OTA_PREFS_NAME, Context.MODE_PRIVATE);
+        String activeBasePath = otaPrefsCheck.getString(KEY_PREFS_ACTIVE_BUNDLE_PATH, "");
+        if (activeBasePath == null || activeBasePath.trim().isEmpty()) {
+            SharedPreferences workerPrefs = ctx.getSharedPreferences(UpdateCheckWorker.PREFS_NAME, Context.MODE_PRIVATE);
+            activeBasePath = workerPrefs.getString(KEY_ACTIVE_OTA_PATH, "");
+        }
+        final File currentBundleDir = (activeBasePath != null && !activeBasePath.trim().isEmpty())
+                ? new File(activeBasePath)
+                : null;
+        if (currentBundleDir == null || !currentBundleDir.isDirectory() || !new File(currentBundleDir, "index.html").isFile()) {
+            JSObject out = new JSObject();
+            out.put("applied", false);
+            out.put("fallbackRequired", true);
+            call.resolve(out);
+            return;
+        }
+
+        final List<String> baseUrls = new ArrayList<>();
+        JSArray baseUrlsArr = call.getArray("baseUrls");
+        if (baseUrlsArr != null) {
+            for (int i = 0; i < baseUrlsArr.length(); i++) {
+                try {
+                    String u = baseUrlsArr.getString(i);
+                    if (u != null) {
+                        u = u.trim();
+                        if (u.startsWith("http://") || u.startsWith("https://")) {
+                            while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+                            baseUrls.add(u);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                    // skip invalid mirror entry
+                }
+            }
+        }
+        final JSArray filesArr = call.getArray("files");
+        if (baseUrls.isEmpty() || filesArr == null || filesArr.length() == 0) {
+            JSObject out = new JSObject();
+            out.put("applied", false);
+            out.put("fallbackRequired", true);
+            call.resolve(out);
+            return;
+        }
+
+        if (!downloadInProgress.compareAndSet(false, true)) {
+            JSObject out = new JSObject();
+            out.put("applied", false);
+            out.put("error", "يوجد تحميل تحديث جارٍ حالياً بالفعل.");
+            call.resolve(out);
+            return;
+        }
+
+        cancelRequested.set(false);
+        final String targetVersion = call.getString("version", "").trim();
+        final int targetBuild = call.getInt("buildNumber", 0);
+        final long totalExpectedBytes = Math.max(1L, call.getLong("totalBytes", 1L));
+        final JSArray deletedArr = call.getArray("deletedPaths");
+
+        downloadExecutor.execute(() -> {
+            File bundlesRoot = new File(ctx.getFilesDir(), "taibah_ota");
+            if (!bundlesRoot.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                bundlesRoot.mkdirs();
+            }
+            String dirName = "b_" + (targetBuild > 0 ? targetBuild : System.currentTimeMillis());
+            File stageDir = new File(bundlesRoot, dirName + "_delta_tmp");
+            File finalDir = new File(bundlesRoot, dirName);
+
+            try {
+                if (stageDir.exists()) deleteRecursive(stageDir);
+                copyDirectoryRecursive(currentBundleDir, stageDir);
+
+                // Remove obsolete files from previous release
+                if (deletedArr != null) {
+                    String canonicalStage = stageDir.getCanonicalPath() + File.separator;
+                    for (int i = 0; i < deletedArr.length(); i++) {
+                        try {
+                            String rel = deletedArr.getString(i);
+                            if (rel == null || rel.contains("..")) continue;
+                            File victim = new File(stageDir, rel);
+                            if (victim.getCanonicalPath().startsWith(canonicalStage) && victim.isFile()) {
+                                deleteQuietly(victim);
+                            }
+                        } catch (Throwable ignored) {
+                            // Non-fatal delete skip
+                        }
+                    }
+                }
+
+                long downloadedTotal = 0L;
+                int mirrorCount = baseUrls.size();
+                String canonicalStage = stageDir.getCanonicalPath() + File.separator;
+
+                for (int i = 0; i < filesArr.length(); i++) {
+                    if (cancelRequested.get()) {
+                        throw new CancelledException();
+                    }
+                    org.json.JSONObject entry = filesArr.getJSONObject(i);
+                    String relPath = entry.optString("path", "").trim();
+                    String expectedSha = entry.optString("sha256", "").trim().toLowerCase(Locale.US);
+                    if (relPath.isEmpty() || relPath.contains("..") || relPath.startsWith("/")) {
+                        throw new IOException("مسار ملف غير آمن في التحديث التفاضلي.");
+                    }
+
+                    File outFile = new File(stageDir, relPath);
+                    if (!outFile.getCanonicalPath().startsWith(canonicalStage)) {
+                        throw new IOException("مسار ملف خارج نطاق الحزمة.");
+                    }
+                    File parent = outFile.getParentFile();
+                    if (parent != null && !parent.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        parent.mkdirs();
+                    }
+
+                    boolean fileOk = false;
+                    for (int mIdx = 0; mIdx < mirrorCount; mIdx++) {
+                        if (cancelRequested.get()) throw new CancelledException();
+                        String fileUrl = baseUrls.get(mIdx) + "/" + relPath + "?v=" + targetBuild;
+                        String label = detectMirrorLabel(fileUrl, mIdx + 1);
+                        try {
+                            long got = downloadSingleFileWithVerify(fileUrl, outFile, expectedSha);
+                            downloadedTotal += got;
+                            int pct = Math.min(96, Math.max(1, (int) Math.round((downloadedTotal * 94.0) / totalExpectedBytes)));
+                            emitProgress(downloadedTotal, Math.max(downloadedTotal, totalExpectedBytes), pct, 0.0, mIdx + 1, mirrorCount, label, "downloading");
+                            fileOk = true;
+                            break;
+                        } catch (Throwable ignored) {
+                            // Try next mirror
+                        }
+                    }
+
+                    if (!fileOk) {
+                        throw new IOException("تعذر تنزيل الملف المحدث: " + relPath);
+                    }
+                }
+
+                if (!new File(stageDir, "index.html").isFile()) {
+                    throw new IOException("ملف index.html مفقود بعد التحديث التفاضلي.");
+                }
+
+                emitProgress(totalExpectedBytes, totalExpectedBytes, 98, 0.0, 1, mirrorCount, "jsDelivr CDN السريع", "applying");
+
+                if (finalDir.exists()) deleteRecursive(finalDir);
+                if (!stageDir.renameTo(finalDir)) {
+                    copyDirectoryRecursive(stageDir, finalDir);
+                    deleteRecursive(stageDir);
+                }
+
+                int currentApkVersionCode = resolveApkVersionCode();
+                SharedPreferences otaPrefs = ctx.getSharedPreferences(OTA_PREFS_NAME, Context.MODE_PRIVATE);
+                otaPrefs.edit()
+                        .putString(KEY_PREFS_ACTIVE_BUNDLE_PATH, finalDir.getAbsolutePath())
+                        .putInt(KEY_PREFS_ACTIVE_VERSION_CODE, currentApkVersionCode)
+                        .apply();
+
+                SharedPreferences prefs = ctx.getSharedPreferences(UpdateCheckWorker.PREFS_NAME, Context.MODE_PRIVATE);
+                SharedPreferences.Editor editor = prefs.edit();
+                editor.putString(KEY_ACTIVE_OTA_PATH, finalDir.getAbsolutePath());
+                editor.putInt(KEY_ACTIVE_OTA_BUILD, targetBuild);
+                editor.putString(KEY_ACTIVE_OTA_VERSION, targetVersion);
+                editor.putInt(KEY_ACTIVE_OTA_NATIVE_BUILD, UpdateCheckWorker.resolveBuildConfigBuildNumber());
+                if (targetBuild > 0) {
+                    editor.putInt(UpdateCheckWorker.KEY_CURRENT_BUILD, targetBuild);
+                    editor.putInt(UpdateCheckWorker.KEY_LAST_NOTIFIED_BUILD, targetBuild);
+                }
+                editor.putBoolean(UpdateCheckWorker.KEY_PENDING_OPEN_DIALOG, false);
+                editor.apply();
+
+                SharedPreferences capPrefs = ctx.getSharedPreferences(CAP_WEBVIEW_PREFS, Context.MODE_PRIVATE);
+                capPrefs.edit().putString(CAP_SERVER_BASE_PATH_KEY, finalDir.getAbsolutePath()).apply();
+
+                clearNotificationInternal(ctx);
+                pruneOldBundles(bundlesRoot, finalDir.getName());
+
+                emitProgress(100L, 100L, 100, 0.0, 1, mirrorCount, "jsDelivr CDN السريع", "applying");
+
+                JSObject out = new JSObject();
+                out.put("applied", true);
+                out.put("version", targetVersion);
+                out.put("buildNumber", targetBuild);
+                call.resolve(out);
+
+                final String finalBundlePath = finalDir.getAbsolutePath();
+                Activity activity = getActivity();
+                Bridge b = getBridge();
+                if (activity != null && b != null) {
+                    activity.runOnUiThread(() -> {
+                        try {
+                            b.setServerBasePath(finalBundlePath);
+                            if (b.getWebView() != null) {
+                                b.getWebView().post(() -> {
+                                    try {
+                                        b.getWebView().loadUrl(b.getAppUrl());
+                                        b.getWebView().clearHistory();
+                                    } catch (Throwable ignored) {
+                                        // Non-fatal
+                                    }
+                                });
+                            }
+                        } catch (Throwable ignored) {
+                            // Will apply on next launch
+                        }
+                    });
+                }
+            } catch (CancelledException ce) {
+                deleteRecursive(stageDir);
+                JSObject out = new JSObject();
+                out.put("applied", false);
+                out.put("cancelled", true);
+                call.resolve(out);
+            } catch (Throwable t) {
+                deleteRecursive(stageDir);
+                JSObject out = new JSObject();
+                out.put("applied", false);
+                out.put("fallbackRequired", true);
+                out.put("error", t.getMessage() != null ? t.getMessage() : "delta_failed");
+                call.resolve(out);
+            } finally {
+                disconnectActiveConnection();
+                downloadInProgress.set(false);
+            }
+        });
+    }
+
+    private long downloadSingleFileWithVerify(String urlStr, File destFile, String expectedSha256) throws IOException {
+        HttpURLConnection conn = null;
+        File tempFile = new File(destFile.getParentFile(), destFile.getName() + ".dtmp");
+        try {
+            URL url = new URL(urlStr);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(READ_TIMEOUT_MS);
+            conn.setRequestProperty("Accept-Encoding", "identity");
+            conn.setRequestProperty("User-Agent", "TaibahNet-Android-DeltaOTA/2.1");
+            activeConnection.set(conn);
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                throw new IOException("HTTP " + code);
+            }
+            long written = 0L;
+            byte[] buf = new byte[STREAM_BUFFER_BYTES];
+            try (InputStream in = new BufferedInputStream(conn.getInputStream(), STREAM_BUFFER_BYTES);
+                 BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(tempFile), STREAM_BUFFER_BYTES)) {
+                int r;
+                while ((r = in.read(buf)) != -1) {
+                    if (cancelRequested.get()) throw new IOException("cancelled");
+                    if (r > 0) {
+                        out.write(buf, 0, r);
+                        written += r;
+                    }
+                }
+                out.flush();
+            }
+            if (expectedSha256 != null && !expectedSha256.isEmpty()) {
+                String actual = computeSha256Hex(tempFile);
+                if (!expectedSha256.equalsIgnoreCase(actual)) {
+                    deleteQuietly(tempFile);
+                    throw new IOException("SHA-256 mismatch");
+                }
+            }
+            if (destFile.exists()) deleteQuietly(destFile);
+            if (!tempFile.renameTo(destFile)) {
+                throw new IOException("rename failed");
+            }
+            return written;
+        } finally {
+            deleteQuietly(tempFile);
+            if (conn != null) {
+                try { conn.disconnect(); } catch (Throwable ignored) {}
+                activeConnection.compareAndSet(conn, null);
+            }
+        }
+    }
+
+    private static String computeSha256Hex(File file) throws IOException {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[STREAM_BUFFER_BYTES];
+            try (InputStream in = new BufferedInputStream(new FileInputStream(file), STREAM_BUFFER_BYTES)) {
+                int r;
+                while ((r = in.read(buf)) != -1) {
+                    if (r > 0) md.update(buf, 0, r);
+                }
+            }
+            byte[] digest = md.digest();
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(String.format(Locale.US, "%02x", b & 0xff));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            throw new IOException("SHA-256 unavailable");
+        }
+    }
+
+    private static void copyDirectoryRecursive(File src, File dst) throws IOException {
+        if (src.isDirectory()) {
+            if (!dst.exists() && !dst.mkdirs()) {
+                throw new IOException("mkdirs failed: " + dst.getName());
+            }
+            File[] children = src.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    copyDirectoryRecursive(child, new File(dst, child.getName()));
+                }
+            }
+        } else if (src.isFile()) {
+            File parent = dst.getParentFile();
+            if (parent != null && !parent.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                parent.mkdirs();
+            }
+            byte[] buf = new byte[STREAM_BUFFER_BYTES];
+            try (InputStream in = new BufferedInputStream(new FileInputStream(src), STREAM_BUFFER_BYTES);
+                 BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(dst), STREAM_BUFFER_BYTES)) {
+                int r;
+                while ((r = in.read(buf)) != -1) {
+                    if (r > 0) out.write(buf, 0, r);
+                }
+                out.flush();
+            }
+        }
     }
 
     private void downloadMirrorStream(

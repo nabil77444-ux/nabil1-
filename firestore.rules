@@ -290,7 +290,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'packageId', 'cardNumber', 'status', 'ownerId', 'ownerPhone', 'ownerName', 'ownerRole',
           'agentId', 'assignedBy', 'clientId', 'assignedTo', 'cardType', 'price',
-          'soldTo', 'soldToName', 'soldToPhone',
+          'soldTo', 'soldToName', 'soldToPhone', 'sold', 'assignedAt',
           'saleType', 'saleId', 'batchId', 'recalledFrom', 'previousOwnerId', 'createdAt', 'updatedAt'
         ]) &&
         isValidString(data.packageId, 1, 64) &&
@@ -309,6 +309,8 @@ service cloud.firestore {
         (!('soldTo' in data) || isValidString(data.soldTo, 0, 128)) &&
         (!('soldToName' in data) || isValidString(data.soldToName, 0, 128)) &&
         (!('soldToPhone' in data) || isValidString(data.soldToPhone, 0, 32)) &&
+        (!('sold' in data) || data.sold is bool) &&
+        (!('assignedAt' in data) || data.assignedAt is timestamp) &&
         (!('saleType' in data) || data.saleType in ['direct', 'electronic_wholesale', 'paper_invoice', '']) &&
         (!('saleId' in data) || isValidString(data.saleId, 0, 128)) &&
         (!('batchId' in data) || isValidString(data.batchId, 0, 128)) &&
@@ -818,12 +820,16 @@ service cloud.firestore {
       allow get: if isValidId(cardId) && isSignedIn() && (
         isSuperAdmin() ||
         existing().ownerId == request.auth.uid ||
+        (('clientId' in existing()) && existing().clientId == request.auth.uid) ||
+        (('assignedTo' in existing()) && existing().assignedTo == request.auth.uid) ||
         (('agentId' in existing()) && existing().agentId == request.auth.uid) ||
         isParentAgentOfOwner(existing().ownerId)
       );
       allow list: if isSignedIn() && (
         isSuperAdmin() ||
         resource.data.ownerId == request.auth.uid ||
+        (('clientId' in resource.data) && resource.data.clientId == request.auth.uid) ||
+        (('assignedTo' in resource.data) && resource.data.assignedTo == request.auth.uid) ||
         (('previousOwnerId' in resource.data) && resource.data.previousOwnerId == request.auth.uid) ||
         (('agentId' in resource.data) && resource.data.agentId == request.auth.uid)
       );
@@ -845,7 +851,8 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'packageId', 'status', 'ownerId', 'ownerPhone', 'ownerName', 'ownerRole',
               'agentId', 'assignedBy', 'clientId', 'assignedTo', 'cardType', 'price',
-              'soldTo', 'soldToName', 'soldToPhone', 'saleType', 'saleId', 'previousOwnerId', 'updatedAt'
+              'soldTo', 'soldToName', 'soldToPhone', 'sold', 'assignedAt',
+              'saleType', 'saleId', 'previousOwnerId', 'updatedAt'
             ])
           ) ||
           (
@@ -859,7 +866,8 @@ service cloud.firestore {
             incoming().previousOwnerId == existing().ownerId &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'ownerId', 'ownerPhone', 'ownerName', 'ownerRole', 'agentId', 'assignedBy', 'clientId', 'assignedTo',
-              'status', 'soldTo', 'soldToName', 'soldToPhone', 'saleType', 'saleId', 'recalledFrom', 'previousOwnerId', 'updatedAt'
+              'status', 'soldTo', 'soldToName', 'soldToPhone', 'sold', 'assignedAt',
+              'saleType', 'saleId', 'recalledFrom', 'previousOwnerId', 'updatedAt'
             ])
           )
         );

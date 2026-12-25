@@ -11,6 +11,7 @@ export interface CachedAvailableCard {
   cardNumber: string;
   ownerId: string;
   status?: string;
+  sold?: boolean;
   cardType?: CardInventoryKind;
 }
 
@@ -186,7 +187,9 @@ export function getSellableCardsForPackage(
   for (const card of allCards) {
     if (!card || !card.cardNumber) continue;
 
-    // 1. Exclude pending-sold & locally locked cards
+    // 1. Exclude permanently tombstoned, pending-sold & locally locked cards (Layer 1 Anti-Duplicate)
+    if (card.sold === true) continue;
+    if (isCardTombstoned(card.id, card.cardNumber)) continue;
     if (card.id && pendingIds.has(card.id)) continue;
     if (lockedNums.has(card.cardNumber)) continue;
 
@@ -273,20 +276,30 @@ export interface OfflineQueuedSale {
 
 const LOCKED_CARDS_KEY = 'taibah_locked_cards_v1';
 const PENDING_SOLD_CARD_IDS_KEY = 'taibah_pending_sold_card_ids_v1';
+const SOLD_TOMBSTONES_KEY = 'taibah_sold_cards_tombstone_v1';
 const OFFLINE_QUEUE_KEY = 'taibah_offline_sales_queue_v1';
 const CACHED_CARDS_PREFIX = 'taibah_cached_cards_v1_';
 
 // =========================================================================
 // HIGH-CAPACITY INDEXEDDB OFFLINE CARD STORE (`taibah_offline_cards_db`)
 // Eliminates localStorage 5MB QuotaExceededError for hundreds/thousands of cards!
+// Version 2 adds persistent `sold_tombstones` store (Layer 1 Anti-Duplicate Shield).
 // =========================================================================
 const IDB_NAME = 'taibah_offline_cards_db';
-const IDB_VERSION = 1;
+const IDB_VERSION = 2;
 const IDB_STORE_OWNER_CARDS = 'owner_cards';
+const IDB_STORE_TOMBSTONES = 'sold_tombstones';
 
 interface IdbOwnerCardsRecord {
   ownerKey: string;
   cards: CachedAvailableCard[];
+  updatedAt: number;
+}
+
+interface IdbTombstoneRecord {
+  key: string; // 'global'
+  cardIds: string[];
+  cardNumbers: string[];
   updatedAt: number;
 }
 
@@ -302,6 +315,9 @@ function openOfflineCardsDB(): Promise<IDBDatabase | null> {
         const db = req.result;
         if (!db.objectStoreNames.contains(IDB_STORE_OWNER_CARDS)) {
           db.createObjectStore(IDB_STORE_OWNER_CARDS, { keyPath: 'ownerKey' });
+        }
+        if (!db.objectStoreNames.contains(IDB_STORE_TOMBSTONES)) {
+          db.createObjectStore(IDB_STORE_TOMBSTONES, { keyPath: 'key' });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -369,8 +385,14 @@ async function clearOfflineCardsIDB(): Promise<void> {
   if (!db) return;
   await new Promise<void>((resolve) => {
     try {
-      const tx = db.transaction(IDB_STORE_OWNER_CARDS, 'readwrite');
-      tx.objectStore(IDB_STORE_OWNER_CARDS).clear();
+      const stores = [IDB_STORE_OWNER_CARDS];
+      if (db.objectStoreNames.contains(IDB_STORE_TOMBSTONES)) {
+        stores.push(IDB_STORE_TOMBSTONES);
+      }
+      const tx = db.transaction(stores, 'readwrite');
+      for (const s of stores) {
+        tx.objectStore(s).clear();
+      }
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
       tx.onabort = () => resolve();
@@ -378,6 +400,132 @@ async function clearOfflineCardsIDB(): Promise<void> {
       resolve();
     }
   });
+}
+
+// =========================================================================
+// LAYER 1 ANTI-DUPLICATE SHIELD: PERMANENT `soldCardsTombstone`
+// Mirrored simultaneously in RAM + localStorage + IndexedDB (`sold_tombstones`).
+// Once a card ID or cardNumber is recorded here, it can NEVER reappear in
+// Direct Sale, Wholesale, Stock Count, or stale Firestore snapshots.
+// =========================================================================
+const memoryTombstoneIds = new Set<string>();
+const memoryTombstoneNumbers = new Set<string>();
+let tombstoneHydratedFromLocal = false;
+
+function ensureTombstoneHydratedFromLocal(): void {
+  if (tombstoneHydratedFromLocal) return;
+  tombstoneHydratedFromLocal = true;
+  try {
+    const raw = localStorage.getItem(SOLD_TOMBSTONES_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as { ids?: unknown[]; nums?: unknown[] };
+    if (Array.isArray(parsed?.ids)) {
+      for (const id of parsed.ids) {
+        if (typeof id === 'string' && id) memoryTombstoneIds.add(id);
+      }
+    }
+    if (Array.isArray(parsed?.nums)) {
+      for (const num of parsed.nums) {
+        if (typeof num === 'string' && num) memoryTombstoneNumbers.add(num);
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+}
+
+function persistTombstones(): void {
+  const idsArr = Array.from(memoryTombstoneIds);
+  const numsArr = Array.from(memoryTombstoneNumbers);
+  const trimmedIds = idsArr.length > 25000 ? idsArr.slice(idsArr.length - 25000) : idsArr;
+  const trimmedNums = numsArr.length > 25000 ? numsArr.slice(numsArr.length - 25000) : numsArr;
+
+  try {
+    localStorage.setItem(
+      SOLD_TOMBSTONES_KEY,
+      JSON.stringify({
+        ids: trimmedIds.slice(-10000),
+        nums: trimmedNums.slice(-10000),
+      })
+    );
+  } catch {
+    // Ignore quota errors — IndexedDB persists the full 25,000-entry tombstone set
+  }
+
+  void openOfflineCardsDB().then((db) => {
+    if (!db || !db.objectStoreNames.contains(IDB_STORE_TOMBSTONES)) return;
+    try {
+      const tx = db.transaction(IDB_STORE_TOMBSTONES, 'readwrite');
+      const record: IdbTombstoneRecord = {
+        key: 'global',
+        cardIds: trimmedIds,
+        cardNumbers: trimmedNums,
+        updatedAt: Date.now(),
+      };
+      tx.objectStore(IDB_STORE_TOMBSTONES).put(record);
+    } catch {
+      // Ignore IDB write error
+    }
+  });
+}
+
+export async function hydrateSoldCardTombstonesFromIDB(): Promise<void> {
+  ensureTombstoneHydratedFromLocal();
+  const db = await openOfflineCardsDB();
+  if (!db || !db.objectStoreNames.contains(IDB_STORE_TOMBSTONES)) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE_TOMBSTONES, 'readonly');
+      const req = tx.objectStore(IDB_STORE_TOMBSTONES).get('global');
+      req.onsuccess = () => {
+        const rec = req.result as IdbTombstoneRecord | undefined;
+        if (rec) {
+          for (const id of rec.cardIds || []) {
+            if (typeof id === 'string' && id) memoryTombstoneIds.add(id);
+          }
+          for (const num of rec.cardNumbers || []) {
+            if (typeof num === 'string' && num) memoryTombstoneNumbers.add(num);
+          }
+        }
+        resolve();
+      };
+      req.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export function recordSoldCardTombstone(cardIds: string[], cardNumbers: string[]): void {
+  ensureTombstoneHydratedFromLocal();
+  let changed = false;
+  for (const id of cardIds) {
+    if (id && !memoryTombstoneIds.has(id)) {
+      memoryTombstoneIds.add(id);
+      changed = true;
+    }
+  }
+  for (const num of cardNumbers) {
+    if (num && !memoryTombstoneNumbers.has(num)) {
+      memoryTombstoneNumbers.add(num);
+      changed = true;
+    }
+  }
+  if (changed) {
+    persistTombstones();
+  }
+}
+
+export function getSoldCardTombstoneSets(): { ids: Set<string>; numbers: Set<string> } {
+  ensureTombstoneHydratedFromLocal();
+  return { ids: memoryTombstoneIds, numbers: memoryTombstoneNumbers };
+}
+
+export function isCardTombstoned(cardId?: string | null, cardNumber?: string | null): boolean {
+  ensureTombstoneHydratedFromLocal();
+  if (cardId && memoryTombstoneIds.has(cardId)) return true;
+  if (cardNumber && memoryTombstoneNumbers.has(cardNumber)) return true;
+  return false;
 }
 
 // Synchronous in-memory lock sets to block rapid double-taps or concurrent sales instantly
@@ -597,6 +745,7 @@ function normalizeCardForStorage(c: CachedAvailableCard, fallbackOwnerId: string
  * Automatically migrates any legacy `localStorage` cards if IndexedDB is empty.
  */
 export async function hydrateOfflineCardsFromIDB(ownerIds: string[]): Promise<CachedAvailableCard[]> {
+  await hydrateSoldCardTombstonesFromIDB();
   const uniqueOwners = Array.from(new Set(ownerIds.map((o) => (o || '').trim()).filter(Boolean)));
   if (uniqueOwners.length === 0) return [];
 
@@ -610,6 +759,7 @@ export async function hydrateOfflineCardsFromIDB(ownerIds: string[]): Promise<Ca
       for (const raw of idbCards) {
         const norm = normalizeCardForStorage(raw, oid);
         if (!norm) continue;
+        if (norm.sold === true || isCardTombstoned(norm.id, norm.cardNumber)) continue;
         if (locked.has(norm.cardNumber) || pendingIds.has(norm.id)) continue;
         const st = String(norm.status || '').toLowerCase();
         if (st && EXCLUDED_CARD_STATUSES.has(st)) continue;
@@ -642,7 +792,14 @@ export function saveCachedAvailableCards(
   const seen = new Set<string>();
   const clean: CachedAvailableCard[] = [];
   for (const c of cards) {
-    if (!c?.cardNumber || locked.has(c.cardNumber) || pendingIds.has(c.id) || seen.has(c.cardNumber)) {
+    if (
+      !c?.cardNumber ||
+      c.sold === true ||
+      isCardTombstoned(c.id, c.cardNumber) ||
+      locked.has(c.cardNumber) ||
+      pendingIds.has(c.id) ||
+      seen.has(c.cardNumber)
+    ) {
       continue;
     }
     const statusNorm = String(c.status ?? '').trim().toLowerCase();
@@ -724,6 +881,7 @@ export function getCachedAvailableCards(ownerId: string, packageId?: string): Ca
   if (!pool || pool.length === 0) return [];
   const targetPkg = packageId ? canonicalPackageId(packageId) : '';
   return pool.filter((c) => {
+    if (c.sold === true || isCardTombstoned(c.id, c.cardNumber)) return false;
     if (locked.has(c.cardNumber) || pendingIds.has(c.id)) return false;
     const statusNorm = String(c.status ?? '').trim().toLowerCase();
     if (statusNorm && EXCLUDED_CARD_STATUSES.has(statusNorm)) return false;
@@ -794,6 +952,7 @@ export function markCardsSoldInLocalPool(
     return false;
   }
   markCardIdsPendingSold(ids);
+  recordSoldCardTombstone(ids, nums);
   removeCardsFromCacheForOwners(ownerIds, nums);
   return true;
 }
@@ -924,11 +1083,15 @@ export function clearOfflineSalesQueueOnly(): void {
 export function clearAllLocalOfflineCardCaches(): void {
   memoryLockedCards.clear();
   memoryPendingSoldCardIds.clear();
+  memoryTombstoneIds.clear();
+  memoryTombstoneNumbers.clear();
+  tombstoneHydratedFromLocal = false;
   memoryCardPoolByOwner.clear();
   void clearOfflineCardsIDB();
   try {
     localStorage.removeItem(LOCKED_CARDS_KEY);
     localStorage.removeItem(PENDING_SOLD_CARD_IDS_KEY);
+    localStorage.removeItem(SOLD_TOMBSTONES_KEY);
     localStorage.removeItem(OFFLINE_QUEUE_KEY);
     const keysToRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {

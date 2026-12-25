@@ -8,8 +8,8 @@ import { defineConfig } from 'vite';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
-export default defineConfig(({ mode }) => {
-  const isProd = mode === 'production';
+export default defineConfig(({ command, mode }) => {
+  const isProd = mode === 'production' || command === 'build';
   const buildNumber = Number.parseInt(
     String(process.env.APP_BUILD_NUMBER || process.env.VITE_APP_BUILD_NUMBER || '0').trim(),
     10
@@ -29,7 +29,9 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
-      VitePWA({
+      ...(command === 'build'
+        ? [
+            VitePWA({
         registerType: 'autoUpdate',
         manifestFilename: 'manifest.json',
         includeAssets: [
@@ -115,7 +117,9 @@ export default defineConfig(({ mode }) => {
           // Production builds (`npm run build`) always generate the full PWA manifest & SW.
           enabled: false,
         },
-      }),
+            }),
+          ]
+        : []),
       // Guard Vite 8 @vite/client ws.send() when HMR WebSocket is disabled or unavailable
       {
         name: 'guard-vite-client-ws-send',

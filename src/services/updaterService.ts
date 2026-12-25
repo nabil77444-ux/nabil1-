@@ -45,6 +45,22 @@ interface TaibahUpdateNotifierNativePlugin {
     mirrorIndex?: number;
     error?: string;
   }>;
+  downloadAndApplyDeltaOta(options: {
+    baseUrls: string[];
+    files: Array<{ path: string; sha256: string; sizeBytes: number }>;
+    deletedPaths?: string[];
+    version: string;
+    buildNumber?: number;
+    totalBytes: number;
+    manifestJson?: string;
+  }): Promise<{
+    applied?: boolean;
+    fallbackRequired?: boolean;
+    cancelled?: boolean;
+    version?: string;
+    buildNumber?: number;
+    error?: string;
+  }>;
   cancelOtaDownload(): Promise<{ cancelled?: boolean }>;
   addListener(
     eventName: 'openUpdateDialog',
@@ -67,6 +83,23 @@ export interface ReleaseChangeItem {
   text: string;
 }
 
+export interface OtaFileEntry {
+  sha256: string;
+  sizeBytes: number;
+}
+
+export interface OtaFilesManifest {
+  version: string;
+  buildNumber?: number;
+  bundleSizeBytes?: number;
+  totalUncompressedBytes?: number;
+  fileCount?: number;
+  baseUrl?: string;
+  baseMirrors?: string[];
+  files: Record<string, OtaFileEntry>;
+  publishedAt?: string;
+}
+
 export interface AppUpdateManifest {
   version: string;
   buildNumber?: number;
@@ -79,6 +112,16 @@ export interface AppUpdateManifest {
   sizeText?: string;
   updateSizeText?: string;
   sizeMb?: number;
+  otaManifestUrl?: string;
+  otaManifestMirrors?: string[];
+  otaBaseUrl?: string;
+  otaBaseMirrors?: string[];
+  isDeltaUpdate?: boolean;
+  deltaBytes?: number;
+  deltaFileCount?: number;
+  deltaFiles?: Array<{ path: string; sha256: string; sizeBytes: number }>;
+  deltaDeletedPaths?: string[];
+  remoteOtaManifest?: OtaFilesManifest;
   releaseTitle?: string;
   releaseSummary?: string;
   changes?: ReleaseChangeItem[];
@@ -140,11 +183,33 @@ let cachedNativeBuildNumber = 0;
 
 const APPLIED_OTA_VERSION_KEY = 'taibah_applied_ota_version_v1';
 const APPLIED_OTA_BUILD_NUMBER_KEY = 'taibah_applied_ota_build_number_v1';
+const INSTALLED_OTA_MANIFEST_KEY = 'taibah_installed_ota_manifest_v1';
 const UPDATE_SNOOZE_LOCAL_KEY = 'taibah_update_snooze_v1';
 const UPDATE_SNOOZE_SESSION_KEY = 'taibah_update_snooze_session_v1';
 const LAST_UPDATE_CHECK_INFO_KEY = 'taibah_last_update_check_info_v1';
 const NOTIF_PERMISSION_ASKED_KEY = 'taibah_notif_perm_asked_v1';
 const DEFERRED_UPDATE_EVENT = 'taibah:deferred-update-changed';
+
+function loadInstalledOtaManifest(): OtaFilesManifest | null {
+  try {
+    const raw = window.localStorage.getItem(INSTALLED_OTA_MANIFEST_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as OtaFilesManifest;
+    if (!parsed || typeof parsed.files !== 'object' || !parsed.files) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function saveInstalledOtaManifest(manifest: OtaFilesManifest | undefined | null): void {
+  if (!manifest || !manifest.files) return;
+  try {
+    window.localStorage.setItem(INSTALLED_OTA_MANIFEST_KEY, JSON.stringify(manifest));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export function saveLastUpdateCheckInfo(info: LastUpdateCheckInfo): void {
   try {
@@ -187,18 +252,22 @@ export function formatUpdateSizeAr(bytes?: number, fallbackMb?: number): string 
     if (bytes < 1024 * 1024) {
       return `${Math.max(1, Math.round(bytes / 1024))} كيلوبايت`;
     }
-    return `${(bytes / (1024 * 1024)).toFixed(1)} ميجابايت`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} ميجابايت`;
   }
   if (typeof fallbackMb === 'number' && Number.isFinite(fallbackMb) && fallbackMb > 0) {
     if (fallbackMb < 1) {
       return `${Math.max(1, Math.round(fallbackMb * 1024))} كيلوبايت`;
     }
-    return `${fallbackMb.toFixed(1)} ميجابايت`;
+    return `${fallbackMb.toFixed(2)} ميجابايت`;
   }
-  return 'خفيف جداً';
+  return 'حجم ديناميكي خفيف';
 }
 
 export function resolveManifestSizeText(manifest: AppUpdateManifest): string {
+  // Prefer exact differential byte count when smart delta update applies
+  if (manifest.isDeltaUpdate && typeof manifest.deltaBytes === 'number' && manifest.deltaBytes > 0) {
+    return formatUpdateSizeAr(manifest.deltaBytes);
+  }
   const bytes =
     (typeof manifest.bundleSizeBytes === 'number' && manifest.bundleSizeBytes > 0
       ? manifest.bundleSizeBytes
@@ -1289,6 +1358,72 @@ export async function checkForAppUpdate(options?: {
 
     if (!hasUpdate) {
       clearUpdateSnooze();
+    } else if (repo) {
+      // Smart differential OTA check: compare remote ota-manifest.json against installed file hashes
+      const manifestMirrors = [
+        ...(Array.isArray(bestManifest.otaManifestMirrors) ? bestManifest.otaManifestMirrors : []),
+        ...(bestManifest.otaManifestUrl ? [bestManifest.otaManifestUrl] : []),
+        `https://raw.githubusercontent.com/${repo}/ota-dist/ota-manifest.json?v=${bestManifest.buildNumber || Date.now()}`,
+        `https://cdn.jsdelivr.net/gh/${repo}@ota-dist/ota-manifest.json?v=${bestManifest.buildNumber || Date.now()}`,
+      ].filter((u, i, arr) => typeof u === 'string' && /^https?:\/\//i.test(u) && arr.indexOf(u) === i);
+
+      let remoteOtaManifest: OtaFilesManifest | null = null;
+      for (const mUrl of manifestMirrors) {
+        const res = await httpGetJson<OtaFilesManifest>(mUrl, 6000);
+        if (res.ok && res.data && res.data.files && typeof res.data.files === 'object') {
+          remoteOtaManifest = res.data;
+          break;
+        }
+      }
+
+      if (remoteOtaManifest) {
+        bestManifest.remoteOtaManifest = remoteOtaManifest;
+        const localOtaManifest = loadInstalledOtaManifest();
+        if (localOtaManifest && localOtaManifest.files) {
+          const changedFiles: Array<{ path: string; sha256: string; sizeBytes: number }> = [];
+          let deltaBytes = 0;
+          for (const [relPath, entry] of Object.entries(remoteOtaManifest.files)) {
+            if (!entry || !entry.sha256) continue;
+            const prev = localOtaManifest.files[relPath];
+            if (!prev || prev.sha256 !== entry.sha256) {
+              const sz = Math.max(0, Number(entry.sizeBytes) || 0);
+              changedFiles.push({ path: relPath, sha256: entry.sha256, sizeBytes: sz });
+              deltaBytes += sz;
+            }
+          }
+          const deletedPaths = Object.keys(localOtaManifest.files).filter(
+            (relPath) => !(relPath in remoteOtaManifest!.files)
+          );
+          const fullZipBytes =
+            bestManifest.bundleSizeBytes ||
+            bestManifest.sizeBytes ||
+            bestManifest.updateSizeBytes ||
+            remoteOtaManifest.bundleSizeBytes ||
+            0;
+
+          // Use smart delta whenever changed files are strictly smaller than 75% of the full update.zip
+          if (
+            changedFiles.length > 0 &&
+            deltaBytes > 0 &&
+            (fullZipBytes <= 0 || deltaBytes < fullZipBytes * 0.75)
+          ) {
+            bestManifest.isDeltaUpdate = true;
+            bestManifest.deltaBytes = deltaBytes;
+            bestManifest.deltaFileCount = changedFiles.length;
+            bestManifest.deltaFiles = changedFiles;
+            bestManifest.deltaDeletedPaths = deletedPaths;
+            bestManifest.sizeText = formatUpdateSizeAr(deltaBytes);
+            bestManifest.updateSizeText = formatUpdateSizeAr(deltaBytes);
+            bestManifest.otaBaseMirrors =
+              Array.isArray(remoteOtaManifest.baseMirrors) && remoteOtaManifest.baseMirrors.length > 0
+                ? remoteOtaManifest.baseMirrors
+                : [
+                    `https://raw.githubusercontent.com/${repo}/ota-dist/files`,
+                    `https://cdn.jsdelivr.net/gh/${repo}@ota-dist/files`,
+                  ];
+          }
+        }
+      }
     }
 
     return {
@@ -1488,8 +1623,36 @@ export async function downloadAndApplyAppUpdate(
           status: stage,
         });
       })
-        .then((handle) => {
+        .then(async (handle) => {
           listenerRef.handle = handle;
+          // Try smart differential OTA first when manifest diff is available and smaller than full zip
+          if (
+            manifest.isDeltaUpdate &&
+            Array.isArray(manifest.deltaFiles) &&
+            manifest.deltaFiles.length > 0 &&
+            Array.isArray(manifest.otaBaseMirrors) &&
+            manifest.otaBaseMirrors.length > 0
+          ) {
+            try {
+              const deltaRes = await TaibahUpdateNotifier.downloadAndApplyDeltaOta({
+                baseUrls: manifest.otaBaseMirrors,
+                files: manifest.deltaFiles,
+                deletedPaths: manifest.deltaDeletedPaths || [],
+                version: manifest.version,
+                buildNumber: manifest.buildNumber || 0,
+                totalBytes: manifest.deltaBytes || expectedTotalBytes,
+                manifestJson: manifest.remoteOtaManifest
+                  ? JSON.stringify(manifest.remoteOtaManifest)
+                  : undefined,
+              });
+              if (deltaRes?.applied || deltaRes?.cancelled) {
+                return deltaRes;
+              }
+              // Fall through seamlessly to full update.zip if delta reported fallbackRequired
+            } catch {
+              // Older APK without downloadAndApplyDeltaOta — fall through cleanly to full update.zip
+            }
+          }
           return TaibahUpdateNotifier.downloadAndApplyOta({
             urls: mirrors,
             url: mirrors[0],
@@ -1526,6 +1689,9 @@ export async function downloadAndApplyAppUpdate(
         localStorage.setItem(APPLIED_OTA_VERSION_KEY, manifest.version);
         if (manifest.buildNumber && manifest.buildNumber > 0) {
           localStorage.setItem(APPLIED_OTA_BUILD_NUMBER_KEY, String(manifest.buildNumber));
+        }
+        if (manifest.remoteOtaManifest) {
+          saveInstalledOtaManifest(manifest.remoteOtaManifest);
         }
       } catch {
         // ignore storage errors

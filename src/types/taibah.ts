@@ -140,6 +140,8 @@ export interface CardDoc {
   soldTo?: string;
   soldToName?: string;
   soldToPhone?: string;
+  sold?: boolean;
+  assignedAt?: Timestamp;
   saleType?: 'direct' | 'electronic_wholesale' | 'paper_invoice' | '';
   saleId?: string;
   batchId?: string;

@@ -52,21 +52,21 @@ jobs:
           set -euo pipefail
           npm run lint
           npm run build
-          rm -f update.zip version.json
+          rm -f update.zip version.json ota-manifest.json
           # Full uncut OTA bundle (-9): packages the ENTIRE dist/ output with zero feature/asset exclusions (excludes *.map source maps only)
           (cd dist && zip -r -9 -q ../update.zip . -x "*.map")
           test -s update.zip || { echo "::error::update.zip was not created"; exit 1; }
           # Verify index.html exists directly at the root of update.zip
           zipinfo -1 update.zip | grep -qx 'index.html' || { echo "::error::index.html missing from update.zip root"; exit 1; }
           python3 - <<'PYEOF'
-          import json, os, re, datetime
+          import json, os, re, datetime, hashlib
 
           size_bytes = os.path.getsize("update.zip")
           size_mb = round(size_bytes / (1024 * 1024), 2)
           if size_bytes < 1024 * 1024:
               size_text = f"{max(1, round(size_bytes / 1024))} كيلوبايت"
           else:
-              size_text = f"{size_bytes / (1024 * 1024):.1f} ميجابايت"
+              size_text = f"{size_bytes / (1024 * 1024):.2f} ميجابايت"
 
           run_num = int(os.environ["GITHUB_RUN_NUMBER"])
           repo = os.environ["GITHUB_REPOSITORY"]
@@ -130,6 +130,50 @@ jobs:
           with open(".release-notes-body.md", "w", encoding="utf-8") as mf:
               mf.write("\n".join(md_lines))
 
+          # Generate per-file SHA-256 & byte-size manifest (ota-manifest.json) for smart differential OTA updates
+          dist_files = {}
+          total_uncompressed = 0
+          for root, _dirs, filenames in os.walk("dist"):
+              for fn in sorted(filenames):
+                  if fn.endswith(".map"):
+                      continue
+                  full_path = os.path.join(root, fn)
+                  rel_path = os.path.relpath(full_path, "dist").replace("\\", "/")
+                  f_size = os.path.getsize(full_path)
+                  h = hashlib.sha256()
+                  with open(full_path, "rb") as fh:
+                      for chunk in iter(lambda: fh.read(65536), b""):
+                          h.update(chunk)
+                  dist_files[rel_path] = {
+                      "sha256": h.hexdigest(),
+                      "sizeBytes": f_size,
+                  }
+                  total_uncompressed += f_size
+
+          ota_manifest_url = f"https://raw.githubusercontent.com/{repo}/ota-dist/ota-manifest.json?v={run_num}"
+          ota_manifest_mirrors = [
+              ota_manifest_url,
+              f"https://cdn.jsdelivr.net/gh/{repo}@ota-dist/ota-manifest.json?v={run_num}",
+          ]
+          ota_base_url = f"https://raw.githubusercontent.com/{repo}/ota-dist/files"
+          ota_base_mirrors = [
+              ota_base_url,
+              f"https://cdn.jsdelivr.net/gh/{repo}@ota-dist/files",
+          ]
+          ota_manifest_obj = {
+              "version": version,
+              "buildNumber": run_num,
+              "bundleSizeBytes": size_bytes,
+              "totalUncompressedBytes": total_uncompressed,
+              "fileCount": len(dist_files),
+              "baseUrl": ota_base_url,
+              "baseMirrors": ota_base_mirrors,
+              "files": dist_files,
+              "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          with open("ota-manifest.json", "w", encoding="utf-8") as mf_out:
+              json.dump(ota_manifest_obj, mf_out, ensure_ascii=False, separators=(",", ":"))
+
           # Ordered OTA mirrors (GitHub Raw Direct -> jsDelivr CDN -> GitHub Releases)
           raw_url = f"https://raw.githubusercontent.com/{repo}/ota-dist/update.zip?v={run_num}"
           jsdelivr_url = f"https://cdn.jsdelivr.net/gh/{repo}@ota-dist/update.zip?v={run_num}"
@@ -148,6 +192,10 @@ jobs:
               "sizeText": size_text,
               "updateSizeText": size_text,
               "sizeMb": size_mb,
+              "otaManifestUrl": ota_manifest_url,
+              "otaManifestMirrors": ota_manifest_mirrors,
+              "otaBaseUrl": ota_base_url,
+              "otaBaseMirrors": ota_base_mirrors,
               "releaseTitle": release_title,
               "releaseSummary": release_summary,
               "changes": changes_list,
@@ -160,31 +208,36 @@ jobs:
           }
           with open("version.json", "w", encoding="utf-8") as f:
               json.dump(manifest, f, ensure_ascii=False, indent=2)
-          print("=== Generated Full Uncut OTA Manifest (version.json) ===")
+          print("=== Generated Full Uncut OTA Manifest (version.json + ota-manifest.json) ===")
           print(json.dumps(manifest, ensure_ascii=False, indent=2))
           PYEOF
-          ls -lh update.zip
+          ls -lh update.zip ota-manifest.json
 
-      - name: Publish Lightweight OTA CDN Mirror (ota-dist branch — version.json & update.zip only)
+      - name: Publish Lightweight OTA CDN Mirror (ota-dist branch — version.json, ota-manifest.json, files & update.zip)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           rm -rf /tmp/ota-dist
-          mkdir -p /tmp/ota-dist
+          mkdir -p /tmp/ota-dist/files
           cp -f version.json /tmp/ota-dist/version.json
           cp -f update.zip /tmp/ota-dist/update.zip
+          cp -f ota-manifest.json /tmp/ota-dist/ota-manifest.json
+          # Copy dist files (excluding *.map) so smart differential OTA can fetch ONLY changed files
+          (cd dist && find . -type f ! -name "*.map" -exec cp --parents {} /tmp/ota-dist/files/ \;)
           touch /tmp/ota-dist/.nojekyll
           git -C /tmp/ota-dist init -b ota-dist
           git -C /tmp/ota-dist config user.name "github-actions[bot]"
           git -C /tmp/ota-dist config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git -C /tmp/ota-dist add version.json update.zip .nojekyll
+          git -C /tmp/ota-dist add version.json update.zip ota-manifest.json files .nojekyll
           git -C /tmp/ota-dist commit -m "OTA CDN bundle v2.1.${{ github.run_number }} (build #${{ github.run_number }})"
           git -C /tmp/ota-dist push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git" HEAD:refs/heads/ota-dist
           rm -rf /tmp/ota-dist
-          echo "Published version.json & update.zip to ota-dist CDN mirror branch cleanly (main untouched)."
+          echo "Published version.json, ota-manifest.json, files & update.zip to ota-dist CDN mirror branch cleanly."
           echo "=== Purging jsDelivr CDN cache for ota-dist ==="
           curl -fsS "https://purge.jsdelivr.net/gh/${{ github.repository }}@ota-dist/version.json" || true
+          echo ""
+          curl -fsS "https://purge.jsdelivr.net/gh/${{ github.repository }}@ota-dist/ota-manifest.json" || true
           echo ""
           curl -fsS "https://purge.jsdelivr.net/gh/${{ github.repository }}@ota-dist/update.zip" || true
           echo ""

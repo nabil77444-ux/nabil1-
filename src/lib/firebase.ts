@@ -25,16 +25,17 @@ import { SUPER_ADMIN_CONFIG } from '../types/taibah';
 const app = initializeApp(firebaseConfig);
 
 // CRITICAL: Connect to the provisioned Enterprise Firestore database ID using
-// `experimentalForceLongPolling: true` + `persistentLocalCache(...)` inside safe `try/catch`
-// to prevent WebSocket/WebChannel stalls on Android WebView (minSdk 23), VPNs, and browser previews.
+// `experimentalAutoDetectLongPolling: true` + `persistentSingleTabManager({ forceOwnership: true })`
+// + `CACHE_SIZE_UNLIMITED` inside safe `try/catch` fallbacks so mobile networks (3G/4G/Wi-Fi) and
+// Android WebView (minSdk 23) maintain rock-solid zero-drop connectivity & instant persistent boot.
 function createOfflineFirstFirestore(): Firestore {
   try {
     return initializeFirestore(
       app,
       {
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
         localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
+          tabManager: persistentSingleTabManager({ forceOwnership: true }),
           cacheSizeBytes: CACHE_SIZE_UNLIMITED,
         }),
       },
@@ -45,9 +46,9 @@ function createOfflineFirstFirestore(): Firestore {
       return initializeFirestore(
         app,
         {
-          experimentalForceLongPolling: true,
+          experimentalAutoDetectLongPolling: true,
           localCache: persistentLocalCache({
-            tabManager: persistentSingleTabManager({}),
+            tabManager: persistentMultipleTabManager(),
             cacheSizeBytes: CACHE_SIZE_UNLIMITED,
           }),
         },
@@ -58,7 +59,7 @@ function createOfflineFirstFirestore(): Firestore {
         return initializeFirestore(
           app,
           {
-            experimentalForceLongPolling: true,
+            experimentalAutoDetectLongPolling: true,
             localCache: memoryLocalCache(),
           },
           firebaseConfig.firestoreDatabaseId

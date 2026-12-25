@@ -26,6 +26,7 @@
 -keep class net.taibah.wireless.TaibahUpdateNotifierPlugin { *; }
 -keep class net.taibah.wireless.TaibahBiometricPlugin { *; }
 -keep class net.taibah.wireless.UpdateCheckWorker { *; }
+-keep class net.taibah.wireless.TaibahOrdersCheckWorker { *; }
 -keep class androidx.core.content.FileProvider { *; }
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;

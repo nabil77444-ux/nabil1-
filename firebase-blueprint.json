@@ -135,6 +135,8 @@
         "batchId": { "type": "string", "maxLength": 128 },
         "recalledFrom": { "type": "string", "maxLength": 128 },
         "previousOwnerId": { "type": "string", "maxLength": 128 },
+        "sold": { "type": "boolean" },
+        "assignedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
