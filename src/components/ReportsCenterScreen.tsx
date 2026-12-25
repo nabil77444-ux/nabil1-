@@ -24,6 +24,7 @@ import { useFirebase } from '../contexts/FirebaseContext';
 import { useFeedback } from '../lib/feedback';
 import { useDebounce } from '../hooks/useDebounce';
 import { db, normalizeDigits } from '../lib/firebase';
+import { centralRealtimeStore } from '../services/centralRealtimeStore';
 import {
   canonicalPackageId,
   getLocallyLockedCards,
@@ -707,7 +708,11 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
       setLiveCardsReady(true);
     };
 
+    const registeredKeys: string[] = [];
+
     const subscribeQuery = (bucketKey: string, qRef: ReturnType<typeof query>) => {
+      const storeKey = `reports_stock_${bucketKey}`;
+      registeredKeys.push(storeKey);
       const unsub = onSnapshot(
         qRef,
         (snap) => {
@@ -722,7 +727,7 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
           setLiveCardsReady(true);
         }
       );
-      unsubs.push(unsub);
+      centralRealtimeStore.register(storeKey, unsub);
     };
 
     if (isAdmin) {
@@ -748,6 +753,9 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
     }
 
     return () => {
+      for (const k of registeredKeys) {
+        centralRealtimeStore.unregister(k);
+      }
       unsubs.forEach((u) => {
         try {
           u();
@@ -1719,12 +1727,12 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`min-h-[48px] px-2 sm:px-3 py-1.5 rounded-2xl border-2 text-[11px] sm:text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all leading-tight text-center ${
+              className={`min-h-[48px] px-2 sm:px-3 py-1.5 rounded-2xl border text-[11px] sm:text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all leading-tight text-center shadow-sm ${
                 active ? tab.activeClass : tab.inactiveClass
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" />
-              <span>{tab.label}</span>
+              <span className="whitespace-normal break-words leading-snug">{tab.label}</span>
             </button>
           );
         })}

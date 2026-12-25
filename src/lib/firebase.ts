@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
@@ -306,6 +307,7 @@ export function isSuperAdminEmail(email?: string | null): boolean {
 export async function requestFCMToken(): Promise<string | null> {
   try {
     if (typeof window === 'undefined' || !('Notification' in window)) return null;
+    if (Capacitor.isNativePlatform()) return null;
     const supported = await isMessagingSupported();
     if (!supported) return null;
 

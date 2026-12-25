@@ -45,11 +45,24 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, State> {
   render() {
     if (this.state.hasError) {
       const msg = this.state.message || '';
+      const errCode = msg.includes('Missing or insufficient permissions')
+        ? 'FS-PERM'
+        : msg.includes('INTERNAL ASSERTION FAILED')
+          ? 'FS-ASSERT'
+          : msg.includes('ChunkLoadError') || msg.toLowerCase().includes('loading chunk')
+            ? 'UI-CHUNK'
+            : msg.toLowerCase().includes('network')
+              ? 'NET-CONN'
+              : 'UI-GUARD';
+      const safeSnippet = msg.replace(/\s+/g, ' ').trim().slice(0, 72);
+
       let friendly = 'حدث خلل مؤقت أثناء عرض هذه الشاشة، وتم حفظ جلستك بأمان دون تسجيل خروج.';
-      if (msg.includes('Missing or insufficient permissions')) {
+      if (errCode === 'FS-PERM') {
         friendly = 'صلاحيات الوصول السحابية غير مكتملة لهذه العملية. يمكنك المحاولة مجدداً أو العودة للرئيسية.';
-      } else if (msg.includes('INTERNAL ASSERTION FAILED')) {
+      } else if (errCode === 'FS-ASSERT') {
         friendly = 'حدث تحديث مؤقت في اتصال قاعدة البيانات السحابية. اضغط إعادة المحاولة لاستئناف العمل بسلاسة.';
+      } else if (errCode === 'UI-CHUNK') {
+        friendly = 'تم تحديث ملفات الواجهة مؤخراً. اضغط إعادة المحاولة أو العودة للرئيسية لإكمال العمل.';
       }
 
       const isSubScreen = typeof this.props.onReturnHome === 'function';
@@ -60,10 +73,10 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, State> {
           className={
             isSubScreen
               ? 'w-full py-10 flex items-center justify-center px-3'
-              : 'min-h-[100dvh] flex items-center justify-center bg-slate-100 dark:bg-[#0F172A] p-4 safe-top safe-bottom'
+              : 'min-h-[100dvh] flex items-center justify-center bg-[#0B162E] p-4 safe-top safe-bottom'
           }
         >
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] p-6 text-center shadow-2xl">
+          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-[#1E3A8A]/25 dark:border-blue-500/40 p-6 text-center shadow-xl">
             <div className="w-14 h-14 rounded-full mx-auto p-0.5 bg-gradient-to-tr from-[#B4860B] via-[#FDE68A] to-[#D4AF37] shadow-lg mb-3">
               <div className="w-full h-full rounded-full bg-[#061124] flex items-center justify-center overflow-hidden p-1">
                 <img
@@ -74,7 +87,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, State> {
                 />
               </div>
             </div>
-            <div className="w-11 h-11 rounded-2xl bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto mb-2.5 border border-red-300 dark:border-red-800">
+            <div className="w-11 h-11 rounded-2xl bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto mb-2.5 border border-red-200 dark:border-red-800">
               <AlertTriangle className="w-5 h-5" />
             </div>
             <h1 className="text-base font-extrabold text-slate-900 dark:text-white">
@@ -83,6 +96,13 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, State> {
             <p className="text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-300 mt-2 leading-relaxed">
               {friendly}
             </p>
+            <div
+              dir="ltr"
+              className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1 text-[10px] font-bold text-slate-500 dark:text-slate-400 max-w-full truncate"
+            >
+              <span>رمز الخطأ: {errCode}</span>
+              {safeSnippet ? <span className="opacity-75 truncate">• {safeSnippet}</span> : null}
+            </div>
 
             {isSubScreen ? (
               <div className="mt-5 grid grid-cols-2 gap-2">

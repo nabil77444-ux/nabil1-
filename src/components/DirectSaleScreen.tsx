@@ -9,9 +9,12 @@ import {
   Printer,
   RefreshCw,
   Save,
+  Search,
   Send,
   Settings2,
   ShoppingCart,
+  UserCheck,
+  UserPlus,
   X,
   Zap,
 } from 'lucide-react';
@@ -32,6 +35,7 @@ import {
 import { ContactPickerButton } from './ContactPickerButton';
 import { ExportPreviewModal } from './ExportPreviewModal';
 import { PackageCardTile } from './PackageCardTile';
+import { StuckCardsRecoveryPanel } from './StuckCardsRecoveryPanel';
 import {
   EXCLUSIVE_PACKAGES,
   formatCount,
@@ -72,9 +76,85 @@ interface PendingRepeatConfirm {
   reasonText: string;
 }
 
+interface PendingCustomerPick {
+  kind: 'single' | 'batch';
+  pkg?: PackageDoc;
+}
+
+interface SavedDirectCustomer {
+  key: string;
+  name: string;
+  phone: string;
+  count: number;
+  lastAt: number;
+  sourceLabel?: string;
+}
+
 const RECENT_DIRECT_SALES_KEY = 'taibah_recent_direct_sales_v1';
+const SAVED_DIRECT_CUSTOMERS_KEY = 'taibah_saved_direct_customers_v1';
 const REPEAT_CUSTOMER_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
 const REPEAT_PACKAGE_WINDOW_MS = 60 * 1000; // 60 seconds
+
+function loadSavedDirectCustomers(): SavedDirectCustomer[] {
+  try {
+    const raw = localStorage.getItem(SAVED_DIRECT_CUSTOMERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (c): c is SavedDirectCustomer =>
+        Boolean(c && typeof c.name === 'string' && typeof c.phone === 'string')
+    );
+  } catch {
+    return [];
+  }
+}
+
+function saveDirectCustomerEntry(nameRaw: string, phoneRaw: string): SavedDirectCustomer[] {
+  const cleanName = (nameRaw || '').trim();
+  const cleanPhone = normalizeDigits(phoneRaw || '').replace(/[^\d+]/g, '');
+  if ((!cleanName || cleanName === 'زبون مباشر') && !cleanPhone) {
+    return loadSavedDirectCustomers();
+  }
+  const key = (cleanPhone.replace(/[^\d]/g, '') || cleanName.toLowerCase()).slice(0, 80);
+  const existing = loadSavedDirectCustomers();
+  const idx = existing.findIndex((c) => c.key === key);
+  const now = Date.now();
+  let next: SavedDirectCustomer[];
+  if (idx >= 0) {
+    next = existing.map((c, i) =>
+      i === idx
+        ? {
+            ...c,
+            name: cleanName && cleanName !== 'زبون مباشر' ? cleanName : c.name,
+            phone: cleanPhone || c.phone,
+            count: (Number(c.count) || 0) + 1,
+            lastAt: now,
+          }
+        : c
+    );
+  } else {
+    next = [
+      {
+        key,
+        name: cleanName || cleanPhone,
+        phone: cleanPhone,
+        count: 1,
+        lastAt: now,
+        sourceLabel: 'مشتري سابق',
+      },
+      ...existing,
+    ];
+  }
+  next.sort((a, b) => (b.count || 0) - (a.count || 0) || (b.lastAt || 0) - (a.lastAt || 0));
+  const trimmed = next.slice(0, 80);
+  try {
+    localStorage.setItem(SAVED_DIRECT_CUSTOMERS_KEY, JSON.stringify(trimmed));
+  } catch {
+    // ignore storage errors
+  }
+  return trimmed;
+}
 
 function loadRecentDirectSales(): RecentDirectSaleRecord[] {
   try {
@@ -114,6 +194,8 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
   const {
     profile,
     packages,
+    customers,
+    managedUsers,
     localOfflineCards,
     isOnline,
     appSettings,
@@ -171,9 +253,12 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
     [displayPackages]
   );
 
-  // Consumer details (optional quick bar)
+  // Consumer details (optional quick bar) + Quick Customer Picker Modal
   const [buyerName, setBuyerName] = useState('');
   const [buyerPhone, setBuyerPhone] = useState('');
+  const [savedCustomers, setSavedCustomers] = useState<SavedDirectCustomer[]>(loadSavedDirectCustomers);
+  const [pendingCustomerPick, setPendingCustomerPick] = useState<PendingCustomerPick | null>(null);
+  const [customerPickerSearch, setCustomerPickerSearch] = useState('');
 
   // Anti-double-click lock + Mandatory Repeat Sale Guard
   const saleLockRef = useRef(false);
@@ -279,9 +364,62 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
       const updated = [...recentSalesRef.current, entry].slice(-30);
       recentSalesRef.current = updated;
       saveRecentDirectSales(updated);
+      if ((cleanName && cleanName !== 'زبون مباشر') || cleanPhone) {
+        setSavedCustomers(saveDirectCustomerEntry(cleanName, cleanPhone));
+      }
     },
     []
   );
+
+  // Unified saved customer suggestions (local direct buyers + ledger customers + managed users)
+  const customerPickerOptions = useMemo<SavedDirectCustomer[]>(() => {
+    const byKey = new Map<string, SavedDirectCustomer>();
+    const addCandidate = (name: string, phone: string, count: number, lastAt: number, sourceLabel: string) => {
+      const cleanName = (name || '').trim();
+      const cleanPhone = normalizeDigits(phone || '').replace(/[^\d+]/g, '');
+      if ((!cleanName || cleanName === 'زبون مباشر') && !cleanPhone) return;
+      const key = (cleanPhone.replace(/[^\d]/g, '') || cleanName.toLowerCase()).slice(0, 80);
+      const prev = byKey.get(key);
+      if (prev) {
+        byKey.set(key, {
+          ...prev,
+          name: cleanName && cleanName !== cleanPhone ? cleanName : prev.name,
+          phone: cleanPhone || prev.phone,
+          count: Math.max(prev.count, count),
+          lastAt: Math.max(prev.lastAt, lastAt),
+        });
+      } else {
+        byKey.set(key, {
+          key,
+          name: cleanName || cleanPhone,
+          phone: cleanPhone,
+          count,
+          lastAt,
+          sourceLabel,
+        });
+      }
+    };
+
+    for (const sc of savedCustomers) {
+      addCandidate(sc.name, sc.phone, sc.count || 1, sc.lastAt || 0, sc.sourceLabel || 'زبون مباشر سابق');
+    }
+    for (const c of customers || []) {
+      addCandidate(c.name || '', c.phone || '', 1, 0, 'دفتر العملاء');
+    }
+    for (const u of managedUsers || []) {
+      if (u.uid === profile?.uid) continue;
+      addCandidate(u.name || '', u.phone || '', 0, 0, u.role === 'agent' ? 'وكيل' : 'عميل مسجل');
+    }
+
+    const q = normalizeDigits(customerPickerSearch).trim().toLowerCase();
+    return Array.from(byKey.values())
+      .filter((item) => {
+        if (!q) return true;
+        return item.name.toLowerCase().includes(q) || item.phone.toLowerCase().includes(q);
+      })
+      .sort((a, b) => (b.count || 0) - (a.count || 0) || (b.lastAt || 0) - (a.lastAt || 0))
+      .slice(0, 40);
+  }, [customerPickerSearch, customers, managedUsers, profile?.uid, savedCustomers]);
 
   const checkRepeatSaleGuard = useCallback(
     (
@@ -338,17 +476,19 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
   );
 
   const executeSingleSaleNow = useCallback(
-    async (pkg: PackageDoc) => {
+    async (pkg: PackageDoc, overrideBuyer?: { name: string; phone: string }) => {
       if (saleLockRef.current) return;
       saleLockRef.current = true;
       setSubmitting(true);
       try {
         const { cart: curCart, buyerName: curName, buyerPhone: curPhone } = latestRef.current;
+        const finalName = overrideBuyer ? overrideBuyer.name : curName;
+        const finalPhone = overrideBuyer ? overrideBuyer.phone : curPhone;
         const qty = curCart[pkg.id] || 1;
         const sale = await executeSaleTransaction({
           saleType: 'direct',
-          buyerName: curName.trim() || 'زبون مباشر',
-          buyerPhone: curPhone.trim(),
+          buyerName: finalName.trim() || 'زبون مباشر',
+          buyerPhone: finalPhone.trim(),
           buyerRole: 'consumer',
           paymentMethod: 'cash',
           discountRate: 100,
@@ -356,7 +496,7 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
           items: [{ packageId: pkg.id, quantity: qty, deliverNow: qty }],
         });
         if (sale) {
-          recordCompletedDirectSale(curPhone, curName, [
+          recordCompletedDirectSale(finalPhone, finalName, [
             { id: pkg.id, label: `فئة ${pkg.price} ر.ي (${pkg.dataLabel})` },
           ]);
           setCompletedSale(sale);
@@ -375,43 +515,79 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
     [executeSaleTransaction, recordCompletedDirectSale]
   );
 
-  const executeMultiBatchNow = useCallback(async () => {
-    if (selectedItems.length === 0 || saleLockRef.current) return;
-    saleLockRef.current = true;
-    setSubmitting(true);
-    try {
-      const { buyerName: curName, buyerPhone: curPhone } = latestRef.current;
-      const sale = await executeSaleTransaction({
-        saleType: 'direct',
-        buyerName: curName.trim() || 'زبون مباشر',
-        buyerPhone: curPhone.trim(),
-        buyerRole: 'consumer',
-        paymentMethod: 'cash',
-        discountRate: 100,
-        paidAmount: selectedTotalAmount,
-        items: selectedItems.map((x) => ({
-          packageId: x.pkg.id,
-          quantity: x.qty,
-          deliverNow: x.qty,
-        })),
-      });
-      if (sale) {
-        recordCompletedDirectSale(
-          curPhone,
-          curName,
-          selectedItems.map((x) => ({
-            id: x.pkg.id,
-            label: `فئة ${x.pkg.price} ر.ي × ${x.qty}`,
-          }))
-        );
-        setCompletedSale(sale);
-        setCart({});
+  const executeMultiBatchNow = useCallback(
+    async (overrideBuyer?: { name: string; phone: string }) => {
+      if (selectedItems.length === 0 || saleLockRef.current) return;
+      saleLockRef.current = true;
+      setSubmitting(true);
+      try {
+        const { buyerName: curName, buyerPhone: curPhone } = latestRef.current;
+        const finalName = overrideBuyer ? overrideBuyer.name : curName;
+        const finalPhone = overrideBuyer ? overrideBuyer.phone : curPhone;
+        const sale = await executeSaleTransaction({
+          saleType: 'direct',
+          buyerName: finalName.trim() || 'زبون مباشر',
+          buyerPhone: finalPhone.trim(),
+          buyerRole: 'consumer',
+          paymentMethod: 'cash',
+          discountRate: 100,
+          paidAmount: selectedTotalAmount,
+          items: selectedItems.map((x) => ({
+            packageId: x.pkg.id,
+            quantity: x.qty,
+            deliverNow: x.qty,
+          })),
+        });
+        if (sale) {
+          recordCompletedDirectSale(
+            finalPhone,
+            finalName,
+            selectedItems.map((x) => ({
+              id: x.pkg.id,
+              label: `فئة ${x.pkg.price} ر.ي × ${x.qty}`,
+            }))
+          );
+          setCompletedSale(sale);
+          setCart({});
+        }
+      } finally {
+        saleLockRef.current = false;
+        setSubmitting(false);
       }
-    } finally {
-      saleLockRef.current = false;
-      setSubmitting(false);
-    }
-  }, [executeSaleTransaction, recordCompletedDirectSale, selectedItems, selectedTotalAmount]);
+    },
+    [executeSaleTransaction, recordCompletedDirectSale, selectedItems, selectedTotalAmount]
+  );
+
+  const proceedSaleWithBuyer = useCallback(
+    async (pick: PendingCustomerPick, chosenName: string, chosenPhone: string) => {
+      const cleanName = chosenName.trim();
+      const cleanPhone = normalizeDigits(chosenPhone || '').replace(/[^\d+]/g, '');
+      setBuyerName(cleanName);
+      setBuyerPhone(cleanPhone);
+      setPendingCustomerPick(null);
+      setCustomerPickerSearch('');
+
+      const pkgIds =
+        pick.kind === 'single' && pick.pkg
+          ? [pick.pkg.id]
+          : selectedItems.map((x) => x.pkg.id);
+      const repeatMatch = checkRepeatSaleGuard(cleanPhone, cleanName, pkgIds);
+      if (repeatMatch) {
+        setPendingRepeatConfirm({
+          kind: pick.kind,
+          pkg: pick.pkg,
+          ...repeatMatch,
+        });
+        return;
+      }
+      if (pick.kind === 'single' && pick.pkg) {
+        await executeSingleSaleNow(pick.pkg, { name: cleanName, phone: cleanPhone });
+      } else {
+        await executeMultiBatchNow({ name: cleanName, phone: cleanPhone });
+      }
+    },
+    [checkRepeatSaleGuard, executeMultiBatchNow, executeSingleSaleNow, selectedItems]
+  );
 
   const handleQuickSingleSale = useCallback(
     async (pkg: PackageDoc) => {
@@ -424,6 +600,12 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
         return;
       }
       const { buyerName: curName, buyerPhone: curPhone } = latestRef.current;
+      // If buyer not selected yet, open Quick Customer Picker Modal (1-tap selection / Contacts / Quick Walk-in)
+      if (!curName.trim() && !curPhone.trim()) {
+        setCustomerPickerSearch('');
+        setPendingCustomerPick({ kind: 'single', pkg });
+        return;
+      }
       const repeatMatch = checkRepeatSaleGuard(curPhone, curName, [pkg.id]);
       if (repeatMatch) {
         setPendingRepeatConfirm({
@@ -441,6 +623,11 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
   const handleConfirmMultiBatch = useCallback(async () => {
     if (selectedItems.length === 0 || saleLockRef.current) return;
     const { buyerName: curName, buyerPhone: curPhone } = latestRef.current;
+    if (!curName.trim() && !curPhone.trim()) {
+      setCustomerPickerSearch('');
+      setPendingCustomerPick({ kind: 'batch' });
+      return;
+    }
     const repeatMatch = checkRepeatSaleGuard(
       curPhone,
       curName,
@@ -629,7 +816,7 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
       </div>
 
       {/* Optional Buyer Quick Bar with Full Official Phonebook Contact Picker */}
-      <div className="royal-card-frame rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269]/80 dark:border-blue-500/40 p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <div className="royal-card-frame rounded-2xl bg-white dark:bg-slate-900 border border-[#1E3A8A]/20 dark:border-blue-500/35 p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
         <input
           type="text"
           inputMode="text"
@@ -637,7 +824,7 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
           value={buyerName}
           onChange={(e) => setBuyerName(e.target.value)}
           placeholder="اسم الزبون (اختياري — افتراضي: زبون مباشر)"
-          className="min-h-[40px] rounded-xl border-[1.5px] border-[#163269]/60 dark:border-blue-500/45 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold text-slate-900 dark:text-white shadow-xs focus:border-[#2563EB] focus:outline-none"
+          className="min-h-[40px] rounded-xl border border-slate-200 dark:border-blue-500/40 bg-[#F8FAFC] dark:bg-slate-800 px-3 text-xs font-extrabold text-slate-900 dark:text-white focus:border-[#2563EB] focus:outline-none"
         />
         <div className="flex items-center gap-1.5">
           <input
@@ -655,7 +842,7 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
             onChange={(e) => setBuyerPhone(e.target.value)}
             onBlur={(e) => setBuyerPhone(normalizeDigits(e.currentTarget.value).replace(/[^\d+]/g, ''))}
             placeholder="رقم هاتف الزبون لإرسال الكرت..."
-            className="flex-1 min-h-[40px] rounded-xl border-[1.5px] border-[#163269]/60 dark:border-blue-500/45 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-extrabold text-slate-900 dark:text-white tabular-nums text-right shadow-xs focus:border-[#2563EB] focus:outline-none"
+            className="flex-1 min-h-[40px] rounded-xl border border-slate-200 dark:border-blue-500/40 bg-[#F8FAFC] dark:bg-slate-800 px-3 text-xs font-extrabold text-slate-900 dark:text-white tabular-nums text-right focus:border-[#2563EB] focus:outline-none"
           />
           <ContactPickerButton
             title="فتح سجل أسماء الهاتف الرسمي"
@@ -726,6 +913,142 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
               <ShoppingCart className="w-4 h-4 shrink-0 text-[#1D4ED8]" />
               <span>تأكيد وإرسال الدفعة المحددة</span>
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Compact Stuck Cards Recovery Tool for Super Admin */}
+      {isAdmin && (
+        <div className="pt-1">
+          <StuckCardsRecoveryPanel compact hideNumbers={hideNumbers} />
+        </div>
+      )}
+
+      {/* QUICK CUSTOMER PICKER MODAL («اختر الزبون لإتمام البيع») */}
+      {pendingCustomerPick && (
+        <div className="fixed inset-0 z-[65] flex items-center justify-center bg-black/70 p-3 safe-top safe-bottom">
+          <div
+            dir="rtl"
+            className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-[#1E3A8A]/30 dark:border-blue-500/45 shadow-2xl overflow-hidden max-h-[88dvh] flex flex-col"
+          >
+            <div className="royal-header-3d px-4 py-3.5 flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-white">اختر الزبون لإتمام البيع</h3>
+                <p className="text-[11px] font-bold text-blue-100 truncate">
+                  {pendingCustomerPick.kind === 'single' && pendingCustomerPick.pkg
+                    ? `باقة ${pendingCustomerPick.pkg.price} ريال × ${cart[pendingCustomerPick.pkg.id] || 1} كرت`
+                    : `${selectedPackagesCount} باقات • ${selectedTotalCards} كرت (${formatYER(selectedTotalAmount, hideNumbers)})`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingCustomerPick(null)}
+                className="w-8 h-8 rounded-full bg-white/15 text-white flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 space-y-2.5 flex-1 min-h-0 flex flex-col">
+              {/* Instant Search */}
+              <div className="relative shrink-0">
+                <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  inputMode="text"
+                  value={customerPickerSearch}
+                  onChange={(e) => setCustomerPickerSearch(e.target.value)}
+                  placeholder="ابحث بالاسم أو رقم الهاتف..."
+                  autoFocus
+                  className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 pr-9 pl-3 text-xs font-extrabold text-slate-900 dark:text-white focus:border-[#2563EB] focus:outline-none"
+                />
+              </div>
+
+              {/* 2 Quick Actions: Phone Contacts + Walk-in Fast Sale */}
+              <div className="grid grid-cols-2 gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void proceedSaleWithBuyer(pendingCustomerPick, 'زبون مباشر', '')}
+                  className="min-h-[42px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 px-2 shadow-xs active:scale-[0.98] transition-transform"
+                >
+                  <Zap className="w-4 h-4 shrink-0" />
+                  <span>زبون مباشر سريع</span>
+                </button>
+
+                <div className="flex items-center justify-center gap-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-600/40 px-2 min-h-[42px]">
+                  <ContactPickerButton
+                    title="اختيار من جهات اتصال الهاتف"
+                    onSelect={(c) => {
+                      void proceedSaleWithBuyer(
+                        pendingCustomerPick,
+                        c.name || c.phone || 'زبون مباشر',
+                        c.phone || ''
+                      );
+                    }}
+                  />
+                  <span className="text-[11px] font-extrabold text-[#12367A] dark:text-blue-200 whitespace-nowrap">
+                    من جهات الاتصال
+                  </span>
+                </div>
+              </div>
+
+              {/* Saved Customers List (1-tap selection) */}
+              <div className="flex-1 min-h-[120px] max-h-[260px] overflow-y-auto taibah-sub-scroll space-y-1.5 pt-1">
+                {customerPickerOptions.length === 0 ? (
+                  <div className="rounded-xl bg-[#F8FAFC] dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 p-4 text-center space-y-2">
+                    <UserPlus className="w-6 h-6 mx-auto text-slate-400" />
+                    <p className="text-xs font-bold text-slate-500 dark:text-slate-300">
+                      {customerPickerSearch.trim()
+                        ? 'لا يوجد زبون مطابق — يمكنك البيع مباشرة بهذا الاسم أو الرقم'
+                        : 'لا يوجد زبائن محفوظون بعد — سيتم حفظ كل زبون تلقائياً بعد أول عملية بيع'}
+                    </p>
+                    {customerPickerSearch.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const raw = customerPickerSearch.trim();
+                          const isPhone = /^[\d+\s٠-٩]{6,}$/.test(raw);
+                          void proceedSaleWithBuyer(
+                            pendingCustomerPick,
+                            isPhone ? raw : raw,
+                            isPhone ? raw : ''
+                          );
+                        }}
+                        className="min-h-[38px] px-4 rounded-xl bg-[#1D4ED8] text-white text-xs font-extrabold"
+                      >
+                        بيع باسم «{customerPickerSearch.trim()}»
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  customerPickerOptions.map((c) => (
+                    <button
+                      key={c.key}
+                      type="button"
+                      onClick={() => void proceedSaleWithBuyer(pendingCustomerPick, c.name, c.phone)}
+                      className="w-full rounded-xl bg-[#F8FAFC] hover:bg-blue-50 dark:bg-slate-800 dark:hover:bg-slate-700/80 border border-slate-200/80 dark:border-slate-700 px-3 py-2.5 flex items-center justify-between gap-2 text-right transition-colors active:scale-[0.99]"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-8 h-8 rounded-xl bg-[#0F2147] text-white flex items-center justify-center shrink-0">
+                          <UserCheck className="w-4 h-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                            {c.name}
+                          </div>
+                          <div className="text-[10.5px] font-bold text-slate-500 dark:text-slate-400 tabular-nums truncate" dir="ltr">
+                            {c.phone || c.sourceLabel || 'بدون هاتف'}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="shrink-0 px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-700/50 text-emerald-700 dark:text-emerald-300 text-[10px] font-extrabold whitespace-nowrap">
+                        بيع فوري
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}

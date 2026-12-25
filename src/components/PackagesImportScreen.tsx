@@ -20,6 +20,7 @@ import {
   TAIBAH_ASSETS,
   type PackageDoc,
 } from '../types/taibah';
+import { StuckCardsRecoveryPanel } from './StuckCardsRecoveryPanel';
 
 interface PackagesImportScreenProps {
   hideNumbers: boolean;
@@ -274,6 +275,9 @@ export const PackagesImportScreen: React.FC<PackagesImportScreenProps> = ({ hide
         </div>
       </div>
 
+      {/* Safe Admin Tool: Scan & Recover Stuck Unsold Cards */}
+      <StuckCardsRecoveryPanel hideNumbers={hideNumbers} />
+
       {/* Vertical Stack of the 8 Exclusive Packages (Update 6) */}
       <div className="space-y-2.5">
         {displayPackages.map((pkg, idx) => {
@@ -287,7 +291,7 @@ export const PackagesImportScreen: React.FC<PackagesImportScreenProps> = ({ hide
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') openImporterForPackage(pkg);
               }}
-              className={`royal-tile-3d cursor-pointer rounded-2xl bg-white dark:bg-slate-900 border-2 ${theme.border} shadow-md overflow-hidden`}
+              className={`royal-tile-3d cursor-pointer rounded-2xl bg-white dark:bg-slate-900 border ${theme.border} shadow-sm overflow-hidden`}
             >
               <div className={`bg-gradient-to-l ${theme.headerBg} px-3.5 py-2.5 text-white flex items-center justify-between gap-2`}>
                 <div className="flex items-center gap-2.5">

@@ -1033,7 +1033,7 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                   <div
                     key={group.requesterId}
                     dir="rtl"
-                    className="royal-tile-3d flex flex-col gap-3 p-4 rounded-2xl overflow-hidden bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] dark:border-blue-500/40 shadow-sm"
+                    className="royal-tile-3d flex flex-col gap-3 p-4 rounded-2xl overflow-hidden bg-white dark:bg-slate-900 border border-[#1E3A8A]/20 dark:border-blue-500/35 shadow-sm"
                   >
                     {/* Row 1: Full-width Top Status Bar (zero collision with name or avatar) */}
                     <div

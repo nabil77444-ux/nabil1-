@@ -528,6 +528,38 @@ export function isCardTombstoned(cardId?: string | null, cardNumber?: string | n
   return false;
 }
 
+/**
+ * Safely removes verified-unsold recovered cards from local tombstones,
+ * pending-sold IDs, and local lock sets (RAM + localStorage + IndexedDB).
+ * MUST ONLY be invoked after cross-checking against confirmed sales & topups.
+ */
+export function releaseRecoveredCardsFromLocalLocks(
+  cardIds: string[],
+  cardNumbers: string[]
+): void {
+  ensureTombstoneHydratedFromLocal();
+  let tombChanged = false;
+  for (const id of cardIds) {
+    if (id && memoryTombstoneIds.delete(id)) {
+      tombChanged = true;
+    }
+  }
+  for (const num of cardNumbers) {
+    if (num && memoryTombstoneNumbers.delete(num)) {
+      tombChanged = true;
+    }
+  }
+  if (tombChanged) {
+    persistTombstones();
+  }
+  if (cardIds.length > 0) {
+    releasePendingSoldCardIds(cardIds);
+  }
+  if (cardNumbers.length > 0) {
+    releaseCardLocksLocally(cardNumbers);
+  }
+}
+
 // Synchronous in-memory lock sets to block rapid double-taps or concurrent sales instantly
 const memoryLockedCards = new Set<string>();
 const memoryPendingSoldCardIds = new Set<string>();

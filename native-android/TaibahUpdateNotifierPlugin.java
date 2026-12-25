@@ -105,7 +105,7 @@ public class TaibahUpdateNotifierPlugin extends Plugin {
     private static final long PROGRESS_INTERVAL_MS = 250L;
     private static final int MAX_REDIRECT_HOPS = 5;
     private static final int MAX_RESUMES_PER_MIRROR = 2;
-    private static final int STREAM_BUFFER_BYTES = 16 * 1024; // 16KB direct disk streaming buffer
+    private static final int STREAM_BUFFER_BYTES = 64 * 1024; // 64KB high-speed direct disk streaming buffer
 
     private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor();
     private final ScheduledExecutorService watchdogExecutor = Executors.newSingleThreadScheduledExecutor();

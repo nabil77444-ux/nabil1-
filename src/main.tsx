@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
@@ -8,6 +9,33 @@ try {
   notifyUpdaterReady();
 } catch {
   // Non-fatal on web preview
+}
+
+// Disable & unregister any stale Web Service Worker inside native Android APK/OTA WebView
+// to eliminate ChunkLoadError and PWA-vs-OTA caching conflicts permanently.
+if (typeof window !== 'undefined') {
+  try {
+    if (Capacitor.isNativePlatform() && 'serviceWorker' in navigator) {
+      void navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => r.unregister().catch(() => false))))
+        .catch(() => {});
+      if ('caches' in window) {
+        void window.caches
+          .keys()
+          .then((keys) =>
+            Promise.all(
+              keys
+                .filter((k) => /workbox|precache|vite-pwa|taibah-sw|runtime/i.test(k))
+                .map((k) => window.caches.delete(k).catch(() => false))
+            )
+          )
+          .catch(() => {});
+      }
+    }
+  } catch {
+    // Non-fatal guard
+  }
 }
 
 // Global resilience guard: prevent transient Firestore offline/quota/assertion or

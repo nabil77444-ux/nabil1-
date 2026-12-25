@@ -157,11 +157,11 @@ export const StockCountScreen: React.FC<StockCountScreenProps> = ({ hideNumbers 
       {/* Frame 1 (Top): Electronic Cards */}
       <section
         aria-label="الكروت الإلكترونية"
-        className="rounded-2xl border-[1.5px] border-[#163269] dark:border-blue-500/45 bg-white dark:bg-slate-900 p-3 shadow-sm space-y-2.5"
+        className="rounded-2xl border border-[#1E3A8A]/20 dark:border-blue-500/40 bg-white dark:bg-slate-900 p-3 shadow-sm space-y-2.5"
       >
-        <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="w-8 h-8 rounded-xl bg-blue-100 dark:bg-blue-950/60 border border-blue-400/70 text-[#1D4ED8] dark:text-blue-300 flex items-center justify-center shrink-0">
+            <span className="w-8 h-8 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-500/40 text-[#1D4ED8] dark:text-blue-300 flex items-center justify-center shrink-0">
               <CreditCard className="w-4 h-4" />
             </span>
             <h2 className="text-[15px] font-extrabold text-slate-900 dark:text-white truncate">
@@ -179,11 +179,11 @@ export const StockCountScreen: React.FC<StockCountScreenProps> = ({ hideNumbers 
       {/* Frame 2 (Bottom): Paper Cards */}
       <section
         aria-label="الكروت الورقية"
-        className="rounded-2xl border-[1.5px] border-[#1E3A8A] dark:border-blue-500/45 bg-white dark:bg-slate-900 p-3 shadow-sm space-y-2.5"
+        className="rounded-2xl border border-[#1E3A8A]/20 dark:border-blue-500/40 bg-white dark:bg-slate-900 p-3 shadow-sm space-y-2.5"
       >
-        <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="w-8 h-8 rounded-xl bg-indigo-100 dark:bg-indigo-950/60 border border-[#1E3A8A]/40 text-[#0F2147] dark:text-blue-200 flex items-center justify-center shrink-0">
+            <span className="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-blue-500/40 text-[#0F2147] dark:text-blue-200 flex items-center justify-center shrink-0">
               <FileText className="w-4 h-4" />
             </span>
             <h2 className="text-[15px] font-extrabold text-slate-900 dark:text-white truncate">

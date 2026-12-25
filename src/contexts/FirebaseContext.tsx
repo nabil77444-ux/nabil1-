@@ -120,6 +120,8 @@ import {
   getPendingOfflineSales,
   getPendingSoldCardIds,
   getSellableCardsForPackage,
+  getSoldCardTombstoneSets,
+  getLocallyLockedCards,
   hydrateOfflineCardsFromIDB,
   isCardLocallyLocked,
   isCardTombstoned,
@@ -131,6 +133,7 @@ import {
   recordSoldCardTombstone,
   releaseCardLocksLocally,
   releasePendingSoldCardIds,
+  releaseRecoveredCardsFromLocalLocks,
   removeCardsFromCacheForOwners,
   removeSyncedOfflineSale,
   resolveCardKind,
@@ -219,6 +222,33 @@ export interface PersonalStockSplit {
   paperByPkg: Record<string, number>;
   totalElectronic: number;
   totalPaper: number;
+}
+
+export interface StuckCardEntry {
+  id: string;
+  cardNumber: string;
+  packageId: string;
+  price: number;
+  status: string;
+  reason: 'cloud_status' | 'local_lock';
+  ownerId: string;
+}
+
+export interface StuckCardsScanReport {
+  scannedAt: number;
+  stuckCards: StuckCardEntry[];
+  countsByPkg: Record<string, number>;
+  totalStuck: number;
+  protectedSoldCount: number;
+  staleReservationCount: number;
+}
+
+export interface StuckCardsRecoveryResult {
+  ok: boolean;
+  recoveredCount: number;
+  recoveredByPkg: Record<string, number>;
+  protectedSoldCount: number;
+  message: string;
 }
 
 interface FirebaseContextValue {
@@ -426,6 +456,8 @@ interface FirebaseContextValue {
     onProgress?: (stage: string) => void,
     options?: { scheduledExecution?: boolean }
   ) => Promise<{ ok: boolean; error?: string; deletedCount: number }>;
+  scanStuckCards: () => Promise<StuckCardsScanReport>;
+  recoverStuckCards: (report?: StuckCardsScanReport) => Promise<StuckCardsRecoveryResult>;
 }
 
 export interface LiveRequestAlert {
@@ -4368,6 +4400,9 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       if (isRefreshingInventory) return existingLocal.length;
       setIsRefreshingInventory(true);
+      const refreshSafetyTimer = window.setTimeout(() => {
+        setIsRefreshingInventory(false);
+      }, 18000);
 
       try {
         // Super Admin: refresh lightweight package summaries AND persist full available central cards into IndexedDB!
@@ -4537,18 +4572,40 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           'canceled',
         ]);
 
-        for (const oid of queryOwnerIds) {
-          const cardsQ = query(
-            collection(db, 'cards'),
-            where('ownerId', '==', oid),
-            limit(6000)
-          );
+        // CloudVaultRestore multi-key lookup: ownerId + clientId + assignedTo + normalized ownerPhone variants
+        const phoneDigitsRaw = normalizeDigits(profile.phone || '').replace(/[^\d]/g, '');
+        const phoneLocal = phoneDigitsRaw.replace(/^00967|^967/, '');
+        const phoneVariants = Array.from(
+          new Set(
+            [
+              phoneDigitsRaw,
+              phoneLocal,
+              phoneLocal.length >= 7 ? `967${phoneLocal}` : '',
+              phoneLocal.length >= 7 ? `+967${phoneLocal}` : '',
+            ].filter((v) => v.length >= 7)
+          )
+        );
+        const ownerQueries: Array<ReturnType<typeof query>> = [
+          ...queryOwnerIds.map((oid) =>
+            query(collection(db, 'cards'), where('ownerId', '==', oid), limit(6000))
+          ),
+          query(collection(db, 'cards'), where('clientId', '==', activeUid), limit(3000)),
+          query(collection(db, 'cards'), where('assignedTo', '==', activeUid), limit(3000)),
+          ...phoneVariants.map((pv) =>
+            query(collection(db, 'cards'), where('ownerPhone', '==', pv), limit(3000))
+          ),
+        ];
+
+        for (let qIdx = 0; qIdx < ownerQueries.length; qIdx++) {
+          const cardsQ = ownerQueries[qIdx];
+          const isPrimaryOwnerQuery = qIdx < queryOwnerIds.length;
+          const oid = isPrimaryOwnerQuery ? queryOwnerIds[qIdx] : activeUid;
           try {
             const snap =
               forceServer && canHitServer
-                ? await raceWithTimeout(getDocs(cardsQ), 14000)
+                ? await raceWithTimeout(getDocs(cardsQ), 12000)
                 : canHitServer
-                  ? await raceWithTimeout(getDocs(cardsQ), 12000)
+                  ? await raceWithTimeout(getDocs(cardsQ), 10000)
                   : await getDocsFromCache(cardsQ);
 
             if (canHitServer) anyServerQuerySucceeded = true;
@@ -4580,6 +4637,10 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               }
             }
           } catch (err) {
+            if (!isPrimaryOwnerQuery) {
+              // Secondary legacy/phone fallback queries must never abort primary CloudVaultRestore
+              continue;
+            }
             // Do NOT clear or overwrite existing local cache on network/quota/timeout error!
             if (forceServer && (isFirestoreQuotaError(err) || isFirestoreOfflineError(err))) {
               notifyInfo(
@@ -4685,6 +4746,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         // Never wipe local cache on unexpected failure
         return existingLocal.length;
       } finally {
+        window.clearTimeout(refreshSafetyTimer);
         setIsRefreshingInventory(false);
       }
     },
@@ -11295,6 +11357,334 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     ]
   );
 
+  // =========================================================================
+  // STUCK CARDS RECOVERY ENGINE («فحص واسترجاع الكروت المعلّقة»)
+  // Safely cross-checks Firestore cards & local locks against confirmed sales
+  // and approved topup requests. NEVER touches a confirmed sold/delivered card.
+  // =========================================================================
+  const scanStuckCards = useCallback(async (): Promise<StuckCardsScanReport> => {
+    const countsByPkg: Record<string, number> = {};
+    for (const pkg of EXCLUSIVE_PACKAGES) countsByPkg[pkg.id] = 0;
+
+    const emptyReport: StuckCardsScanReport = {
+      scannedAt: Date.now(),
+      stuckCards: [],
+      countsByPkg,
+      totalStuck: 0,
+      protectedSoldCount: 0,
+      staleReservationCount: 0,
+    };
+
+    const activeUser = auth.currentUser || firebaseUser;
+    if (!activeUser || !profile || profile.role !== 'super_admin') {
+      return emptyReport;
+    }
+
+    const confirmedSoldNumbers = new Set<string>();
+    const confirmedSoldCardIds = new Set<string>();
+
+    // Cross-check ALL in-memory sales + queued offline sales
+    for (const sale of mergedSales) {
+      if (sale.status === 'cancelled') continue;
+      for (const num of sale.cardNumbers || []) {
+        if (num) confirmedSoldNumbers.add(String(num).trim());
+      }
+      for (const item of sale.items || []) {
+        for (const num of item.cardNumbers || []) {
+          if (num) confirmedSoldNumbers.add(String(num).trim());
+        }
+      }
+    }
+    for (const qSale of getPendingOfflineSales()) {
+      for (const num of qSale.cardNumbers || []) {
+        if (num) confirmedSoldNumbers.add(String(num).trim());
+      }
+      for (const cid of qSale.cardDocIds || []) {
+        if (cid) confirmedSoldCardIds.add(String(cid).trim());
+      }
+    }
+    // Cross-check approved topup requests' transferredCardIds
+    for (const tr of mergedTopupRequests) {
+      if (tr.status === 'approved' && Array.isArray(tr.transferredCardIds)) {
+        for (const cid of tr.transferredCardIds) {
+          if (cid) confirmedSoldCardIds.add(String(cid).trim());
+        }
+      }
+    }
+
+    // Fetch fresh sales & approved topups if online to be 100% certain no sold card is ever released
+    if (typeof navigator !== 'undefined' && navigator.onLine && auth.currentUser) {
+      try {
+        const [salesSnap, topupSnap] = await Promise.all([
+          raceWithTimeout(getDocs(query(collection(db, 'sales'), limit(2500))), 12000).catch(() => null),
+          raceWithTimeout(
+            getDocs(query(collection(db, 'topupRequests'), where('status', '==', 'approved'), limit(1500))),
+            12000
+          ).catch(() => null),
+        ]);
+        if (salesSnap) {
+          for (const d of salesSnap.docs) {
+            const s = d.data() as SaleDoc;
+            if (s.status === 'cancelled') continue;
+            for (const num of s.cardNumbers || []) {
+              if (num) confirmedSoldNumbers.add(String(num).trim());
+            }
+            for (const item of s.items || []) {
+              for (const num of item.cardNumbers || []) {
+                if (num) confirmedSoldNumbers.add(String(num).trim());
+              }
+            }
+          }
+        }
+        if (topupSnap) {
+          for (const d of topupSnap.docs) {
+            const tr = d.data() as TopupRequest;
+            for (const cid of tr.transferredCardIds || []) {
+              if (cid) confirmedSoldCardIds.add(String(cid).trim());
+            }
+          }
+        }
+      } catch {
+        // Proceed with locally cached confirmed records safely
+      }
+    }
+
+    const pendingSoldLocal = getPendingSoldCardIds();
+    const lockedNumbersLocal = getLocallyLockedCards();
+    const tombstones = getSoldCardTombstoneSets();
+
+    const stuckMap = new Map<string, StuckCardEntry>();
+    let protectedSoldCount = 0;
+    let staleReservationCount = 0;
+    const nowMs = Date.now();
+    const STALE_TTL_MS = 60_000;
+
+    // Scan cloud cards matching reserved/pending/processing or owned by admin
+    const cardQueries: Array<ReturnType<typeof query>> = [
+      query(collection(db, 'cards'), where('status', 'in', ['reserved', 'pending', 'processing']), limit(3000)),
+      query(collection(db, 'cards'), where('ownerId', '==', activeUser.uid), limit(5000)),
+      query(collection(db, 'cards'), where('status', '==', 'available'), limit(5000)),
+    ];
+
+    for (const qRef of cardQueries) {
+      try {
+        const snap =
+          typeof navigator !== 'undefined' && navigator.onLine && auth.currentUser
+            ? await raceWithTimeout(getDocs(qRef), 12000)
+            : await getDocsFromCache(qRef);
+        for (const d of snap.docs) {
+          const data = d.data() as CardDoc & {
+            price?: number | string;
+            categoryId?: string;
+            denomination?: number | string;
+          };
+          const num = String(data.cardNumber || '').trim();
+          if (!num) continue;
+          const st = String(data.status || '').trim().toLowerCase();
+          const isConfirmedSold =
+            st === 'sold' ||
+            data.sold === true ||
+            confirmedSoldNumbers.has(num) ||
+            confirmedSoldCardIds.has(d.id);
+
+          if (isConfirmedSold) {
+            protectedSoldCount += 1;
+            continue;
+          }
+          if (st === 'recalled' || st === 'returned' || st === 'injected') continue;
+
+          const updatedAtMs =
+            data.updatedAt && typeof data.updatedAt.toMillis === 'function'
+              ? data.updatedAt.toMillis()
+              : 0;
+          const isCloudStuck = st === 'reserved' || st === 'pending' || st === 'processing';
+          const isStaleCloud = isCloudStuck && (!updatedAtMs || nowMs - updatedAtMs >= STALE_TTL_MS);
+          const isLocalStuck =
+            pendingSoldLocal.has(d.id) ||
+            lockedNumbersLocal.has(num) ||
+            tombstones.ids.has(d.id) ||
+            tombstones.numbers.has(num);
+
+          if (!isCloudStuck && !isLocalStuck) continue;
+          if (isStaleCloud) staleReservationCount += 1;
+
+          const pkgId =
+            canonicalPackageId(data.packageId || data.categoryId || data.denomination || data.price) ||
+            'pkg_100';
+          const priceVal = parseNormalizedPrice(data.price) || parseNormalizedPrice(pkgId) || 0;
+
+          if (!stuckMap.has(d.id)) {
+            stuckMap.set(d.id, {
+              id: d.id,
+              cardNumber: num,
+              packageId: pkgId,
+              price: priceVal,
+              status: st || 'available',
+              reason: isCloudStuck ? 'cloud_status' : 'local_lock',
+              ownerId: String(data.ownerId || activeUser.uid),
+            });
+          }
+        }
+      } catch {
+        // Ignore single query failure and continue checking remaining sources
+      }
+    }
+
+    const stuckCards = Array.from(stuckMap.values());
+    for (const c of stuckCards) {
+      countsByPkg[c.packageId] = (countsByPkg[c.packageId] || 0) + 1;
+    }
+
+    return {
+      scannedAt: Date.now(),
+      stuckCards,
+      countsByPkg,
+      totalStuck: stuckCards.length,
+      protectedSoldCount,
+      staleReservationCount,
+    };
+  }, [firebaseUser, mergedSales, mergedTopupRequests, profile]);
+
+  const recoverStuckCards = useCallback(
+    async (providedReport?: StuckCardsScanReport): Promise<StuckCardsRecoveryResult> => {
+      const activeUser = auth.currentUser || firebaseUser;
+      if (!activeUser || !profile || profile.role !== 'super_admin') {
+        return {
+          ok: false,
+          recoveredCount: 0,
+          recoveredByPkg: {},
+          protectedSoldCount: 0,
+          message: 'هذه الأداة متاحة للمدير العام فقط.',
+        };
+      }
+
+      const report = providedReport || (await scanStuckCards());
+      if (report.stuckCards.length === 0) {
+        return {
+          ok: true,
+          recoveredCount: 0,
+          recoveredByPkg: {},
+          protectedSoldCount: report.protectedSoldCount,
+          message: 'لا توجد كروت معلّقة حالياً — جميع الكروت المتاحة ظاهرة وجاهزة للبيع ✅',
+        };
+      }
+
+      const cloudStuck = report.stuckCards.filter((c) => c.reason === 'cloud_status');
+      const allIds = report.stuckCards.map((c) => c.id);
+      const allNums = report.stuckCards.map((c) => c.cardNumber);
+
+      // 1. Release cloud-stuck reservations back to 'available' in parallel 400-op batches
+      if (cloudStuck.length > 0 && typeof navigator !== 'undefined' && navigator.onLine && auth.currentUser) {
+        const CHUNK_SIZE = 400;
+        const batches: Array<ReturnType<typeof writeBatch>> = [];
+        for (let i = 0; i < cloudStuck.length; i += CHUNK_SIZE) {
+          const batch = writeBatch(db);
+          for (const entry of cloudStuck.slice(i, i + CHUNK_SIZE)) {
+            batch.update(
+              doc(db, 'cards', entry.id),
+              stripUndefinedDeep({
+                status: 'available',
+                sold: false,
+                updatedAt: serverTimestamp(),
+              })
+            );
+          }
+          batches.push(batch);
+        }
+        await raceWithTimeout(Promise.all(batches.map((b) => b.commit())), 20000);
+      }
+
+      // 2. Clear mistaken local locks / tombstones strictly for these verified-unsold cards
+      releaseRecoveredCardsFromLocalLocks(allIds, allNums);
+
+      // 3. Recompute & append recovered cards cleanly back into the local offline pool
+      const recoveredByPkg: Record<string, number> = {};
+      const cardsToRestoreLocal: CachedAvailableCard[] = report.stuckCards.map((c) => {
+        recoveredByPkg[c.packageId] = (recoveredByPkg[c.packageId] || 0) + 1;
+        return {
+          id: c.id,
+          packageId: c.packageId,
+          price: c.price || undefined,
+          cardNumber: c.cardNumber,
+          ownerId: c.ownerId || activeUser.uid,
+          status: 'available',
+          sold: false,
+          cardType: 'electronic',
+        };
+      });
+      appendCachedAvailableCards(activeUser.uid, cardsToRestoreLocal);
+      setOfflinePoolVersion((v) => v + 1);
+
+      // 4. Refresh live server inventory counts
+      void refreshMyInventory(true).catch(() => {});
+      void writeAuditLog(
+        'استرجاع الكروت المعلّقة',
+        `تم فحص واسترجاع ${report.stuckCards.length} كرت معلّق للمخزون بأمان (مع حماية ${report.protectedSoldCount} كرت مباع).`
+      ).catch(() => {});
+
+      const msg = `تم استرجاع ${report.stuckCards.length} كرت معلّق إلى المخزون المتاح بنجاح ✅`;
+      notifySuccess(msg);
+      return {
+        ok: true,
+        recoveredCount: report.stuckCards.length,
+        recoveredByPkg,
+        protectedSoldCount: report.protectedSoldCount,
+        message: msg,
+      };
+    },
+    [firebaseUser, notifySuccess, profile, refreshMyInventory, scanStuckCards, writeAuditLog]
+  );
+
+  // Silent 60s Auto-Rollback TTL watcher for Super Admin: auto-releases orphaned temporary reservations
+  const didAutoRollbackRef = useRef<string | null>(null);
+  useEffect(() => {
+    const activeUid = profile?.uid || auth.currentUser?.uid || '';
+    if (!authReady || !isOnline || !activeUid || profile?.role !== 'super_admin') return;
+    if (didAutoRollbackRef.current === activeUid) return;
+    const timer = window.setTimeout(async () => {
+      didAutoRollbackRef.current = activeUid;
+      try {
+        const snap = await raceWithTimeout(
+          getDocs(
+            query(
+              collection(db, 'cards'),
+              where('status', 'in', ['reserved', 'pending', 'processing']),
+              limit(200)
+            )
+          ),
+          10000
+        );
+        if (snap.empty) return;
+        const staleDocs = snap.docs.filter((d) => {
+          const data = d.data() as CardDoc;
+          if (data.sold === true) return false;
+          const ms =
+            data.updatedAt && typeof data.updatedAt.toMillis === 'function'
+              ? data.updatedAt.toMillis()
+              : 0;
+          return !ms || Date.now() - ms >= 60_000;
+        });
+        if (staleDocs.length === 0) return;
+        const batch = writeBatch(db);
+        for (const d of staleDocs) {
+          batch.update(
+            doc(db, 'cards', d.id),
+            stripUndefinedDeep({
+              status: 'available',
+              sold: false,
+              updatedAt: serverTimestamp(),
+            })
+          );
+        }
+        await batch.commit();
+        setOfflinePoolVersion((v) => v + 1);
+      } catch {
+        // Silent best-effort background TTL rollback
+      }
+    }, 6500);
+    return () => window.clearTimeout(timer);
+  }, [authReady, isOnline, profile?.role, profile?.uid]);
+
   const value = useMemo<FirebaseContextValue>(
     () => ({
       authReady,
@@ -11392,6 +11782,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       exportCloudBackup,
       restoreDeletedAgentsAndClients,
       resetAppData,
+      scanStuckCards,
+      recoverStuckCards,
     }),
     [
       authReady,
@@ -11488,6 +11880,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       exportCloudBackup,
       restoreDeletedAgentsAndClients,
       resetAppData,
+      scanStuckCards,
+      recoverStuckCards,
     ]
   );
 

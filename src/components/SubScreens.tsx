@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -65,62 +65,23 @@ import {
   type HeroSlideConfig,
 } from '../types/taibah';
 
-// Code Splitting — secondary sub-screens lazy-loaded & preloaded silently in background
-const loadSalesList = () =>
-  import('./SalesListScreen').then((m) => ({ default: m.SalesListScreen }));
-const loadWholesaleCards = () =>
-  import('./WholesaleCardsScreen').then((m) => ({ default: m.WholesaleCardsScreen }));
-const loadCustomersLedger = () =>
-  import('./CustomersLedgerScreen').then((m) => ({ default: m.CustomersLedgerScreen }));
-const loadPackagesImport = () =>
-  import('./PackagesImportScreen').then((m) => ({ default: m.PackagesImportScreen }));
-const loadTopupRequests = () =>
-  import('./TopupRequestsScreen').then((m) => ({ default: m.TopupRequestsScreen }));
-const loadAgentsManagement = () =>
-  import('./AgentsManagementScreen').then((m) => ({ default: m.AgentsManagementScreen }));
-const loadReportsCenter = () =>
-  import('./ReportsCenterScreen').then((m) => ({ default: m.ReportsCenterScreen }));
-const loadRecallCardsPanel = () =>
-  import('./RecallCardsPanel').then((m) => ({ default: m.RecallCardsPanel }));
-const loadStockCount = () =>
-  import('./StockCountScreen').then((m) => ({ default: m.StockCountScreen }));
-const loadTaskScheduler = () =>
-  import('./TaskScheduler').then((m) => ({ default: m.TaskScheduler }));
-const loadTotalAccounts = () =>
-  import('./TotalAccountsScreen').then((m) => ({ default: m.TotalAccountsScreen }));
+import { SalesListScreen } from './SalesListScreen';
+import { WholesaleCardsScreen } from './WholesaleCardsScreen';
+import { CustomersLedgerScreen } from './CustomersLedgerScreen';
+import { PackagesImportScreen } from './PackagesImportScreen';
+import { TopupRequestsScreen } from './TopupRequestsScreen';
+import { AgentsManagementScreen } from './AgentsManagementScreen';
+import { ReportsCenterScreen } from './ReportsCenterScreen';
+import { RecallCardsPanel } from './RecallCardsPanel';
+import { StockCountScreen } from './StockCountScreen';
+import { TaskScheduler } from './TaskScheduler';
+import { TotalAccountsScreen } from './TotalAccountsScreen';
 
-const SalesListScreen = lazy(loadSalesList);
-const WholesaleCardsScreen = lazy(loadWholesaleCards);
-const CustomersLedgerScreen = lazy(loadCustomersLedger);
-const PackagesImportScreen = lazy(loadPackagesImport);
-const TopupRequestsScreen = lazy(loadTopupRequests);
-const AgentsManagementScreen = lazy(loadAgentsManagement);
-const ReportsCenterScreen = lazy(loadReportsCenter);
-const RecallCardsPanel = lazy(loadRecallCardsPanel);
-const StockCountScreen = lazy(loadStockCount);
-const TaskScheduler = lazy(loadTaskScheduler);
-const TotalAccountsScreen = lazy(loadTotalAccounts);
-
-let preloadedOnce = false;
+// Direct eager imports eliminate ChunkLoadError across native OTA updates and weak networks.
+// Heavy export/import libraries (pdfjs, xlsx, tesseract, jspdf, html2canvas) remain dynamically imported.
 export function preloadCoreSubScreens(): void {
-  if (preloadedOnce) return;
-  preloadedOnce = true;
-  void Promise.allSettled([
-    loadSalesList(),
-    loadStockCount(),
-    loadWholesaleCards(),
-    loadCustomersLedger(),
-    loadTopupRequests(),
-    loadReportsCenter(),
-  ]);
+  // No-op: all core sub-screens are bundled directly for instant, zero-error navigation.
 }
-
-const LazyFallback: React.FC = () => (
-  <div className="py-12 flex flex-col items-center justify-center gap-2 text-[#1A365D] dark:text-[#FDE68A]">
-    <Loader2 className="w-6 h-6 animate-spin" />
-    <span className="text-xs font-extrabold">جاري الفتح...</span>
-  </div>
-);
 
 /**
  * Compress an uploaded slider image on a canvas to lightweight JPEG DataURL (~35-65 KB)
@@ -172,7 +133,7 @@ const SubScreenShell: React.FC<SubScreenShellProps> = ({
 }) => (
   <div
     dir="rtl"
-    className="taibah-app-frame flex flex-col bg-slate-100 dark:bg-[#0B1220] text-slate-900 dark:text-slate-100"
+    className="taibah-app-frame flex flex-col bg-[#F5F8FC] dark:bg-[#0B1220] text-slate-900 dark:text-slate-100"
   >
     <header className="royal-header-3d relative px-3 border-b border-blue-300/35 shrink-0 z-30">
       <HeaderProgressBar />
@@ -429,9 +390,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
         subtitle="الكروت الإلكترونية والورقية المتوفرة بحسابك"
         onBack={onBack}
       >
-        <Suspense fallback={<LazyFallback />}>
-          <StockCountScreen hideNumbers={hideNumbers} />
-        </Suspense>
+        <StockCountScreen hideNumbers={hideNumbers} />
       </SubScreenShell>
     );
   }
@@ -443,9 +402,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
         subtitle={`— شبكة طيبة نت - ${SUPER_ADMIN_CONFIG.name} —`}
         onBack={onBack}
       >
-        <Suspense fallback={<LazyFallback />}>
-          <SalesListScreen hideNumbers={hideNumbers} onNavigate={onNavigate} />
-        </Suspense>
+        <SalesListScreen hideNumbers={hideNumbers} onNavigate={onNavigate} />
       </SubScreenShell>
     );
   }
@@ -469,9 +426,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
         subtitle="بيع الجملة والتسعير التلقائي ودعم التسليم على دفعات"
         onBack={onBack}
       >
-        <Suspense fallback={<LazyFallback />}>
-          <WholesaleCardsScreen mode="electronic" hideNumbers={hideNumbers} />
-        </Suspense>
+        <WholesaleCardsScreen mode="electronic" hideNumbers={hideNumbers} />
       </SubScreenShell>
     );
   }
@@ -487,9 +442,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
         }
         onBack={onBack}
       >
-        <Suspense fallback={<LazyFallback />}>
-          <RecallCardsPanel defaultExpanded />
-        </Suspense>
+        <RecallCardsPanel defaultExpanded />
       </SubScreenShell>
     );
   }
@@ -502,9 +455,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
           subtitle="سجل الفواتير والمبيعات • طباعة ومشاركة PDF وواتساب"
           onBack={onBack}
         >
-          <Suspense fallback={<LazyFallback />}>
-            <SalesListScreen hideNumbers={hideNumbers} onNavigate={onNavigate} />
-          </Suspense>
+          <SalesListScreen hideNumbers={hideNumbers} onNavigate={onNavigate} />
         </SubScreenShell>
       );
     }
@@ -514,9 +465,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
         subtitle="فواتير ورقية محاسبية مستقلة وطباعة رسمية بالشعار"
         onBack={onBack}
       >
-        <Suspense fallback={<LazyFallback />}>
-          <WholesaleCardsScreen mode="paper" hideNumbers={hideNumbers} />
-        </Suspense>
+        <WholesaleCardsScreen mode="paper" hideNumbers={hideNumbers} />
       </SubScreenShell>
     );
   }
@@ -528,9 +477,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
         subtitle="حسابات الشبكة والحسابات الخاصة وكشوف الحساب HD"
         onBack={onBack}
       >
-        <Suspense fallback={<LazyFallback />}>
-          <CustomersLedgerScreen hideNumbers={hideNumbers} onNavigate={onNavigate} />
-        </Suspense>
+        <CustomersLedgerScreen hideNumbers={hideNumbers} onNavigate={onNavigate} />
       </SubScreenShell>
     );
   }
@@ -542,9 +489,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
         subtitle="كم عند الوكلاء والعملاء • سندات القبض والخصم الفوري"
         onBack={onBack}
       >
-        <Suspense fallback={<LazyFallback />}>
-          <TotalAccountsScreen hideNumbers={hideNumbers} />
-        </Suspense>
+        <TotalAccountsScreen hideNumbers={hideNumbers} />
       </SubScreenShell>
     );
   }
@@ -556,9 +501,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
         subtitle="استيراد فائق السرعة (PDF • Excel • CSV • TXT • OCR)"
         onBack={onBack}
       >
-        <Suspense fallback={<LazyFallback />}>
-          <PackagesImportScreen hideNumbers={hideNumbers} />
-        </Suspense>
+        <PackagesImportScreen hideNumbers={hideNumbers} />
       </SubScreenShell>
     );
   }
@@ -570,9 +513,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
         subtitle="التغذية اللحظية للوكلاء ونقاط البيع"
         onBack={onBack}
       >
-        <Suspense fallback={<LazyFallback />}>
-          <TopupRequestsScreen hideNumbers={hideNumbers} />
-        </Suspense>
+        <TopupRequestsScreen hideNumbers={hideNumbers} />
       </SubScreenShell>
     );
   }
@@ -584,9 +525,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
         subtitle="الهرمية • الانضمام الفوري • الترقية والتنزيل والنقل"
         onBack={onBack}
       >
-        <Suspense fallback={<LazyFallback />}>
-          <AgentsManagementScreen hideNumbers={hideNumbers} onNavigate={onNavigate} />
-        </Suspense>
+        <AgentsManagementScreen hideNumbers={hideNumbers} onNavigate={onNavigate} />
       </SubScreenShell>
     );
   }
@@ -599,9 +538,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
         onBack={onBack}
         fixedViewport
       >
-        <Suspense fallback={<LazyFallback />}>
-          <ReportsCenterScreen hideNumbers={hideNumbers} onNavigate={onNavigate} />
-        </Suspense>
+        <ReportsCenterScreen hideNumbers={hideNumbers} onNavigate={onNavigate} />
       </SubScreenShell>
     );
   }
@@ -1055,11 +992,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
           </div>
 
           {/* Super Admin & Agent ONLY: Recall Unsold Cards (strictly isolated to Agent's own linked clients) */}
-          {isAdminOrAgent && (
-            <Suspense fallback={<LazyFallback />}>
-              <RecallCardsPanel />
-            </Suspense>
-          )}
+          {isAdminOrAgent && <RecallCardsPanel />}
 
           {/* App Updates Section (Visible to ALL users: Admin, Agent, Client) */}
           <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] dark:border-blue-500/45 p-3.5 shadow-md space-y-2.5">
@@ -1990,9 +1923,7 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
         subtitle="جدولة تصفير البيانات وإرسال التقارير الشهرية والنسخ الاحتياطي عبر Firestore"
         onBack={onBack}
       >
-        <Suspense fallback={<LazyFallback />}>
-          <TaskScheduler hideNumbers={hideNumbers} />
-        </Suspense>
+        <TaskScheduler hideNumbers={hideNumbers} />
       </SubScreenShell>
     );
   }

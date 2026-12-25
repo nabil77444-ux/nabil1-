@@ -282,6 +282,7 @@ def patch_manifest() -> None:
         xml = f.read()
 
     xml = ensure_tag_attr(xml, "application", "android:hardwareAccelerated", "true")
+    xml = ensure_tag_attr(xml, "application", "android:extractNativeLibs", "false")
     xml = ensure_tag_attr(xml, "activity", "android:hardwareAccelerated", "true")
     xml = ensure_tag_attr(xml, "activity", "android:windowSoftInputMode", "adjustResize")
 
@@ -362,6 +363,15 @@ def patch_gradle_build_config() -> None:
         txt = re.sub(
             r"(defaultConfig\s*\{)",
             r'\1\n        resConfigs "ar", "en"',
+            txt,
+            count=1,
+        )
+
+    # Restrict native ABIs to arm64-v8a & armeabi-v7a for lean, fast-installing APKs
+    if "abiFilters" not in txt:
+        txt = re.sub(
+            r"(defaultConfig\s*\{)",
+            r'\1\n        ndk {\n            abiFilters "arm64-v8a", "armeabi-v7a"\n        }',
             txt,
             count=1,
         )

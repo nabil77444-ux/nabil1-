@@ -295,7 +295,7 @@ service cloud.firestore {
         ]) &&
         isValidString(data.packageId, 1, 64) &&
         data.cardNumber is string && data.cardNumber.size() >= 10 && data.cardNumber.size() <= 11 && data.cardNumber.matches('^[0-9]{10,11}$') &&
-        data.status in ['available', 'assigned_to_agent', 'assigned', 'transferred', 'sold', 'returned', 'recalled', 'injected'] &&
+        data.status in ['available', 'assigned_to_agent', 'assigned', 'transferred', 'sold', 'returned', 'recalled', 'injected', 'reserved', 'pending', 'processing'] &&
         isValidId(data.ownerId) &&
         (!('ownerPhone' in data) || isValidString(data.ownerPhone, 0, 32)) &&
         (!('ownerName' in data) || isValidString(data.ownerName, 0, 128)) &&
@@ -823,6 +823,11 @@ service cloud.firestore {
         (('clientId' in existing()) && existing().clientId == request.auth.uid) ||
         (('assignedTo' in existing()) && existing().assignedTo == request.auth.uid) ||
         (('agentId' in existing()) && existing().agentId == request.auth.uid) ||
+        (('ownerPhone' in existing()) && existing().ownerPhone is string && existing().ownerPhone.size() >= 7 && (
+          (authPhoneFromTaibahEmail().size() >= 7 && existing().ownerPhone == authPhoneFromTaibahEmail()) ||
+          (authPhoneRaw().size() >= 7 && existing().ownerPhone == authPhoneRaw()) ||
+          (authPhoneLocal().size() >= 7 && existing().ownerPhone == authPhoneLocal())
+        )) ||
         isParentAgentOfOwner(existing().ownerId)
       );
       allow list: if isSignedIn() && (
@@ -831,7 +836,12 @@ service cloud.firestore {
         (('clientId' in resource.data) && resource.data.clientId == request.auth.uid) ||
         (('assignedTo' in resource.data) && resource.data.assignedTo == request.auth.uid) ||
         (('previousOwnerId' in resource.data) && resource.data.previousOwnerId == request.auth.uid) ||
-        (('agentId' in resource.data) && resource.data.agentId == request.auth.uid)
+        (('agentId' in resource.data) && resource.data.agentId == request.auth.uid) ||
+        (('ownerPhone' in resource.data) && resource.data.ownerPhone is string && resource.data.ownerPhone.size() >= 7 && (
+          (authPhoneFromTaibahEmail().size() >= 7 && resource.data.ownerPhone == authPhoneFromTaibahEmail()) ||
+          (authPhoneRaw().size() >= 7 && resource.data.ownerPhone == authPhoneRaw()) ||
+          (authPhoneLocal().size() >= 7 && resource.data.ownerPhone == authPhoneLocal())
+        ))
       );
       allow create: if isValidId(cardId) && isValidCardDoc(incoming()) && isSuperAdmin() &&
         incoming().createdAt == request.time &&

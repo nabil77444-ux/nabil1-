@@ -76,9 +76,9 @@ export const PackageCardTile: React.FC<PackageCardTileProps> = React.memo(
 
     return (
       <div
-        className={`royal-card-frame rounded-2xl border-2 ${theme.border} ${theme.cardBg} ${
+        className={`royal-card-frame rounded-2xl border ${theme.border} ${theme.cardBg} ${
           compact ? 'p-1.5 gap-1' : 'p-1.5 sm:p-2 gap-1.5'
-        } flex flex-col justify-between transition-transform ${
+        } flex flex-col justify-between transition-transform shadow-sm ${
           safeQty > 0 ? 'ring-2 ring-[#2563EB]' : ''
         }`}
       >
@@ -114,12 +114,12 @@ export const PackageCardTile: React.FC<PackageCardTileProps> = React.memo(
             <span
               className={`shrink-0 px-1.5 py-0.5 rounded-full ${
                 compact ? 'text-[8.5px] sm:text-[9.5px]' : 'text-[9px] sm:text-[10px]'
-              } font-extrabold border-[1.5px] tabular-nums whitespace-nowrap leading-none ${
+              } font-extrabold border tabular-nums whitespace-nowrap leading-none ${
                 stockZero
-                  ? 'bg-red-50 dark:bg-red-950/80 border-red-500 text-red-700 dark:text-red-300'
+                  ? 'bg-red-50 dark:bg-red-950/80 border-red-300 dark:border-red-600 text-red-700 dark:text-red-300'
                   : stockLow
-                    ? 'bg-amber-50 dark:bg-amber-950/80 border-amber-500 text-amber-800 dark:text-amber-300'
-                    : 'bg-emerald-50 dark:bg-emerald-950/80 border-emerald-600 text-emerald-800 dark:text-emerald-300'
+                    ? 'bg-amber-50 dark:bg-amber-950/80 border-amber-300 dark:border-amber-600 text-amber-800 dark:text-amber-300'
+                    : 'bg-emerald-50 dark:bg-emerald-950/80 border-emerald-300 dark:border-emerald-600 text-emerald-800 dark:text-emerald-300'
               }`}
             >
               {stockZero
@@ -139,22 +139,22 @@ export const PackageCardTile: React.FC<PackageCardTileProps> = React.memo(
             className={`w-full py-0.5 px-2 rounded-lg text-[9.5px] font-extrabold border flex items-center justify-center gap-1 transition-colors ${
               stockZero
                 ? 'bg-red-600 hover:bg-red-700 border-red-700 text-white'
-                : 'bg-amber-100 hover:bg-amber-200 dark:bg-amber-950/60 border-amber-500 text-amber-900 dark:text-amber-200'
+                : 'bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 border-amber-300 text-amber-900 dark:text-amber-200'
             }`}
           >
             <span>+ اطلب تغذية لهذه الباقة</span>
           </button>
         )}
 
-        {/* Clean White Inner Box: 2×2 Grid with crisp colored borders */}
+        {/* Clean White Inner Box: 2×2 Grid with soft calm borders */}
         <div
           className={`rounded-xl bg-white dark:bg-slate-900/95 ${
             compact ? 'p-0.5' : 'p-1'
-          } shadow-inner border-[1.5px] border-[#163269]/45 dark:border-blue-500/45`}
+          } border border-slate-200/80 dark:border-blue-500/30`}
         >
           <div className={`grid grid-cols-2 ${compact ? 'gap-0.5' : 'gap-1'} text-center`}>
-            <div className="rounded-lg border-[1.5px] border-[#1A365D]/30 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/90 py-0.5 px-1">
-              <div className="text-[8px] font-bold text-slate-600 dark:text-slate-300 leading-tight">
+            <div className="rounded-lg border border-slate-200/70 dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800/90 py-0.5 px-1">
+              <div className="text-[8px] font-bold text-slate-500 dark:text-slate-300 leading-tight">
                 السعر
               </div>
               <div
