@@ -52,6 +52,8 @@ import { runSafeStorageCleanup } from '../services/storageCleanupService';
 import { DirectSaleScreen } from './DirectSaleScreen';
 import { ErrorBoundary } from './ErrorBoundary';
 import { HeaderProgressBar } from './HeaderProgressBar';
+import { GlobalSyncButton } from './GlobalSyncButton';
+import { CloudLinkSettingsCard } from './CloudLinkDiagnostics';
 import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_HERO_SLIDES,
@@ -156,6 +158,7 @@ const SubScreenShell: React.FC<SubScreenShellProps> = ({
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           {headerAction}
+          <GlobalSyncButton compact onDarkHeader />
           <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full p-0.5 bg-gradient-to-tr from-[#0F2147] via-[#93C5FD] to-[#2563EB] shrink-0 shadow">
             <div className="w-full h-full rounded-full bg-[#061124] flex items-center justify-center overflow-hidden p-0.5">
               <img
@@ -841,6 +844,9 @@ export const ActiveSubScreen: React.FC<ActiveSubScreenProps> = ({
         headerAction={settingsHeaderSyncIndicator}
       >
         <div className="space-y-3.5 pb-28 [padding-bottom:calc(7rem+env(safe-area-inset-bottom,0px))]">
+          {/* Cloud Link Diagnostics & Database Health Center */}
+          <CloudLinkSettingsCard onNavigate={onNavigate} />
+
           {/* Device & Security Preferences */}
           <div className="rounded-2xl bg-white dark:bg-slate-900 border-[1.5px] border-[#163269] dark:border-blue-500/45 p-3.5 shadow-md space-y-2.5">
             <h2 className="text-sm font-extrabold text-[#0F2147] dark:text-blue-200 flex items-center gap-2">

@@ -23,6 +23,10 @@ import { useFeedback } from '../lib/feedback';
 import { normalizeDigits } from '../lib/firebase';
 import { getPendingSoldCardIds, getSellableCardsForPackage } from '../lib/offlineCards';
 import {
+  syncDirectCustomersFromCloud,
+  upsertDirectCustomerCloud,
+} from '../services/trueSyncEngine';
+import {
   applyMessageTemplate,
   exportAsArabicPDF,
   exportAsHDImage,
@@ -261,6 +265,25 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
   const [pendingCustomerPick, setPendingCustomerPick] = useState<PendingCustomerPick | null>(null);
   const [customerPickerSearch, setCustomerPickerSearch] = useState('');
 
+  // Cloud-sync saved direct-sale customers so they survive app resets or switching phones
+  useEffect(() => {
+    const uid = profile?.uid;
+    if (!uid) return;
+    let cancelled = false;
+    void syncDirectCustomersFromCloud(uid, loadSavedDirectCustomers()).then((merged) => {
+      if (cancelled || !Array.isArray(merged) || merged.length === 0) return;
+      setSavedCustomers(merged);
+      try {
+        localStorage.setItem(SAVED_DIRECT_CUSTOMERS_KEY, JSON.stringify(merged.slice(0, 80)));
+      } catch {
+        // ignore storage quota errors
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [profile?.uid]);
+
   // Anti-double-click lock + Mandatory Repeat Sale Guard
   const saleLockRef = useRef(false);
   const recentSalesRef = useRef<RecentDirectSaleRecord[]>(loadRecentDirectSales());
@@ -366,10 +389,18 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
       recentSalesRef.current = updated;
       saveRecentDirectSales(updated);
       if ((cleanName && cleanName !== 'زبون مباشر') || cleanPhone) {
-        setSavedCustomers(saveDirectCustomerEntry(cleanName, cleanPhone));
+        const nextList = saveDirectCustomerEntry(cleanName, cleanPhone);
+        setSavedCustomers(nextList);
+        if (profile?.uid) {
+          const entryKey = (cleanPhone.replace(/[^\d]/g, '') || cleanName.toLowerCase()).slice(0, 80);
+          const savedEntry = nextList.find((c) => c.key === entryKey);
+          if (savedEntry) {
+            void upsertDirectCustomerCloud(profile.uid, savedEntry);
+          }
+        }
       }
     },
-    []
+    [profile?.uid]
   );
 
   // Unified saved customer suggestions (local direct buyers + ledger customers + managed users)

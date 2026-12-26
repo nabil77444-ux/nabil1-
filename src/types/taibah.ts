@@ -147,6 +147,7 @@ export interface CardDoc {
   saleType?: 'direct' | 'electronic_wholesale' | 'paper_invoice' | '';
   saleId?: string;
   batchId?: string;
+  transferBatchId?: string;
   recalledFrom?: string;
   previousOwnerId?: string;
   createdAt?: Timestamp;
@@ -299,10 +300,22 @@ export interface TopupLineItem {
   quantity: number;
 }
 
+export interface TopupShortageItem {
+  packageId: string;
+  price: number;
+  label: string;
+  requested: number;
+  available: number;
+}
+
 export interface TopupActionResult {
   ok: boolean;
   message?: string;
   transferredCount?: number;
+  actualTotalAmount?: number;
+  transferBatchId?: string;
+  needsPartialConfirm?: boolean;
+  shortages?: TopupShortageItem[];
 }
 
 export function isPendingTopupStatus(status?: string | null): boolean {
@@ -341,6 +354,9 @@ export interface TopupRequest {
   approvedAt?: Timestamp;
   transferredCardIds?: string[];
   transferredCount?: number;
+  transferBatchId?: string;
+  actualTotalAmount?: number;
+  requestedTotalCards?: number;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -385,6 +401,11 @@ export interface AuditLogDoc {
   actorName: string;
   action: string;
   details: string;
+  targetId?: string;
+  targetName?: string;
+  amount?: number;
+  cardCount?: number;
+  batchId?: string;
   createdAt?: Timestamp;
 }
 

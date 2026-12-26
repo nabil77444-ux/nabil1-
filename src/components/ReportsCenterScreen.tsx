@@ -24,6 +24,7 @@ import { useFirebase } from '../contexts/FirebaseContext';
 import { useFeedback } from '../lib/feedback';
 import { useDebounce } from '../hooks/useDebounce';
 import { db, isFirestoreInternalAssertionError, normalizeDigits } from '../lib/firebase';
+import { isQuotaExceededActive, trackFirestoreReads } from '../lib/quotaOptimizer';
 import { centralRealtimeStore } from '../services/centralRealtimeStore';
 import {
   buildUserIdentitySet,
@@ -621,6 +622,7 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
   const [liveCards, setLiveCards] = useState<CardDoc[]>([]);
   const [liveCardsReady, setLiveCardsReady] = useState(false);
   const [stockRefreshNonce, setStockRefreshNonce] = useState(0);
+  const [soldArchiveLimit, setSoldArchiveLimit] = useState(0);
 
   // Tab 3: Topup History state
   const [topupPeriod, setTopupPeriod] = useState<PeriodFilter>('all');
@@ -732,6 +734,9 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
       const unsub = onSnapshot(
         qRef,
         (snap) => {
+          if (!snap.metadata.fromCache) {
+            trackFirestoreReads(snap.docChanges().length, `reports_${bucketKey}`);
+          }
           const rows: CardDoc[] = [];
           snap.forEach((docSnap) => {
             rows.push({ ...(docSnap.data() as CardDoc), id: docSnap.id });
@@ -748,19 +753,31 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
       centralRealtimeStore.register(storeKey, unsub);
     };
 
-    if (isAdmin) {
-      subscribeQuery('admin_all', query(collection(db, 'cards'), limit(5000)));
-    } else if (isAgent) {
-      // Own cards already stream in FirebaseContext's `personal_cards` bucket;
-      // only attach non-overlapping agent network queries here.
-      subscribeQuery(
-        'agent_prev',
-        query(collection(db, 'cards'), where('previousOwnerId', '==', profile.uid), limit(3000))
-      );
-      subscribeQuery(
-        'agent_linked',
-        query(collection(db, 'cards'), where('agentId', '==', profile.uid), limit(3000))
-      );
+    if (!isQuotaExceededActive()) {
+      if (isAdmin) {
+        // Quota-safe: stream ONLY unsold available cards by default (never full sold archive!)
+        subscribeQuery(
+          'admin_available',
+          query(collection(db, 'cards'), where('status', '==', 'available'), limit(1000))
+        );
+        if (soldArchiveLimit > 0) {
+          subscribeQuery(
+            'admin_sold_archive',
+            query(collection(db, 'cards'), where('status', '==', 'sold'), limit(soldArchiveLimit))
+          );
+        }
+      } else if (isAgent) {
+        // Own cards already stream in FirebaseContext's `personal_cards` bucket;
+        // only attach bounded non-overlapping agent network queries here.
+        subscribeQuery(
+          'agent_prev',
+          query(collection(db, 'cards'), where('previousOwnerId', '==', profile.uid), limit(500))
+        );
+        subscribeQuery(
+          'agent_linked',
+          query(collection(db, 'cards'), where('agentId', '==', profile.uid), limit(500))
+        );
+      }
     }
     // Client role reads strictly from FirebaseContext's shared `personal_cards` stream (0 extra listeners!)
 
@@ -770,7 +787,7 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
         centralRealtimeStore.unregister(k);
       }
     };
-  }, [activeTab, isAdmin, isAgent, isOnline, profile, stockRefreshNonce]);
+  }, [activeTab, isAdmin, isAgent, isOnline, profile, stockRefreshNonce, soldArchiveLimit]);
 
   // ===========================================================================
   // TAB 1 DATA: «مبيعات الزبائن» (Consumer Sales Only — excludes wholesale!)
@@ -2093,18 +2110,29 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
                 </div>
               </div>
 
-              <button
-                type="button"
-                disabled={isRefreshingInventory}
-                onClick={() => {
-                  setStockRefreshNonce((n) => n + 1);
-                  void refreshMyInventory(true);
-                }}
-                className="shrink-0 min-h-[36px] px-3.5 rounded-xl bg-white text-[#0F2147] border border-blue-200 text-xs font-extrabold flex items-center gap-1.5 shadow-xs whitespace-nowrap"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 text-[#1D4ED8] ${isRefreshingInventory ? 'animate-spin' : ''}`} />
-                <span>تحديث</span>
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setSoldArchiveLimit((prev) => prev + 50)}
+                    className="shrink-0 min-h-[36px] px-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-blue-200/60 text-[11px] font-extrabold whitespace-nowrap"
+                  >
+                    {soldArchiveLimit > 0 ? `أرشيف مباع (+50)` : 'تحميل الأرشيف المباع'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={isRefreshingInventory}
+                  onClick={() => {
+                    setStockRefreshNonce((n) => n + 1);
+                    void refreshMyInventory(true);
+                  }}
+                  className="shrink-0 min-h-[36px] px-3.5 rounded-xl bg-white text-[#0F2147] border border-blue-200 text-xs font-extrabold flex items-center gap-1.5 shadow-xs whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-[#1D4ED8] ${isRefreshingInventory ? 'animate-spin' : ''}`} />
+                  <span>تحديث</span>
+                </button>
+              </div>
             </div>
 
             {/* Frame 1: Electronic Cards (3+3+2) */}

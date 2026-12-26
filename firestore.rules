@@ -291,7 +291,7 @@ service cloud.firestore {
           'packageId', 'cardNumber', 'status', 'ownerId', 'ownerDocId', 'ownerPhone', 'ownerName', 'ownerRole',
           'agentId', 'assignedBy', 'clientId', 'assignedTo', 'cardType', 'price',
           'soldTo', 'soldToName', 'soldToPhone', 'sold', 'assignedAt',
-          'saleType', 'saleId', 'batchId', 'recalledFrom', 'previousOwnerId', 'createdAt', 'updatedAt'
+          'saleType', 'saleId', 'batchId', 'transferBatchId', 'recalledFrom', 'previousOwnerId', 'createdAt', 'updatedAt'
         ]) &&
         isValidString(data.packageId, 1, 64) &&
         data.cardNumber is string && data.cardNumber.size() >= 10 && data.cardNumber.size() <= 11 && data.cardNumber.matches('^[0-9]{10,11}$') &&
@@ -315,6 +315,7 @@ service cloud.firestore {
         (!('saleType' in data) || data.saleType in ['direct', 'electronic_wholesale', 'paper_invoice', '']) &&
         (!('saleId' in data) || isValidString(data.saleId, 0, 128)) &&
         (!('batchId' in data) || isValidString(data.batchId, 0, 128)) &&
+        (!('transferBatchId' in data) || isValidString(data.transferBatchId, 0, 128)) &&
         (!('recalledFrom' in data) || isValidString(data.recalledFrom, 0, 128)) &&
         (!('previousOwnerId' in data) || isValidString(data.previousOwnerId, 0, 128)) &&
         data.createdAt is timestamp &&
@@ -382,7 +383,7 @@ service cloud.firestore {
           'targetId', 'targetAgentId', 'targetRole', 'targetName', 'items', 'totalCards', 'totalAmount',
           'status', 'rejectionReason', 'notes', 'processedBy', 'processedByName', 'processedByRole',
           'processedAt', 'approvedById', 'approvedByName', 'approvedAt',
-          'transferredCardIds', 'transferredCount', 'createdAt', 'updatedAt'
+          'transferredCardIds', 'transferredCount', 'transferBatchId', 'actualTotalAmount', 'requestedTotalCards', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.requesterId) &&
         isValidString(data.requesterName, 1, 100) &&
@@ -408,6 +409,9 @@ service cloud.firestore {
         (!('approvedAt' in data) || data.approvedAt is timestamp) &&
         (!('transferredCardIds' in data) || (data.transferredCardIds is list && data.transferredCardIds.size() <= 500 && (data.transferredCardIds.size() == 0 || (data.transferredCardIds[0] is string && data.transferredCardIds[0].size() <= 128)))) &&
         (!('transferredCount' in data) || (data.transferredCount is number && data.transferredCount >= 0)) &&
+        (!('transferBatchId' in data) || isValidString(data.transferBatchId, 0, 128)) &&
+        (!('actualTotalAmount' in data) || (data.actualTotalAmount is number && data.actualTotalAmount >= 0)) &&
+        (!('requestedTotalCards' in data) || (data.requestedTotalCards is number && data.requestedTotalCards >= 0)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -436,11 +440,16 @@ service cloud.firestore {
 
     function isValidAuditLogDoc(data) {
       return data.keys().hasAll(['actorId', 'actorName', 'action', 'details', 'createdAt']) &&
-        data.keys().hasOnly(['actorId', 'actorName', 'action', 'details', 'createdAt']) &&
+        data.keys().hasOnly(['actorId', 'actorName', 'action', 'details', 'targetId', 'targetName', 'amount', 'cardCount', 'batchId', 'createdAt']) &&
         isValidId(data.actorId) &&
         isValidString(data.actorName, 1, 100) &&
         isValidString(data.action, 1, 100) &&
         isValidString(data.details, 1, 500) &&
+        (!('targetId' in data) || isValidString(data.targetId, 0, 128)) &&
+        (!('targetName' in data) || isValidString(data.targetName, 0, 100)) &&
+        (!('amount' in data) || data.amount is number) &&
+        (!('cardCount' in data) || data.cardCount is number) &&
+        (!('batchId' in data) || isValidString(data.batchId, 0, 128)) &&
         data.createdAt is timestamp;
     }
 
@@ -865,7 +874,7 @@ service cloud.firestore {
               'packageId', 'status', 'ownerId', 'ownerDocId', 'ownerPhone', 'ownerName', 'ownerRole',
               'agentId', 'assignedBy', 'clientId', 'assignedTo', 'cardType', 'price',
               'soldTo', 'soldToName', 'soldToPhone', 'sold', 'assignedAt',
-              'saleType', 'saleId', 'previousOwnerId', 'updatedAt'
+              'saleType', 'saleId', 'transferBatchId', 'previousOwnerId', 'updatedAt'
             ])
           ) ||
           (
@@ -1021,7 +1030,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'rejectionReason', 'notes', 'processedBy', 'processedByName', 'processedByRole',
               'processedAt', 'approvedById', 'approvedByName', 'approvedAt',
-              'transferredCardIds', 'transferredCount', 'updatedAt'
+              'transferredCardIds', 'transferredCount', 'transferBatchId', 'actualTotalAmount', 'requestedTotalCards', 'updatedAt'
             ])
           )
         );
@@ -1313,6 +1322,35 @@ service cloud.firestore {
         );
       allow update: if false;
       allow delete: if isValidId(receiptId) && isSuperAdmin();
+    }
+
+    // =========================================================================
+    // 18. Direct-Sale Saved Customers (Cloud Mirror — Strict Owner Isolation)
+    // =========================================================================
+    function isValidDirectCustomerDoc(data) {
+      return data.keys().hasAll(['ownerId', 'customerKey', 'name', 'count', 'lastAtMs', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'customerKey', 'name', 'phone', 'count', 'lastAtMs', 'sourceLabel', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        isValidString(data.customerKey, 1, 80) &&
+        isValidString(data.name, 1, 100) &&
+        (!('phone' in data) || isValidString(data.phone, 0, 25)) &&
+        data.count is number && data.count >= 1 && data.count <= 1000000 &&
+        data.lastAtMs is number && data.lastAtMs >= 0 &&
+        (!('sourceLabel' in data) || isValidString(data.sourceLabel, 0, 40)) &&
+        data.updatedAt is timestamp;
+    }
+
+    match /directCustomers/{docId} {
+      allow get: if isValidId(docId) && isSignedIn() && (isSuperAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && (isSuperAdmin() || resource.data.ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isSignedIn() && isValidDirectCustomerDoc(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(docId) && isSignedIn() && isValidDirectCustomerDoc(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        (isSuperAdmin() || existing().ownerId == request.auth.uid) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(docId) && isSignedIn() && (isSuperAdmin() || existing().ownerId == request.auth.uid);
     }
   }
 }

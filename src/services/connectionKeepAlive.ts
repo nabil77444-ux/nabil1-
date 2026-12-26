@@ -1,6 +1,4 @@
 import { Capacitor } from '@capacitor/core';
-import { enableNetwork } from 'firebase/firestore';
-import { db } from '../lib/firebase';
 import { autoSyncEngine } from './autoSyncEngine';
 
 /**
@@ -44,9 +42,6 @@ class FirestoreConnectionKeepAlive {
 
     if (shouldRecoverNetwork) {
       this.wasOffline = false;
-      void enableNetwork(db).catch(() => {
-        // Safe to ignore if already enabled or temporarily offline
-      });
     }
 
     autoSyncEngine.scheduleSync(`keepalive_${reason}`, 350, false);

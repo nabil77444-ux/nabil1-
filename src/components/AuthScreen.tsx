@@ -465,7 +465,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = React.memo(function AuthScr
       }
     );
     return () => unsub();
-  }, [sessionUnlocked, firebaseUser, profile, notifySuccess]);
+  }, [sessionUnlocked, firebaseUser?.uid, profile?.uid, profile?.status, notifySuccess]);
 
   // Auto-heal guard ONLY after user explicitly unlocked the current session
   useEffect(() => {

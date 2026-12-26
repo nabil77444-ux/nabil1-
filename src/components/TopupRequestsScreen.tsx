@@ -12,6 +12,7 @@ import {
   Phone,
   Plus,
   Send,
+  ShieldCheck,
   UserCheck,
   X,
   XCircle,
@@ -33,6 +34,7 @@ import {
   type PackageDoc,
   type TopupLineItem,
   type TopupRequest,
+  type TopupShortageItem,
 } from '../types/taibah';
 
 interface TopupRequestsScreenProps {
@@ -84,6 +86,9 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
     submitTopupRequest,
     approveTopupRequest,
     rejectTopupRequest,
+    auditTopupRequestParity,
+    adjustTopupAmountToActual,
+    completeTopupShortage,
   } = useFirebase();
 
   const displayPackages = packages.length > 0 ? packages : (EXCLUSIVE_PACKAGES as PackageDoc[]);
@@ -293,8 +298,46 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
   const [rejectTarget, setRejectTarget] = useState<TopupRequest | null>(null);
   const [rejectReason, setRejectReason] = useState('');
 
+  // Partial-transfer confirmation modal (when real server stock < requested)
+  const [partialConfirm, setPartialConfirm] = useState<{
+    req: TopupRequest;
+    shortages: TopupShortageItem[];
+  } | null>(null);
+
+  // Admin parity audit modal («تدقيق التطابق»)
+  const [parityState, setParityState] = useState<{
+    req: TopupRequest;
+    loading: boolean;
+    busy: boolean;
+    report: Awaited<ReturnType<typeof auditTopupRequestParity>> | null;
+  } | null>(null);
+
+  const handleOpenParityAudit = async (req: TopupRequest) => {
+    setParityState({ req, loading: true, busy: false, report: null });
+    try {
+      const report = await auditTopupRequestParity(req);
+      setParityState({ req, loading: false, busy: false, report });
+    } catch {
+      setParityState({
+        req,
+        loading: false,
+        busy: false,
+        report: {
+          ok: false,
+          requestedTotal: req.requestedTotalCards || req.totalCards || 0,
+          deliveredTotal: req.transferredCount || 0,
+          missingTotal: Math.max(0, (req.requestedTotalCards || req.totalCards || 0) - (req.transferredCount || 0)),
+          requestedAmount: req.totalAmount || 0,
+          actualAmount: req.actualTotalAmount ?? req.totalAmount ?? 0,
+          items: [],
+          error: 'تعذر تدقيق الطلب حالياً، تحقق من الإنترنت.',
+        },
+      });
+    }
+  };
+
   // Safe per-request approve handler with guaranteed finally unlock + 22s UI fail-safe
-  const handleApproveRequest = async (req: TopupRequest) => {
+  const handleApproveRequest = async (req: TopupRequest, allowPartial = false) => {
     if (processingRequestId === req.id) return;
     setActionFeedback(null);
     setProcessingRequestId(req.id);
@@ -302,8 +345,13 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
     let safetyTimer: ReturnType<typeof setTimeout> | null = null;
     try {
       const result = await Promise.race([
-        approveTopupRequest(req),
-        new Promise<{ ok: false; message: string }>((resolve) => {
+        approveTopupRequest(req, allowPartial ? { allowPartial: true } : undefined),
+        new Promise<{
+          ok: false;
+          message: string;
+          needsPartialConfirm?: boolean;
+          shortages?: TopupShortageItem[];
+        }>((resolve) => {
           safetyTimer = setTimeout(() => {
             resolve({
               ok: false,
@@ -313,10 +361,13 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
         }),
       ]);
       if (result.ok) {
+        setPartialConfirm(null);
         setActionFeedback({
           type: 'success',
           text: result.message || 'تم قبول التغذية ونقل الكروت بنجاح',
         });
+      } else if (result.needsPartialConfirm && result.shortages && result.shortages.length > 0) {
+        setPartialConfirm({ req, shortages: result.shortages });
       } else if (result.message) {
         setActionFeedback({ type: 'error', text: result.message });
       }
@@ -1268,11 +1319,39 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                     )}
 
                     <div className="flex items-center justify-between text-xs font-extrabold tabular-nums">
-                      <span>الإجمالي: {req.totalCards} كرت</span>
+                      <span>
+                        الإجمالي:{' '}
+                        {req.status === 'approved' && typeof req.transferredCount === 'number'
+                          ? `${req.transferredCount} / ${req.requestedTotalCards || req.totalCards}`
+                          : req.totalCards}{' '}
+                        كرت
+                      </span>
                       <span className="text-emerald-700 dark:text-emerald-400">
-                        {formatYER(req.totalAmount, hideNumbers)}
+                        {formatYER(req.actualTotalAmount ?? req.totalAmount, hideNumbers)}
                       </span>
                     </div>
+
+                    {isAdmin && req.status === 'approved' && (
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        {req.transferBatchId ? (
+                          <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 truncate" dir="ltr">
+                            Batch: {req.transferBatchId.slice(-10)}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-bold text-slate-400">طلب سابق</span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleOpenParityAudit(req);
+                          }}
+                          className="min-h-[34px] px-3 rounded-xl bg-[#1A365D]/10 hover:bg-[#1A365D]/20 dark:bg-blue-500/20 dark:hover:bg-blue-500/30 border border-[#1A365D]/30 dark:border-blue-400/40 text-[#1A365D] dark:text-[#FDE68A] text-[11px] font-extrabold flex items-center gap-1.5 shrink-0 transition-colors"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>تدقيق التطابق</span>
+                        </button>
+                      </div>
+                    )}
 
                     {req.rejectionReason && (
                       <div className="text-[11px] font-bold text-red-600 bg-red-50 dark:bg-red-950/30 rounded-lg p-2">
@@ -1530,6 +1609,218 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                 <span>تأكيد الرفض وإرسال الإشعار</span>
               )}
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* PARTIAL TRANSFER CONFIRMATION MODAL (Strict 100% Parity Gate) */}
+      {partialConfirm && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-4">
+          <div
+            dir="rtl"
+            className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-amber-500 shadow-2xl overflow-hidden"
+          >
+            <div className="bg-amber-500 text-slate-950 px-4 py-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 shrink-0" />
+                <h3 className="text-sm font-extrabold">المخزون الفعلي غير مطابق للطلب</h3>
+              </div>
+              <button
+                type="button"
+                disabled={processingRequestId === partialConfirm.req.id}
+                onClick={() => setPartialConfirm(null)}
+                className="w-7 h-7 rounded-full bg-black/15 flex items-center justify-center disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3">
+              <p className="text-xs font-bold text-slate-700 dark:text-slate-200 leading-relaxed">
+                لضمان التطابق المطلق 100% ومنع التسليم الجزئي الصامت، تم إيقاف التحويل قبل نقل أي كرت لأن الفئات التالية ناقصة في السحابة:
+              </p>
+              <div className="space-y-1.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 p-3">
+                {partialConfirm.shortages.map((s) => (
+                  <div
+                    key={s.packageId}
+                    className="flex items-center justify-between gap-2 text-xs font-extrabold"
+                  >
+                    <span className="truncate">{s.label}</span>
+                    <span className="text-red-700 dark:text-red-300 whitespace-nowrap tabular-nums">
+                      المطلوب {s.requested} · المتوفر {s.available}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div className="flex flex-col gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={processingRequestId === partialConfirm.req.id}
+                  onClick={() => setPartialConfirm(null)}
+                  className="w-full min-h-[42px] rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-900 dark:text-white text-xs font-extrabold transition-colors disabled:opacity-50"
+                >
+                  إلغاء حتى إضافة كروت
+                </button>
+                <button
+                  type="button"
+                  disabled={processingRequestId === partialConfirm.req.id}
+                  onClick={() => {
+                    const target = partialConfirm.req;
+                    void handleApproveRequest(target, true);
+                  }}
+                  className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                >
+                  {processingRequestId === partialConfirm.req.id ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>جاري التغذية بالمتوفر الفعلي...</span>
+                    </>
+                  ) : (
+                    <span>تغذية بالمتوفر الفعلي فقط وتعديل الفاتورة والمبلغ تلقائياً</span>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ADMIN PARITY AUDIT MODAL («تدقيق التطابق») */}
+      {parityState && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-4">
+          <div
+            dir="rtl"
+            className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#1A365D] dark:border-blue-500 shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col"
+          >
+            <div className="royal-header-3d px-4 py-3 flex items-center justify-between gap-2 text-white">
+              <div className="flex items-center gap-2 min-w-0">
+                <ShieldCheck className="w-5 h-5 text-[#FDE68A] shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="text-sm font-extrabold truncate">تدقيق تطابق طلب التغذية</h3>
+                  <p className="text-[11px] font-bold text-[#FDE68A] truncate">
+                    {parityState.req.requesterName}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={parityState.busy}
+                onClick={() => setParityState(null)}
+                className="w-7 h-7 rounded-full bg-white/15 flex items-center justify-center disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3 overflow-y-auto">
+              {parityState.loading ? (
+                <div className="py-8 flex flex-col items-center gap-2 text-xs font-extrabold text-slate-600 dark:text-slate-300">
+                  <Loader2 className="w-6 h-6 animate-spin text-[#1A365D] dark:text-[#FDE68A]" />
+                  <span>جاري فحص الكروت المسلمة فعلياً من السحابة...</span>
+                </div>
+              ) : parityState.report ? (
+                <>
+                  {!parityState.report.ok && parityState.report.error && (
+                    <div className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-400 p-3 text-xs font-extrabold text-red-700 dark:text-red-300">
+                      {parityState.report.error}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded-xl bg-slate-100 dark:bg-slate-800 p-2">
+                      <div className="text-[10px] font-bold text-slate-500">المطلوب</div>
+                      <div className="text-sm font-extrabold tabular-nums">
+                        {parityState.report.requestedTotal}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-700 p-2">
+                      <div className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">الواصل فعلياً</div>
+                      <div className="text-sm font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                        {parityState.report.deliveredTotal}
+                      </div>
+                    </div>
+                    <div
+                      className={`rounded-xl p-2 border ${
+                        parityState.report.missingTotal > 0
+                          ? 'bg-red-50 dark:bg-red-950/40 border-red-300 dark:border-red-700 text-red-700 dark:text-red-300'
+                          : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      <div className="text-[10px] font-bold">الفارق / النقص</div>
+                      <div className="text-sm font-extrabold tabular-nums">
+                        {parityState.report.missingTotal}
+                      </div>
+                    </div>
+                  </div>
+
+                  {parityState.report.items.length > 0 && (
+                    <div className="space-y-1.5 rounded-2xl bg-slate-50 dark:bg-slate-800/80 p-3 text-xs font-bold">
+                      {parityState.report.items.map((item) => (
+                        <div key={item.packageId} className="flex items-center justify-between gap-2">
+                          <span className="truncate">{item.label}</span>
+                          <span
+                            className={`tabular-nums whitespace-nowrap ${
+                              item.missing > 0
+                                ? 'text-red-600 dark:text-red-400 font-extrabold'
+                                : 'text-emerald-700 dark:text-emerald-400 font-extrabold'
+                            }`}
+                          >
+                            {item.delivered} / {item.requested}
+                            {item.missing > 0 ? ` (نقص ${item.missing})` : ' ✓'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-2.5 text-xs font-extrabold flex items-center justify-between">
+                    <span>المبلغ وفق الواصل فعلياً:</span>
+                    <span className="text-emerald-700 dark:text-emerald-400 tabular-nums">
+                      {formatYER(parityState.report.actualAmount, hideNumbers)}
+                    </span>
+                  </div>
+
+                  {parityState.report.missingTotal > 0 ? (
+                    <div className="flex flex-col gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={parityState.busy}
+                        onClick={async () => {
+                          if (!parityState.report) return;
+                          setParityState((s) => (s ? { ...s, busy: true } : null));
+                          const missingItems = parityState.report.items.filter((i) => i.missing > 0);
+                          await completeTopupShortage(parityState.req, missingItems);
+                          setParityState(null);
+                        }}
+                        className="w-full min-h-[42px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 disabled:opacity-60"
+                      >
+                        {parityState.busy ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                        <span>إكمال النقص فوراً ({parityState.report.missingTotal} كرت)</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={parityState.busy}
+                        onClick={async () => {
+                          if (!parityState.report) return;
+                          setParityState((s) => (s ? { ...s, busy: true } : null));
+                          await adjustTopupAmountToActual(
+                            parityState.req,
+                            parityState.report.deliveredTotal,
+                            parityState.report.actualAmount
+                          );
+                          setParityState(null);
+                        }}
+                        className="w-full min-h-[42px] rounded-xl bg-[#1A365D] hover:bg-[#0F2147] text-[#FDE68A] text-xs font-extrabold flex items-center justify-center gap-1.5 disabled:opacity-60"
+                      >
+                        <span>تعديل المبلغ المحاسبي للواصل فعلياً</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-400 p-3 text-center text-xs font-extrabold text-emerald-700 dark:text-emerald-300">
+                      الطلب مطابق 100% ولا يوجد أي نقص ✓
+                    </div>
+                  )}
+                </>
+              ) : null}
+            </div>
           </div>
         </div>
       )}

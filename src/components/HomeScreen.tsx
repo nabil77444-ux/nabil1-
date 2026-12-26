@@ -30,6 +30,9 @@ import { useFirebase } from '../contexts/FirebaseContext';
 import { useFeedback } from '../lib/feedback';
 import { shareInstalledAppApk } from '../services/appShareService';
 import { HeaderProgressBar } from './HeaderProgressBar';
+import { CloudLinkDiagnosticsModal, CloudLinkStatusIcon } from './CloudLinkDiagnostics';
+import { GlobalSyncButton } from './GlobalSyncButton';
+import { QUOTA_EXCEEDED_MESSAGE_AR } from '../lib/quotaOptimizer';
 import {
   DEFAULT_HERO_SLIDES,
   formatCount,
@@ -101,6 +104,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
     packages,
     isOnline,
     firestoreConnected,
+    quotaExceeded,
     isSyncing,
     pendingOfflineSyncCount,
     autoSyncStatus,
@@ -128,6 +132,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
 
   const [slideIndex, setSlideIndex] = useState(0);
   const [warningDismissed, setWarningDismissed] = useState(false);
+  const [cloudModalOpen, setCloudModalOpen] = useState(false);
 
   useEffect(() => {
     if (!sliderEnabled || slides.length <= 1) return;
@@ -303,8 +308,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
             </p>
           </div>
 
-          {/* Left: Circular Settings Button with Optional Deferred Update Dot */}
+          {/* Left: Interactive Cloud Diagnostics Icon + Circular Settings Button */}
           <div className="flex items-center gap-1.5 shrink-0">
+            <CloudLinkStatusIcon onClick={() => setCloudModalOpen(true)} onDarkHeader />
             <button
               type="button"
               onClick={() => onNavigate('settings')}
@@ -378,19 +384,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
                 )}
                 <span className="tabular-nums">
-                  {offlineNow
-                    ? pendingOfflineSyncCount > 0
-                      ? `أوفلاين • محفوظ (${pendingOfflineSyncCount})`
-                      : 'أوفلاين • محفوظ'
-                    : savingNow
+                  {quotaExceeded
+                    ? 'وضع محلي • حفظ الحصة'
+                    : offlineNow
                       ? pendingOfflineSyncCount > 0
-                        ? `جاري المزامنة (${pendingOfflineSyncCount})...`
-                        : 'جاري المزامنة...'
-                      : 'متصل'}
+                        ? `أوفلاين • محفوظ (${pendingOfflineSyncCount})`
+                        : 'أوفلاين • محفوظ'
+                      : savingNow
+                        ? pendingOfflineSyncCount > 0
+                          ? `جاري المزامنة (${pendingOfflineSyncCount})...`
+                          : 'جاري المزامنة...'
+                        : 'متصل'}
                 </span>
               </div>
             );
           })()}
+          <GlobalSyncButton compact />
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
@@ -435,6 +444,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
           </button>
         </div>
       </div>
+
+      {/* Calm Daily Quota Notice (keeps all locally cached cards & features running safely) */}
+      {quotaExceeded && (
+        <div className="shrink-0 px-2.5 py-1 bg-amber-50 dark:bg-amber-950/55 border-b border-amber-300 dark:border-amber-700 flex items-center gap-1.5 text-[10px] sm:text-[10.5px] font-bold text-amber-900 dark:text-amber-200 leading-tight">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span className="line-clamp-2">{QUOTA_EXCEEDED_MESSAGE_AR}</span>
+        </div>
+      )}
 
       {/* MAIN LOCKED DASHBOARD CONTENT BODY inside the 4-sided enclosed frame */}
       <main className="flex-1 min-h-0 w-full flex flex-col taibah-home-body taibah-scroll">
@@ -692,6 +709,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = React.memo(({
           })}
         </div>
       </nav>
+
+      <CloudLinkDiagnosticsModal
+        open={cloudModalOpen}
+        onClose={() => setCloudModalOpen(false)}
+        onNavigate={onNavigate}
+      />
     </div>
   );
 });

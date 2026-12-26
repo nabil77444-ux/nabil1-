@@ -22,6 +22,12 @@ import {
 import { getMessaging, getToken, isSupported as isMessagingSupported } from 'firebase/messaging';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { SUPER_ADMIN_CONFIG } from '../types/taibah';
+import {
+  clearQuotaExceeded,
+  isQuotaExceededActive,
+  markQuotaExceeded,
+  trackFirestoreReads,
+} from './quotaOptimizer';
 
 const app = initializeApp(firebaseConfig);
 
@@ -86,17 +92,67 @@ function isIndexedDbCorruptionError(err: unknown): boolean {
   );
 }
 
-// CRITICAL: Connect to the provisioned Enterprise Firestore database ID using
-// `experimentalAutoDetectLongPolling: true` + `persistentMultipleTabManager()` first
-// (avoiding `forceOwnership: true` lease hijacking across preview iframes/tabs/reloads that
-// triggers SDK 13.4.0 `ca9`/`b815` target-state assertions) with safe fallbacks.
-function createOfflineFirstFirestore(): Firestore {
-  const g = globalThis as unknown as Record<string, Firestore | undefined>;
+// CRITICAL: Connect to the provisioned Enterprise Firestore database ID using ONLY
+// `experimentalAutoDetectLongPolling: true` (never mixing with `experimentalForceLongPolling`)
+// and `persistentLocalCache` so WebChannel/LongPolling negotiates cleanly without stalling
+// `getDocsFromServer` or triggering SDK internal target-state assertions.
+const FS_MEMORY_FALLBACK_KEY = 'taibah_fs_mem_fallback_v1';
+const GLOBAL_FS_TRANSPORT_KEY = '__TAIBAH_FIRESTORE_TRANSPORT__';
+
+function shouldForceMemoryCache(): boolean {
+  try {
+    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(FS_MEMORY_FALLBACK_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markFirestoreInternalAssertionFallback(): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(FS_MEMORY_FALLBACK_KEY, '1');
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function createOfflineFirstFirestore(): { instance: Firestore; transportLabel: string } {
+  const g = globalThis as unknown as Record<string, unknown>;
   if (g[GLOBAL_FS_KEY]) {
-    return g[GLOBAL_FS_KEY] as Firestore;
+    return {
+      instance: g[GLOBAL_FS_KEY] as Firestore,
+      transportLabel:
+        typeof g[GLOBAL_FS_TRANSPORT_KEY] === 'string'
+          ? (g[GLOBAL_FS_TRANSPORT_KEY] as string)
+          : 'AutoDetectLongPolling • persistentLocalCache',
+    };
   }
 
+  const useMemoryOnly = shouldForceMemoryCache();
   let instance: Firestore;
+  let transportLabel = 'AutoDetectLongPolling • persistentLocalCache (Multi-Tab)';
+
+  if (useMemoryOnly) {
+    try {
+      instance = initializeFirestore(
+        app,
+        {
+          experimentalAutoDetectLongPolling: true,
+          ignoreUndefinedProperties: true,
+          localCache: memoryLocalCache(),
+        },
+        firebaseConfig.firestoreDatabaseId
+      );
+      transportLabel = 'AutoDetectLongPolling • memoryLocalCache (Fallback)';
+      g[GLOBAL_FS_KEY] = instance;
+      g[GLOBAL_FS_TRANSPORT_KEY] = transportLabel;
+      return { instance, transportLabel };
+    } catch {
+      // fall through to standard init chain
+    }
+  }
+
   try {
     instance = initializeFirestore(
       app,
@@ -110,9 +166,9 @@ function createOfflineFirstFirestore(): Firestore {
       },
       firebaseConfig.firestoreDatabaseId
     );
+    transportLabel = 'AutoDetectLongPolling • persistentLocalCache (Multi-Tab)';
   } catch (firstErr) {
     if (isIndexedDbCorruptionError(firstErr)) {
-      // Attempt silent recovery from corrupted/locked Firestore cache without losing server data
       clearCorruptedFirestoreIndexedDB();
     }
     try {
@@ -128,6 +184,7 @@ function createOfflineFirstFirestore(): Firestore {
         },
         firebaseConfig.firestoreDatabaseId
       );
+      transportLabel = 'AutoDetectLongPolling • persistentLocalCache (Single-Tab)';
     } catch {
       try {
         instance = initializeFirestore(
@@ -139,14 +196,17 @@ function createOfflineFirstFirestore(): Firestore {
           },
           firebaseConfig.firestoreDatabaseId
         );
+        transportLabel = 'AutoDetectLongPolling • memoryLocalCache';
       } catch {
         instance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+        transportLabel = 'Firestore Default (Existing Instance)';
       }
     }
   }
 
   g[GLOBAL_FS_KEY] = instance;
-  return instance;
+  g[GLOBAL_FS_TRANSPORT_KEY] = transportLabel;
+  return { instance, transportLabel };
 }
 
 // Prevent noisy SDK console errors (`Could not reach Cloud Firestore backend [code=unavailable]`)
@@ -157,7 +217,9 @@ try {
   // ignore
 }
 
-export const db: Firestore = createOfflineFirstFirestore();
+const initResult = createOfflineFirstFirestore();
+export const db: Firestore = initResult.instance;
+export const ACTIVE_FIRESTORE_TRANSPORT: string = initResult.transportLabel;
 export const auth = getAuth(app);
 export const firebaseProjectId = firebaseConfig.projectId;
 export const firestoreDatabaseId = firebaseConfig.firestoreDatabaseId;
@@ -210,6 +272,37 @@ export function isFirestoreQuotaError(error: unknown): boolean {
   );
 }
 
+let firestoreShuttingDown = false;
+
+/**
+ * Mark the active Firestore instance as intentionally shutting down (e.g., right before
+ * `terminate(db)` during an approved data wipe & reload) so listener teardown events
+ * are silenced cleanly instead of logging spurious console errors.
+ */
+export function markFirestoreShuttingDown(): void {
+  firestoreShuttingDown = true;
+  try {
+    const g = globalThis as unknown as Record<string, Firestore | undefined>;
+    delete g[GLOBAL_FS_KEY];
+  } catch {
+    // ignore
+  }
+}
+
+export function isFirestoreShuttingDown(): boolean {
+  return firestoreShuttingDown;
+}
+
+export function isFirestoreShuttingDownError(error: unknown): boolean {
+  if (!error) return false;
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    msg.includes('firestore shutting down') ||
+    msg.includes('client has already been terminated') ||
+    msg.includes('already been terminated')
+  );
+}
+
 /**
  * Detect Firestore SDK internal watch-stream assertion bugs (e.g. ca9 / b815 target state underflow)
  * so callers never trigger retry storms or crash the UI.
@@ -249,11 +342,16 @@ export function handleFirestoreError(
     path,
   };
 
+  if (firestoreShuttingDown || isFirestoreShuttingDownError(error)) {
+    return errInfo;
+  }
+
   if (isFirestoreInternalAssertionError(error)) {
     return errInfo;
   }
 
   if (isFirestoreQuotaError(error)) {
+    markQuotaExceeded();
     const now = Date.now();
     if (now - lastQuotaWarningAt > 30000) {
       lastQuotaWarningAt = now;
@@ -304,11 +402,18 @@ export function isFirestoreOfflineError(error: unknown): boolean {
  * Gracefully falls back to local cache on offline or quota exhaustion with zero console warnings.
  */
 export async function testFirestoreConnection(attempt = 1): Promise<boolean> {
+  if (isQuotaExceededActive() && attempt === 1) {
+    // Do not hammer Firestore when daily read quota is already exhausted
+    return false;
+  }
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await getDocFromServer(doc(db, 'settings', 'global'));
+    trackFirestoreReads(1, 'connection_ping');
+    clearQuotaExceeded();
     return true;
   } catch (error) {
     if (isFirestoreQuotaError(error)) {
+      markQuotaExceeded();
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('taibah:firestore-quota-exceeded'));
       }

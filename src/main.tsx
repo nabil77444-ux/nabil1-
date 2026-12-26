@@ -49,6 +49,18 @@ if (typeof window !== 'undefined') {
         ? String((reason as { code?: unknown }).code || '').toLowerCase()
         : '';
 
+    const isFirestoreAssertion =
+      msg.includes('internal assertion failed') ||
+      (msg.includes('firestore') && msg.includes('unexpected state'));
+
+    if (isFirestoreAssertion) {
+      try {
+        sessionStorage.setItem('taibah_fs_mem_fallback_v1', '1');
+      } catch {
+        // ignore
+      }
+    }
+
     const isRecoverableAsyncError =
       code === 'unavailable' ||
       code === 'resource-exhausted' ||
@@ -56,8 +68,10 @@ if (typeof window !== 'undefined') {
       code === 'cloud/timeout' ||
       msg.includes('could not reach cloud firestore') ||
       msg.includes('client is offline') ||
+      msg.includes('firestore shutting down') ||
+      msg.includes('already been terminated') ||
       msg.includes('quota') ||
-      msg.includes('internal assertion failed') ||
+      isFirestoreAssertion ||
       msg.includes('not implemented on web') ||
       msg.includes('plugin is not implemented') ||
       msg.includes('network-request-failed');
@@ -73,6 +87,11 @@ if (typeof window !== 'undefined') {
       msg.includes('internal assertion failed') ||
       (msg.includes('firestore') && msg.includes('unexpected state'));
     if (isFirestoreInternalAssertion) {
+      try {
+        sessionStorage.setItem('taibah_fs_mem_fallback_v1', '1');
+      } catch {
+        // ignore
+      }
       event.preventDefault();
     }
   });
