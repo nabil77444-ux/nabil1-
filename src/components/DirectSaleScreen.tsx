@@ -200,6 +200,7 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
     isOnline,
     appSettings,
     isRefreshingInventory,
+    lastInventoryError,
     refreshMyInventory,
     executeSaleTransaction,
     updateAppSettings,
@@ -814,6 +815,23 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
           </button>
         )}
       </div>
+
+      {lastInventoryError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-xs font-extrabold text-red-800 dark:text-red-200 flex items-center justify-between gap-2"
+        >
+          <span className="min-w-0 leading-snug">{lastInventoryError}</span>
+          <button
+            type="button"
+            disabled={isRefreshingInventory}
+            onClick={() => void refreshMyInventory(true)}
+            className="shrink-0 px-2.5 py-1 rounded-lg bg-red-600 text-white text-[11px] font-extrabold whitespace-nowrap"
+          >
+            إعادة المحاولة
+          </button>
+        </div>
+      )}
 
       {/* Optional Buyer Quick Bar with Full Official Phonebook Contact Picker */}
       <div className="royal-card-frame rounded-2xl bg-white dark:bg-slate-900 border border-[#1E3A8A]/20 dark:border-blue-500/35 p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">

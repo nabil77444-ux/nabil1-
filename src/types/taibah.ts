@@ -1,4 +1,5 @@
 import type { Timestamp } from 'firebase/firestore';
+import { safeDate } from '../lib/safeUtils';
 
 export type UserRole = 'super_admin' | 'agent' | 'client';
 export type UserStatus = 'pending' | 'active' | 'rejected' | 'suspended';
@@ -124,6 +125,7 @@ export interface CardDoc {
   cardNumber: string;
   status: 'available' | 'assigned_to_agent' | 'assigned' | 'transferred' | 'sold' | 'returned' | 'recalled' | 'injected';
   ownerId: string;
+  ownerDocId?: string;
   ownerPhone?: string;
   ownerName?: string;
   ownerRole?: UserRole | string;
@@ -740,21 +742,11 @@ export function formatCount(value: number, hideNumbers = false): string {
   return new Intl.NumberFormat('ar-YE').format(value);
 }
 
-function resolveDateObject(ts?: Timestamp | Date | number): Date | null {
-  if (!ts) return null;
-  if (ts instanceof Date) return Number.isNaN(ts.getTime()) ? null : ts;
-  if (typeof ts === 'number') {
-    const d = new Date(ts);
-    return Number.isNaN(d.getTime()) ? null : d;
-  }
-  if (typeof ts.toDate === 'function') {
-    const d = ts.toDate();
-    return Number.isNaN(d.getTime()) ? null : d;
-  }
-  return null;
+function resolveDateObject(ts?: Timestamp | Date | number | string | { seconds?: number; nanoseconds?: number } | null): Date | null {
+  return safeDate(ts, null);
 }
 
-export function formatDateDDMMYYYY(ts?: Timestamp | Date | number): string {
+export function formatDateDDMMYYYY(ts?: Timestamp | Date | number | string | { seconds?: number; nanoseconds?: number } | null): string {
   const date = resolveDateObject(ts) ?? new Date();
   const dd = String(date.getDate()).padStart(2, '0');
   const mm = String(date.getMonth() + 1).padStart(2, '0');
@@ -762,7 +754,7 @@ export function formatDateDDMMYYYY(ts?: Timestamp | Date | number): string {
   return `${dd}/${mm}/${yyyy}`;
 }
 
-export function formatDateTimeAr(ts?: Timestamp | Date | number): string {
+export function formatDateTimeAr(ts?: Timestamp | Date | number | string | { seconds?: number; nanoseconds?: number } | null): string {
   const date = resolveDateObject(ts);
   if (!date) return 'الآن';
   const dd = String(date.getDate()).padStart(2, '0');

@@ -145,6 +145,16 @@ import { autoSyncEngine, type AutoSyncSnapshot } from '../services/autoSyncEngin
 import { centralRealtimeStore } from '../services/centralRealtimeStore';
 import { connectionKeepAlive } from '../services/connectionKeepAlive';
 import {
+  buildCanonicalCardOwnerFields,
+  buildPhoneQueryVariants,
+  buildUserIdentitySet,
+  doesCardBelongToUser,
+  doesCardNeedOwnerIdRepair,
+  normalizePhone,
+  type CardOwnershipUser,
+} from '../lib/cardOwnership';
+import { safeTimestampMs } from '../lib/safeUtils';
+import {
   enqueueOfflineOp,
   getOfflineSyncQueue,
   loadCachedPaymentReceipts,
@@ -298,6 +308,7 @@ interface FirebaseContextValue {
   loadMoreAuditLogs: () => void;
   refreshVerificationStatus: () => Promise<boolean>;
   isRefreshingInventory: boolean;
+  lastInventoryError: string | null;
   refreshMyInventory: (forceServer?: boolean) => Promise<number>;
   syncNow: () => Promise<void>;
   signOutUser: () => Promise<void>;
@@ -840,22 +851,20 @@ function buildOwnerIdentifiers(
   p: UserProfile | null | undefined,
   fallbackUid?: string
 ): string[] {
-  const out: string[] = [];
-  const push = (val?: string | null) => {
-    const clean = (val || '').trim();
-    if (clean && !out.includes(clean)) out.push(clean);
-  };
-  push(p?.uid);
-  push(fallbackUid);
-  push(p?.linkedSourceId);
-  const phoneDigits = normalizePhoneDigits(p?.phone);
-  if (phoneDigits.length >= 7) push(phoneDigits);
-  if (p?.email) push(p.email.trim().toLowerCase());
-  if (p?.role === 'super_admin') {
-    push('super_admin');
-    push('admin');
-  }
-  return out;
+  const identity = buildUserIdentitySet(
+    p
+      ? {
+          uid: p.uid,
+          docId: p.linkedSourceId,
+          linkedSourceId: p.linkedSourceId,
+          phone: p.phone,
+          email: p.email,
+          role: p.role,
+        }
+      : null,
+    fallbackUid
+  );
+  return Array.from(identity.allTokens);
 }
 
 export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -1030,6 +1039,71 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     []
   );
   const refreshMyInventoryRef = useRef<((forceServer?: boolean) => Promise<number>) | null>(null);
+  const isRefreshingInventoryRef = useRef<boolean>(false);
+  const autoRepairInFlightRef = useRef<Set<string>>(new Set());
+  const lastAutoRepairAtRef = useRef<Map<string, number>>(new Map());
+  const [lastInventoryError, setLastInventoryError] = useState<string | null>(null);
+  const profileLiveRef = useRef<UserProfile | null>(null);
+  profileLiveRef.current = profile;
+
+  // Silent parallel chunked auto-repair of legacy card `ownerId` / `ownerDocId` / `ownerPhone` mismatches
+  const repairMismatchedCardOwners = useCallback(
+    async (
+      cards: Array<CardDoc & { id: string }>,
+      target: CardOwnershipUser & { uid: string; role?: string | null; name?: string | null }
+    ): Promise<number> => {
+      if (!target?.uid || typeof navigator !== 'undefined' && !navigator.onLine) return 0;
+      const actor = auth.currentUser;
+      if (!actor) return 0;
+      const targetRole = String(target.role || 'client').toLowerCase();
+      if (targetRole === 'super_admin' || targetRole === 'admin') return 0;
+
+      const throttleKey = target.uid;
+      const lastAt = lastAutoRepairAtRef.current.get(throttleKey) || 0;
+      if (Date.now() - lastAt < 30_000 || autoRepairInFlightRef.current.has(throttleKey)) {
+        return 0;
+      }
+
+      const identity = buildUserIdentitySet(target, target.uid);
+      const toRepair = cards.filter((c) => c?.id && doesCardNeedOwnerIdRepair(c, identity));
+      if (toRepair.length === 0) return 0;
+
+      autoRepairInFlightRef.current.add(throttleKey);
+      lastAutoRepairAtRef.current.set(throttleKey, Date.now());
+      try {
+        const canonical = buildCanonicalCardOwnerFields({
+          uid: target.uid,
+          docId: target.docId || target.linkedSourceId || target.uid,
+          phone: target.phone || '',
+          name: target.name || '',
+          role: targetRole === 'agent' ? 'agent' : 'client',
+        });
+        const CHUNK_SIZE = 400;
+        const batches: Array<ReturnType<typeof writeBatch>> = [];
+        for (let i = 0; i < toRepair.length; i += CHUNK_SIZE) {
+          const b = writeBatch(db);
+          for (const card of toRepair.slice(i, i + CHUNK_SIZE)) {
+            b.update(doc(db, 'cards', card.id), {
+              ownerId: canonical.ownerId,
+              ownerDocId: canonical.ownerDocId,
+              ...(canonical.ownerPhone ? { ownerPhone: canonical.ownerPhone } : {}),
+              ownerRole: canonical.ownerRole,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          batches.push(b);
+        }
+        await Promise.all(batches.map((b) => b.commit()));
+        return toRepair.length;
+      } catch {
+        // Non-fatal silent background repair
+        return 0;
+      } finally {
+        autoRepairInFlightRef.current.delete(throttleKey);
+      }
+    },
+    []
+  );
   const [topupRequests, setTopupRequests] = useState<TopupRequest[]>(() =>
     cachedProfileInitial?.uid ? loadCachedTopupRequests(cachedProfileInitial.uid) : []
   );
@@ -2364,9 +2438,9 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       )
     );
 
-    // 1D. Real-Time Personal Cards Listener for Client & Agent (`ownerId` + legacy `clientId`/`assignedTo`)
-    // Guarantees newly approved topup cards appear IMMEDIATELY in «عدد المخزون», «البيع المباشر», and IndexedDB
-    // without requiring logout/relogin or manual refresh, and NEVER clears displayed cards on empty cache snapshots!
+    // 1D. Real-Time Personal Cards Listener for Client & Agent
+    // Watches `ownerId`, `ownerDocId`, `linkedSourceId`, `clientId`, `assignedTo`, AND normalized `ownerPhone` variants.
+    // Indexes live docs into `centralRealtimeStore` and silently auto-repairs legacy mismatched `ownerId` cards!
     if (!isAdmin) {
       const cardsBySource = new Map<string, Map<string, CardDoc & { id: string; price?: number | string; categoryId?: string }>>();
       const sourceHasServerSnap = new Map<string, boolean>();
@@ -2380,13 +2454,42 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           }
         }
 
+        const currentProf = profileLiveRef.current;
+        const identity = buildUserIdentitySet(
+          currentProf
+            ? {
+                uid: activeUser.uid,
+                id: activeUser.uid,
+                docId: currentProf.linkedSourceId || activeUser.uid,
+                linkedSourceId: currentProf.linkedSourceId,
+                phone: currentProf.phone,
+                email: currentProf.email || auth.currentUser?.email || '',
+                role: currentProf.role,
+              }
+            : {
+                uid: activeUser.uid,
+                id: activeUser.uid,
+                email: auth.currentUser?.email || '',
+                role: 'client',
+              },
+          activeUser.uid
+        );
+
+        const allMergedArr = Array.from(mergedDocs.values());
+        // Strict isolation: verify every card belongs to THIS account before indexing/displaying
+        const strictlyOwnedCards = allMergedArr.filter((rawCard) =>
+          doesCardBelongToUser(rawCard, identity, { allowAdminCentral: false, allowAgentField: false })
+        );
+
+        centralRealtimeStore.setCardBucket('personal_cards', strictlyOwnedCards);
+
         const liveElectronicCards: CachedAvailableCard[] = [];
         const availCounts: Record<string, number> = {};
         const soldCounts: Record<string, number> = {};
         const paperCounts: Record<string, number> = {};
         const anyFromServer = Array.from(sourceHasServerSnap.values()).some(Boolean);
 
-        for (const rawCard of mergedDocs.values()) {
+        for (const rawCard of strictlyOwnedCards) {
           if (!rawCard.cardNumber) continue;
           const pkgId = canonicalPackageId(rawCard.packageId || rawCard.categoryId || rawCard.price);
           if (!pkgId) continue;
@@ -2418,7 +2521,13 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               categoryId: rawCard.categoryId,
               price: parseNormalizedPrice(rawCard.price) || undefined,
               cardNumber: rawCard.cardNumber,
-              ownerId: activeUser.uid,
+              ownerId: rawCard.ownerId || activeUser.uid,
+              ownerDocId: rawCard.ownerDocId,
+              ownerPhone: normalizePhone(rawCard.ownerPhone) || identity.normalizedPhone || undefined,
+              ownerRole: rawCard.ownerRole,
+              clientId: rawCard.clientId,
+              assignedTo: rawCard.assignedTo,
+              agentId: rawCard.agentId,
               status: 'available',
               sold: false,
               cardType: 'electronic',
@@ -2431,6 +2540,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           return;
         }
 
+        setLastInventoryError(null);
         setPersonalCardCounts((prev) =>
           Object.keys(availCounts).length === 0 && !anyFromServer ? prev : availCounts
         );
@@ -2441,19 +2551,49 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           allowEmpty: anyFromServer,
         });
         setOfflinePoolVersion((v) => v + 1);
+
+        // Silent auto-repair of legacy cards matched by ownerPhone/ownerDocId/clientId/assignedTo
+        if (anyFromServer && currentProf) {
+          void repairMismatchedCardOwners(strictlyOwnedCards, {
+            uid: activeUser.uid,
+            docId: currentProf.linkedSourceId || activeUser.uid,
+            linkedSourceId: currentProf.linkedSourceId,
+            phone: currentProf.phone,
+            name: currentProf.name,
+            role: currentProf.role,
+          });
+        }
       };
 
-      const ownerFieldsToWatch: Array<{ key: string; field: 'ownerId' | 'clientId' | 'assignedTo' }> = [
-        { key: 'cards_ownerId', field: 'ownerId' },
-        { key: 'cards_clientId', field: 'clientId' },
-        { key: 'cards_assignedTo', field: 'assignedTo' },
+      const profSnap = profileLiveRef.current;
+      const authEmailNow = auth.currentUser?.email || profSnap?.email || '';
+      const phoneVariants = buildPhoneQueryVariants(
+        profSnap?.phone || (authEmailNow.endsWith('@taibah.net') ? authEmailNow.split('@')[0] : '')
+      );
+      const watchSpecs: Array<{
+        key: string;
+        field: 'ownerId' | 'ownerDocId' | 'clientId' | 'assignedTo' | 'ownerPhone';
+        val: string;
+        isPrimary?: boolean;
+      }> = [
+        { key: 'cards_ownerId', field: 'ownerId', val: activeUser.uid, isPrimary: true },
+        { key: 'cards_ownerDocId', field: 'ownerDocId', val: activeUser.uid },
+        { key: 'cards_clientId', field: 'clientId', val: activeUser.uid },
+        { key: 'cards_assignedTo', field: 'assignedTo', val: activeUser.uid },
       ];
+      if (profSnap?.linkedSourceId && profSnap.linkedSourceId !== activeUser.uid) {
+        watchSpecs.push({ key: 'cards_linkedOwnerId', field: 'ownerId', val: profSnap.linkedSourceId });
+        watchSpecs.push({ key: 'cards_linkedDocId', field: 'ownerDocId', val: profSnap.linkedSourceId });
+      }
+      for (const pv of phoneVariants.slice(0, 3)) {
+        watchSpecs.push({ key: `cards_phone_${pv}`, field: 'ownerPhone', val: pv });
+      }
 
-      for (const spec of ownerFieldsToWatch) {
+      for (const spec of watchSpecs) {
         registerLiveSub(
           spec.key,
           onSnapshot(
-            query(collection(db, 'cards'), where(spec.field, '==', activeUser.uid), limit(2500)),
+            query(collection(db, 'cards'), where(spec.field, '==', spec.val), limit(2500)),
             (snap) => {
               if (cancelled) return;
               const srcMap = new Map<string, CardDoc & { id: string; price?: number | string; categoryId?: string }>();
@@ -2468,7 +2608,13 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               publishMergedPersonalCards();
             },
             (err) => {
-              if (spec.field === 'ownerId') {
+              if (spec.isPrimary) {
+                const msg = err instanceof Error ? err.message : String(err || '');
+                setLastInventoryError(
+                  msg.toLowerCase().includes('permission')
+                    ? 'تعذّر قراءة الكروت بسبب صلاحيات الحساب السحابية.'
+                    : 'تعذّر الاتصال بخادم الكروت حالياً — تحقق من الشبكة.'
+                );
                 handleFirestoreError(err, OperationType.LIST, 'cards/live_owner');
               }
             }
@@ -2539,13 +2685,13 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return n.recipientId === activeUser.uid;
       });
       const sorted = filtered.sort(
-        (a, b) => (b.createdAt?.toMillis?.() ?? Date.now()) - (a.createdAt?.toMillis?.() ?? Date.now())
+        (a, b) => safeTimestampMs(b.createdAt, Date.now()) - safeTimestampMs(a.createdAt, Date.now())
       );
 
       const nowMs = Date.now();
       for (const n of sorted) {
         const dedupKey = n.eventId || `notif_${n.id}`;
-        const createdMs = n.createdAt?.toMillis?.() ?? nowMs;
+        const createdMs = safeTimestampMs(n.createdAt, nowMs);
         const isFreshArrival = notifListenerHydratedRef.current
           ? !seenNotificationIdsRef.current.has(n.id)
           : !n.isRead && nowMs - createdMs <= RECENT_WINDOW_MS;
@@ -3584,7 +3730,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       ...paymentReceipts,
     ];
     return combined.sort(
-      (a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0)
+      (a, b) => safeTimestampMs(b.createdAt, 0) - safeTimestampMs(a.createdAt, 0)
     );
   }, [paymentReceipts, pendingOfflineOps, profile?.uid, firebaseUser?.uid]);
 
@@ -3854,7 +4000,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   status: 'available',
                   sold: false,
                   ownerId: qSale.buyerId,
-                  ownerPhone: (qSale.buyerPhone || '').slice(0, 32),
+                  ownerDocId: qSale.buyerId,
+                  ownerPhone: normalizePhone(qSale.buyerPhone).slice(0, 32),
                   ownerName: qSale.buyerName.slice(0, 128),
                   ownerRole: qSale.buyerRole || 'client',
                   agentId: qSale.sellerId,
@@ -3919,7 +4066,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                       status: 'available',
                       sold: false,
                       ownerId: qSale.buyerId,
-                      ownerPhone: (qSale.buyerPhone || '').slice(0, 32),
+                      ownerDocId: qSale.buyerId,
+                      ownerPhone: normalizePhone(qSale.buyerPhone).slice(0, 32),
                       ownerName: qSale.buyerName.slice(0, 128),
                       ownerRole: qSale.buyerRole || 'client',
                       agentId: qSale.sellerId,
@@ -4398,11 +4546,14 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const isAdmin = profile.role === 'super_admin';
       const existingLocal = await hydrateOfflineCardsFromIDB(ownerIds);
 
-      if (isRefreshingInventory) return existingLocal.length;
+      if (isRefreshingInventoryRef.current) return existingLocal.length;
+      isRefreshingInventoryRef.current = true;
       setIsRefreshingInventory(true);
+      setLastInventoryError(null);
       const refreshSafetyTimer = window.setTimeout(() => {
+        isRefreshingInventoryRef.current = false;
         setIsRefreshingInventory(false);
-      }, 18000);
+      }, 8000);
 
       try {
         // Super Admin: refresh lightweight package summaries AND persist full available central cards into IndexedDB!
@@ -4418,22 +4569,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             return existingLocal.length;
           }
 
-          // 1. Refresh the 8 package summary documents
+          // 1. Refresh the 8 package summary documents in parallel with cards queries
           const pkgQ = query(collection(db, 'packages'), where('price', '>', 0));
-          const pkgSnap = await raceWithTimeout(getDocs(pkgQ), 10000).catch(() => null);
-          if (pkgSnap && !pkgSnap.empty) {
-            const list = pkgSnap.docs
-              .map((d) => ({ id: d.id, ...(d.data() as Omit<PackageDoc, 'id'>) }))
-              .sort((a, b) => a.sortOrder - b.sortOrder);
-            setRawPackages(list);
-            writeCachedJson(
-              CACHE_PACKAGES_KEY,
-              list.map(({ updatedAt: _u, ...rest }) => rest)
-            );
-          }
-
-          // 2. Fetch & store Super Admin's actual available cards into IndexedDB (`taibah_offline_cards_db`)
-          // Uses single-field queries ONLY (zero composite index dependency) for 100% reliability across all 8 packages
           const adminOwnedQ = query(
             collection(db, 'cards'),
             where('ownerId', '==', activeUid),
@@ -4445,26 +4582,41 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             limit(6000)
           );
           const canHitServer = Boolean(auth.currentUser) && navigator.onLine;
+
+          const [pkgRes, ownedRes, availRes] = await Promise.allSettled([
+            raceWithTimeout(getDocs(pkgQ), 7500),
+            canHitServer ? raceWithTimeout(getDocs(adminOwnedQ), 7500) : getDocsFromCache(adminOwnedQ),
+            canHitServer ? raceWithTimeout(getDocs(adminAvailQ), 7500) : getDocsFromCache(adminAvailQ),
+          ]);
+
+          if (pkgRes.status === 'fulfilled' && pkgRes.value && !pkgRes.value.empty) {
+            const list = pkgRes.value.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<PackageDoc, 'id'>) }))
+              .sort((a, b) => a.sortOrder - b.sortOrder);
+            setRawPackages(list);
+            writeCachedJson(
+              CACHE_PACKAGES_KEY,
+              list.map(({ updatedAt: _u, ...rest }) => rest)
+            );
+          }
+
           const adminSnapshots: Array<{ docs: Array<{ id: string; data: () => unknown }> }> = [];
-          try {
-            const [ownedRes, availRes] = await Promise.allSettled([
-              canHitServer
-                ? raceWithTimeout(getDocs(adminOwnedQ), 15000)
-                : getDocsFromCache(adminOwnedQ),
-              canHitServer
-                ? raceWithTimeout(getDocs(adminAvailQ), 15000)
-                : getDocsFromCache(adminAvailQ),
-            ]);
-            if (ownedRes.status === 'fulfilled' && ownedRes.value) {
-              adminSnapshots.push(ownedRes.value);
-            }
-            if (availRes.status === 'fulfilled' && availRes.value) {
-              adminSnapshots.push(availRes.value);
-            }
-            if (adminSnapshots.length === 0) {
-              throw (ownedRes.status === 'rejected' ? ownedRes.reason : new Error('offline'));
-            }
-          } catch (err) {
+          if (ownedRes.status === 'fulfilled' && ownedRes.value) {
+            adminSnapshots.push(ownedRes.value);
+          }
+          if (availRes.status === 'fulfilled' && availRes.value) {
+            adminSnapshots.push(availRes.value);
+          }
+          if (adminSnapshots.length === 0) {
+            const err = ownedRes.status === 'rejected' ? ownedRes.reason : availRes.status === 'rejected' ? availRes.reason : new Error('تعذر جلب المخزون');
+            const errMsg = err instanceof Error ? err.message : String(err || '');
+            setLastInventoryError(
+              errMsg.toLowerCase().includes('permission')
+                ? 'تعذّر الوصول لمخزون الكروت بسبب الصلاحيات السحابية.'
+                : isFirestoreQuotaError(err)
+                  ? 'تم استهلاك الحصة اليومية للقراءة — يُعرض مخزونك المحلي.'
+                  : 'تعذّر الاتصال بالسحابة حالياً — يُعرض مخزونك المحلي.'
+            );
             if (forceServer && (isFirestoreQuotaError(err) || isFirestoreOfflineError(err))) {
               notifyInfo(
                 'تم الاحتفاظ بمخزونك المحلي بأمان',
@@ -4474,8 +4626,9 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             return existingLocal.length;
           }
 
+          const adminIdentity = buildUserIdentitySet(profile, activeUid);
           const mergedAdminCards = new Map<string, CachedAvailableCard>();
-          const adminOwnerSet = new Set(ownerIds.map((o) => o.toLowerCase()));
+          const rawAdminDocs: CardDoc[] = [];
           const excludedStatuses = new Set([
             'sold',
             'returned',
@@ -4493,20 +4646,11 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 price?: number | string;
                 categoryId?: string;
               };
+              rawAdminDocs.push({ ...data, id: d.id });
               if (!data.cardNumber || isCardLocallyLocked(data.cardNumber, d.id)) continue;
               const statusNorm = String(data.status ?? '').trim().toLowerCase();
               if (statusNorm && excludedStatuses.has(statusNorm)) continue;
-              const rawOwner = String(data.ownerId ?? '').trim();
-              const rawOwnerLower = rawOwner.toLowerCase();
-              // Include central/admin cards (owned by admin uid, 'super_admin', 'admin', or empty)
-              if (
-                rawOwner &&
-                rawOwnerLower !== 'super_admin' &&
-                rawOwnerLower !== 'admin' &&
-                !adminOwnerSet.has(rawOwnerLower)
-              ) {
-                continue;
-              }
+              if (!doesCardBelongToUser(data, adminIdentity, { allowAdminCentral: true })) continue;
               const normPkg = canonicalPackageId(
                 data.packageId || data.categoryId || data.denomination || data.price
               );
@@ -4518,7 +4662,10 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   categoryId: data.categoryId,
                   price: parseNormalizedPrice(data.price) || undefined,
                   cardNumber: data.cardNumber,
-                  ownerId: rawOwner || activeUid,
+                  ownerId: data.ownerId || activeUid,
+                  ownerDocId: data.ownerDocId,
+                  ownerPhone: normalizePhone(data.ownerPhone) || undefined,
+                  ownerRole: data.ownerRole,
                   status: statusNorm || 'available',
                   cardType: resolveCardKind(data),
                 });
@@ -4526,6 +4673,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             }
           }
 
+          centralRealtimeStore.upsertCards('admin_refresh', rawAdminDocs);
           const freshAdminList = Array.from(mergedAdminCards.values());
           if (freshAdminList.length > 0 || (canHitServer && forceServer && existingLocal.length === 0)) {
             saveCachedAvailableCards(activeUid, freshAdminList, {
@@ -4549,9 +4697,19 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           return existingLocal.length;
         }
 
-        // Agent / Client: fetch ALL unsold cards across `uid` + `linkedSourceId`
-        // Uses single-field `where('ownerId', '==', oid)` (ZERO composite index errors!)
-        // and stores full objects into high-capacity IndexedDB (`taibah_offline_cards_db`).
+        // Agent / Client: PARALLEL multi-key query across ownerId + ownerDocId + linkedSourceId + clientId + assignedTo + normalized ownerPhone
+        const userIdentity = buildUserIdentitySet(
+          {
+            uid: activeUid,
+            id: activeUid,
+            docId: profile.linkedSourceId || activeUid,
+            linkedSourceId: profile.linkedSourceId,
+            phone: profile.phone,
+            email: profile.email,
+            role: profile.role,
+          },
+          activeUid
+        );
         const queryOwnerIds = Array.from(
           new Set([activeUid, profile.linkedSourceId || ''].map((s) => s.trim()).filter(Boolean))
         );
@@ -4560,7 +4718,9 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           (typeof navigator === 'undefined' || navigator.onLine);
 
         const mergedByCard = new Map<string, CachedAvailableCard>();
+        const repairCandidates = new Map<string, CardDoc & { id: string }>();
         let anyServerQuerySucceeded = false;
+        let primaryQueryError: unknown = null;
         const excludedUserCardStatuses = new Set([
           'sold',
           'returned',
@@ -4572,84 +4732,119 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           'canceled',
         ]);
 
-        // CloudVaultRestore multi-key lookup: ownerId + clientId + assignedTo + normalized ownerPhone variants
-        const phoneDigitsRaw = normalizeDigits(profile.phone || '').replace(/[^\d]/g, '');
-        const phoneLocal = phoneDigitsRaw.replace(/^00967|^967/, '');
-        const phoneVariants = Array.from(
-          new Set(
-            [
-              phoneDigitsRaw,
-              phoneLocal,
-              phoneLocal.length >= 7 ? `967${phoneLocal}` : '',
-              phoneLocal.length >= 7 ? `+967${phoneLocal}` : '',
-            ].filter((v) => v.length >= 7)
-          )
-        );
-        const ownerQueries: Array<ReturnType<typeof query>> = [
-          ...queryOwnerIds.map((oid) =>
-            query(collection(db, 'cards'), where('ownerId', '==', oid), limit(6000))
-          ),
-          query(collection(db, 'cards'), where('clientId', '==', activeUid), limit(3000)),
-          query(collection(db, 'cards'), where('assignedTo', '==', activeUid), limit(3000)),
-          ...phoneVariants.map((pv) =>
-            query(collection(db, 'cards'), where('ownerPhone', '==', pv), limit(3000))
-          ),
+        const phoneVariants = buildPhoneQueryVariants(profile.phone);
+        const querySpecs: Array<{ isPrimary: boolean; q: ReturnType<typeof query> }> = [
+          ...queryOwnerIds.map((oid) => ({
+            isPrimary: true,
+            q: query(collection(db, 'cards'), where('ownerId', '==', oid), limit(6000)),
+          })),
+          ...queryOwnerIds.map((oid) => ({
+            isPrimary: false,
+            q: query(collection(db, 'cards'), where('ownerDocId', '==', oid), limit(3000)),
+          })),
+          {
+            isPrimary: false,
+            q: query(collection(db, 'cards'), where('clientId', '==', activeUid), limit(3000)),
+          },
+          {
+            isPrimary: false,
+            q: query(collection(db, 'cards'), where('assignedTo', '==', activeUid), limit(3000)),
+          },
+          ...phoneVariants.map((pv) => ({
+            isPrimary: false,
+            q: query(collection(db, 'cards'), where('ownerPhone', '==', pv), limit(3000)),
+          })),
         ];
 
-        for (let qIdx = 0; qIdx < ownerQueries.length; qIdx++) {
-          const cardsQ = ownerQueries[qIdx];
-          const isPrimaryOwnerQuery = qIdx < queryOwnerIds.length;
-          const oid = isPrimaryOwnerQuery ? queryOwnerIds[qIdx] : activeUid;
-          try {
-            const snap =
-              forceServer && canHitServer
-                ? await raceWithTimeout(getDocs(cardsQ), 12000)
-                : canHitServer
-                  ? await raceWithTimeout(getDocs(cardsQ), 10000)
-                  : await getDocsFromCache(cardsQ);
+        const settledResults = await Promise.allSettled(
+          querySpecs.map((spec) =>
+            canHitServer
+              ? raceWithTimeout(getDocs(spec.q), 7500)
+              : getDocsFromCache(spec.q)
+          )
+        );
 
-            if (canHitServer) anyServerQuerySucceeded = true;
-
-            for (const d of snap.docs) {
-              const data = d.data() as CardDoc & {
-                denomination?: string | number;
-                price?: number | string;
-                categoryId?: string;
-              };
-              if (!data.cardNumber || isCardLocallyLocked(data.cardNumber, d.id)) continue;
-              const statusNorm = String(data.status ?? '').trim().toLowerCase();
-              if (statusNorm && excludedUserCardStatuses.has(statusNorm)) continue;
-              const normPkg = canonicalPackageId(
-                data.packageId || data.categoryId || data.denomination || data.price
-              );
-              if (!normPkg) continue;
-              if (!mergedByCard.has(data.cardNumber)) {
-                mergedByCard.set(data.cardNumber, {
-                  id: d.id,
-                  packageId: normPkg,
-                  categoryId: data.categoryId,
-                  price: parseNormalizedPrice(data.price) || undefined,
-                  cardNumber: data.cardNumber,
-                  ownerId: data.ownerId || oid,
-                  status: statusNorm || 'assigned_to_agent',
-                  cardType: resolveCardKind(data),
-                });
-              }
+        let anyQueryFulfilled = false;
+        for (let i = 0; i < settledResults.length; i++) {
+          const res = settledResults[i];
+          const spec = querySpecs[i];
+          if (res.status !== 'fulfilled' || !res.value) {
+            if (spec.isPrimary && !primaryQueryError) {
+              primaryQueryError = res.status === 'rejected' ? res.reason : null;
             }
-          } catch (err) {
-            if (!isPrimaryOwnerQuery) {
-              // Secondary legacy/phone fallback queries must never abort primary CloudVaultRestore
+            continue;
+          }
+          anyQueryFulfilled = true;
+          if (canHitServer) anyServerQuerySucceeded = true;
+
+          for (const d of res.value.docs) {
+            const data = d.data() as CardDoc & {
+              denomination?: string | number;
+              price?: number | string;
+              categoryId?: string;
+            };
+            const fullDoc = { ...data, id: d.id };
+            if (!doesCardBelongToUser(fullDoc, userIdentity, { allowAdminCentral: false, allowAgentField: false })) {
               continue;
             }
-            // Do NOT clear or overwrite existing local cache on network/quota/timeout error!
-            if (forceServer && (isFirestoreQuotaError(err) || isFirestoreOfflineError(err))) {
-              notifyInfo(
-                'تم الاحتفاظ بمخزونك المحلي بأمان',
-                `تعذر الوصول للسحابة حالياً — مخزونك المحفوظ (${existingLocal.length} كرت) جاهز للبيع.`
-              );
+            repairCandidates.set(d.id, fullDoc);
+            if (!data.cardNumber || isCardLocallyLocked(data.cardNumber, d.id)) continue;
+            const statusNorm = String(data.status ?? '').trim().toLowerCase();
+            if (statusNorm && excludedUserCardStatuses.has(statusNorm)) continue;
+            const normPkg = canonicalPackageId(
+              data.packageId || data.categoryId || data.denomination || data.price
+            );
+            if (!normPkg) continue;
+            if (!mergedByCard.has(data.cardNumber)) {
+              mergedByCard.set(data.cardNumber, {
+                id: d.id,
+                packageId: normPkg,
+                categoryId: data.categoryId,
+                price: parseNormalizedPrice(data.price) || undefined,
+                cardNumber: data.cardNumber,
+                ownerId: data.ownerId || activeUid,
+                ownerDocId: data.ownerDocId,
+                ownerPhone: normalizePhone(data.ownerPhone) || userIdentity.normalizedPhone || undefined,
+                ownerRole: data.ownerRole,
+                clientId: data.clientId,
+                assignedTo: data.assignedTo,
+                agentId: data.agentId,
+                status: statusNorm || 'available',
+                cardType: resolveCardKind(data),
+              });
             }
-            return existingLocal.length;
           }
+        }
+
+        if (!anyQueryFulfilled) {
+          const errMsg = primaryQueryError instanceof Error ? primaryQueryError.message : String(primaryQueryError || '');
+          const readableErr = errMsg.toLowerCase().includes('permission')
+            ? 'رفضت صلاحيات Firestore قراءة الكروت — يرجى نشر القواعد المحدثة.'
+            : isFirestoreQuotaError(primaryQueryError)
+              ? 'تم بلوغ الحصة اليومية للقراءة مؤقتاً — يُعرض مخزونك المحفوظ.'
+              : 'تعذّر الاتصال بخادم الكروت حالياً — تحقق من الإنترنت وحاول مجدداً.';
+          setLastInventoryError(readableErr);
+          if (forceServer) {
+            notifyError('تعذر تحديث المخزون', readableErr);
+          }
+          return existingLocal.length;
+        }
+
+        const ownedDocsArr = Array.from(repairCandidates.values());
+        if (ownedDocsArr.length > 0) {
+          centralRealtimeStore.upsertCards('personal_cards', ownedDocsArr);
+        }
+
+        // Silent background auto-repair of legacy mismatched `ownerId` cards
+        if (canHitServer && ownedDocsArr.length > 0) {
+          void repairMismatchedCardOwners(ownedDocsArr, {
+            uid: activeUid,
+            docId: profile.linkedSourceId || activeUid,
+            linkedSourceId: profile.linkedSourceId,
+            phone: profile.phone,
+            name: profile.name,
+            role: profile.role,
+          });
         }
 
         const freshList = Array.from(mergedByCard.values());
@@ -4662,7 +4857,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             limit(200)
           );
           const paperSnap = canHitServer
-            ? await raceWithTimeout(getDocs(paperQ), 8000).catch(() => null)
+            ? await raceWithTimeout(getDocs(paperQ), 6000).catch(() => null)
             : await getDocsFromCache(paperQ).catch(() => null);
           if (paperSnap) {
             const paperMap: Record<string, number> = {};
@@ -4698,11 +4893,14 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           const countsByPkg: Record<string, number> = {};
           for (const pkg of EXCLUSIVE_PACKAGES) countsByPkg[pkg.id] = 0;
           for (const c of freshList) {
-            countsByPkg[c.packageId] = (countsByPkg[c.packageId] || 0) + 1;
+            if (resolveCardKind(c) === 'electronic') {
+              countsByPkg[c.packageId] = (countsByPkg[c.packageId] || 0) + 1;
+            }
           }
           setPersonalCardCounts(countsByPkg);
           setOfflinePoolVersion((v) => v + 1);
           setFirestoreConnected(true);
+          setLastInventoryError(null);
 
           // Mirror accurate local counts into cached stats doc for instant cold starts
           const statsCacheKey = `${CACHE_STATS_PREFIX}user_${activeUid}`;
@@ -4728,7 +4926,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           if (forceServer) {
             notifySuccess(
               freshList.length > 0
-                ? `تم حفظ ${freshList.length.toLocaleString('en-US')} كرتاً جاهزاً للبيع بدون إنترنت ✅`
+                ? `تم تحديث ومزامنة ${freshList.length.toLocaleString('en-US')} كرت بنجاح ✅`
                 : 'تم فحص مخزونك السحابي — لا توجد كروت متبقية حالياً.'
             );
           }
@@ -4742,15 +4940,18 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           );
         }
         return existingLocal.length;
-      } catch {
-        // Never wipe local cache on unexpected failure
+      } catch (outerErr) {
+        const msg = outerErr instanceof Error ? outerErr.message : 'تعذر تحديث المخزون';
+        setLastInventoryError(msg);
+        if (forceServer) notifyError('تعذر تحديث المخزون', msg);
         return existingLocal.length;
       } finally {
         window.clearTimeout(refreshSafetyTimer);
+        isRefreshingInventoryRef.current = false;
         setIsRefreshingInventory(false);
       }
     },
-    [firebaseUser?.uid, isRefreshingInventory, notifyInfo, notifySuccess, personalSoldCounts, profile]
+    [firebaseUser?.uid, notifyError, notifyInfo, notifySuccess, personalSoldCounts, profile, repairMismatchedCardOwners]
   );
   refreshMyInventoryRef.current = refreshMyInventory;
 
@@ -5567,16 +5768,11 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                       stNorm === 'assigned' ||
                       stNorm === 'transferred';
                     if (!isAvail || cData.sold === true) return false;
-                    const cOwner = String(cData.ownerId || '').trim();
-                    const cOwnerRole = String(cData.ownerRole || '').trim().toLowerCase();
-                    const ownerOk = isAdminSeller
-                      ? !cOwner ||
-                        cOwner === activeUser.uid ||
-                        cOwner === 'super_admin' ||
-                        cOwner === 'admin' ||
-                        cOwnerRole === 'super_admin' ||
-                        cOwnerRole === 'admin'
-                      : cOwner === activeUser.uid;
+                    const sellerIdentity = buildUserIdentitySet(profile, activeUser.uid);
+                    const ownerOk = doesCardBelongToUser(cData, sellerIdentity, {
+                      allowAdminCentral: isAdminSeller,
+                      allowAgentField: false,
+                    });
                     if (!ownerOk) return false;
                     return true;
                   });
@@ -7645,14 +7841,23 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           updatedAt: serverTimestamp(),
         });
 
+        const canonicalRecipientOwner = buildCanonicalCardOwnerFields({
+          uid: req.requesterId,
+          docId: req.requesterId,
+          phone: buyerPhone,
+          name: buyerName,
+          role: buyerRole === 'agent' ? 'agent' : 'client',
+        });
+
         const buildCardTransferUpdate = (pkgId: string, pkgPrice: number) =>
           stripUndefinedDeep({
             status: 'available',
             sold: false,
-            ownerId: req.requesterId,
-            ownerPhone: buyerPhone,
-            ownerName: buyerName,
-            ownerRole: buyerRole,
+            ownerId: canonicalRecipientOwner.ownerId,
+            ownerDocId: canonicalRecipientOwner.ownerDocId,
+            ownerPhone: canonicalRecipientOwner.ownerPhone,
+            ownerName: canonicalRecipientOwner.ownerName,
+            ownerRole: canonicalRecipientOwner.ownerRole,
             agentId: activeUser.uid,
             assignedBy: activeUser.uid,
             assignedAt: serverTimestamp(),
@@ -7660,9 +7865,9 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             packageId: pkgId,
             price: Math.min(100000, Math.max(0, Number(pkgPrice) || 100)),
             cardType: 'electronic',
-            soldTo: (buyerPhone || buyerName).slice(0, 128),
-            soldToName: buyerName,
-            soldToPhone: buyerPhone,
+            soldTo: (canonicalRecipientOwner.ownerPhone || canonicalRecipientOwner.ownerName).slice(0, 128),
+            soldToName: canonicalRecipientOwner.ownerName,
+            soldToPhone: canonicalRecipientOwner.ownerPhone,
             saleType: 'electronic_wholesale',
             saleId,
             updatedAt: serverTimestamp(),
@@ -10243,17 +10448,21 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const receivedFromWholesaleByPkg = new Map<string, number>();
       const soldCountExtraByPkg = new Map<string, number>();
 
-      // Helper to extract sales timestamps safely
-      const getSaleMs = (s: SaleDoc): number => {
-        try {
-          const ts = s.createdAt as unknown as { toMillis?: () => number; seconds?: number } | undefined;
-          if (ts && typeof ts.toMillis === 'function') return ts.toMillis();
-          if (ts && typeof ts.seconds === 'number') return ts.seconds * 1000;
-        } catch {
-          // ignore
-        }
-        return Date.now();
-      };
+      // Helper to extract sales timestamps safely (handles Timestamps, {seconds}, ISO strings)
+      const getSaleMs = (s: SaleDoc): number => safeTimestampMs(s.createdAt, Date.now());
+
+      const targetIdentity = buildUserIdentitySet(
+        {
+          uid: targetUid,
+          id: targetUid,
+          docId: targetUser.linkedSourceId || targetUid,
+          linkedSourceId: targetUser.linkedSourceId,
+          phone: targetUser.phone,
+          email: targetUser.email,
+          role: targetUser.role,
+        },
+        targetUid
+      );
 
       // 1. Collect all relevant sales from in-memory state first (0 reads)
       const allRelevantSalesMap = new Map<string, SaleDoc>();
@@ -10263,7 +10472,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
       }
 
-      // 2. Query Firestore on-demand for remaining cards + sales + recalled cards (cache-first when offline)
+      // 2. Query Firestore on-demand for remaining cards + sales + recalled cards (cache-first when offline, 8s timeout)
       const isOnlineNow = typeof navigator === 'undefined' ? true : navigator.onLine;
       const runQuerySafe = async (q: ReturnType<typeof query>) => {
         if (!isOnlineNow) {
@@ -10274,7 +10483,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           }
         }
         try {
-          return await getDocs(q);
+          return await raceWithTimeout(getDocs(q), 8000);
         } catch {
           try {
             return await getDocsFromCache(q);
@@ -10326,20 +10535,47 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const pendingSoldSet = getPendingSoldCardIds();
 
       try {
-        const [ownedCardsSnap, sellerSalesSnap, buyerSalesSnap, recalledSnap] = await Promise.all([
+        const targetPhoneVariants = buildPhoneQueryVariants(targetUser.phone);
+        const ownerCardQueries =
           isSuperAdminViewer || targetUid === activeActorUid
-            ? runQuerySafe(
-                query(collection(db, 'cards'), where('ownerId', '==', targetUid), limit(2500))
-              )
+            ? [
+                query(collection(db, 'cards'), where('ownerId', '==', targetUid), limit(2500)),
+                query(collection(db, 'cards'), where('ownerDocId', '==', targetUid), limit(2000)),
+                query(collection(db, 'cards'), where('clientId', '==', targetUid), limit(2000)),
+                query(collection(db, 'cards'), where('assignedTo', '==', targetUid), limit(2000)),
+                ...(targetUser.linkedSourceId && targetUser.linkedSourceId !== targetUid
+                  ? [
+                      query(collection(db, 'cards'), where('ownerId', '==', targetUser.linkedSourceId), limit(2000)),
+                      query(collection(db, 'cards'), where('ownerDocId', '==', targetUser.linkedSourceId), limit(2000)),
+                    ]
+                  : []),
+                ...targetPhoneVariants.slice(0, 3).map((pv) =>
+                  query(collection(db, 'cards'), where('ownerPhone', '==', pv), limit(2000))
+                ),
+              ]
             : isAgentViewer && isTargetLinkedClient
-              ? runQuerySafe(
+              ? [
                   query(
                     collection(db, 'cards'),
                     where('previousOwnerId', '==', activeActorUid),
                     limit(2500)
-                  )
-                )
-              : Promise.resolve(null),
+                  ),
+                  query(
+                    collection(db, 'cards'),
+                    where('agentId', '==', activeActorUid),
+                    limit(2500)
+                  ),
+                ]
+              : [];
+
+        // Seed instantly from CentralRealtimeStore if already indexed (0ms!)
+        const indexedSeed = centralRealtimeStore.getCardsForOwnerKeys(
+          Array.from(targetIdentity.allTokens),
+          targetIdentity.normalizedPhone
+        );
+
+        const [ownerCardSnapsSettled, sellerSalesSnap, buyerSalesSnap, recalledSnap] = await Promise.all([
+          Promise.allSettled(ownerCardQueries.map((q) => runQuerySafe(q))),
           isSuperAdminViewer || targetUid === activeActorUid
             ? runQuerySafe(
                 query(collection(db, 'sales'), where('sellerId', '==', targetUid), limit(500))
@@ -10376,16 +10612,29 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
 
         const seenCardIds = new Set<string>();
+        const repairCandidateDocs: Array<CardDoc & { id: string }> = [];
         const ingestOwnedCardDoc = (docId: string, c: CardDoc) => {
-          if (seenCardIds.has(docId) || c.ownerId !== targetUid) return;
+          if (seenCardIds.has(docId)) return;
+          if (!doesCardBelongToUser(c, targetIdentity, { allowAdminCentral: false, allowAgentField: false })) {
+            return;
+          }
           seenCardIds.add(docId);
+          repairCandidateDocs.push({ ...c, id: docId });
           const normPkgId = canonicalPackageId(c.packageId || c.price);
           const pkg = pkgMap.get(normPkgId) || pkgMap.get(c.packageId);
           const price = pkg?.price || parseNormalizedPrice(c.price) || 0;
           const label = pkg ? `باقة ${pkg.price} ر.ي (${pkg.dataLabel})` : c.packageId;
+          const stNorm = String(c.status || 'available').trim().toLowerCase();
+          const isExplicitSold = stNorm === 'sold' || c.sold === true;
           if (
-            (c.status === 'available' || c.status === 'assigned_to_agent') &&
-            !pendingSoldSet.has(docId)
+            !isExplicitSold &&
+            (stNorm === 'available' ||
+              stNorm === 'assigned_to_agent' ||
+              stNorm === 'assigned' ||
+              stNorm === 'transferred' ||
+              stNorm === '') &&
+            !pendingSoldSet.has(docId) &&
+            !isCardTombstoned(docId, c.cardNumber)
           ) {
             remainingCards.push({
               id: docId,
@@ -10393,11 +10642,11 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               packageId: pkg?.id || normPkgId || c.packageId,
               packagePrice: price,
               packageLabel: label,
-              ownerId: c.ownerId,
-              status: c.status,
+              ownerId: c.ownerId || targetUid,
+              status: c.status || 'available',
               cardType: resolveCardKind(c),
             });
-          } else if (c.status === 'sold') {
+          } else if (isExplicitSold) {
             const linkedSale = c.saleId ? allRelevantSalesMap.get(c.saleId) : undefined;
             soldCardsMap.set(c.cardNumber, {
               cardNumber: c.cardNumber,
@@ -10419,15 +10668,43 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           }
         };
 
-        if (ownedCardsSnap) {
-          for (const d of ownedCardsSnap.docs) {
-            ingestOwnedCardDoc(d.id, d.data() as CardDoc);
+        for (const seedCard of indexedSeed) {
+          ingestOwnedCardDoc(seedCard.id, seedCard);
+        }
+
+        let anyServerOwnedSnap = false;
+        for (const settled of ownerCardSnapsSettled) {
+          if (settled.status === 'fulfilled' && settled.value) {
+            anyServerOwnedSnap = true;
+            for (const d of settled.value.docs) {
+              ingestOwnedCardDoc(d.id, d.data() as CardDoc);
+            }
           }
-        } else {
+        }
+
+        if (repairCandidateDocs.length > 0) {
+          centralRealtimeStore.upsertCards(`audit_${targetUid}`, repairCandidateDocs);
+          // When Super Admin inspects an agent/client, silently auto-repair any legacy mismatched ownerId cards!
+          if (isSuperAdminViewer && isOnlineNow) {
+            void repairMismatchedCardOwners(repairCandidateDocs, {
+              uid: targetUid,
+              docId: targetUser.linkedSourceId || targetUid,
+              linkedSourceId: targetUser.linkedSourceId,
+              phone: targetUser.phone,
+              name: targetUser.name,
+              role: targetUser.role,
+            });
+          }
+        }
+
+        if (!anyServerOwnedSnap && seenCardIds.size === 0) {
           // Fallback to local cached pool when offline and IndexedDB has no query index
-          const localCached = getCachedAvailableCardsForOwners([targetUid]);
+          const localCached = getCachedAvailableCardsForOwners(Array.from(targetIdentity.allTokens));
           for (const c of localCached) {
             if (pendingSoldSet.has(c.id)) continue;
+            if (!doesCardBelongToUser(c, targetIdentity, { allowAdminCentral: false, allowAgentField: false })) {
+              continue;
+            }
             const pkg = pkgMap.get(c.packageId);
             remainingCards.push({
               id: c.id,
@@ -10459,15 +10736,12 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             }
           }
           const legacyNums = Array.from(candidateCardNums).slice(0, 400);
-          for (let i = 0; i < legacyNums.length; i += 25) {
-            const batchNums = legacyNums.slice(i, i + 25);
-            const snaps = await Promise.all(
-              batchNums.map((num) => getDoc(doc(db, 'cards', num)).catch(() => null))
-            );
-            for (const cSnap of snaps) {
-              if (cSnap && cSnap.exists()) {
-                ingestOwnedCardDoc(cSnap.id, cSnap.data() as CardDoc);
-              }
+          const legacySnaps = await Promise.all(
+            legacyNums.map((num) => getDoc(doc(db, 'cards', num)).catch(() => null))
+          );
+          for (const cSnap of legacySnaps) {
+            if (cSnap && cSnap.exists()) {
+              ingestOwnedCardDoc(cSnap.id, cSnap.data() as CardDoc);
             }
           }
         }
@@ -10475,7 +10749,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (recalledSnap) {
           for (const d of recalledSnap.docs) {
             const c = d.data() as CardDoc;
-            if (c.ownerId !== targetUid) {
+            if (!doesCardBelongToUser(c, targetIdentity, { allowAdminCentral: false, allowAgentField: false })) {
               recalledByPkg.set(c.packageId, (recalledByPkg.get(c.packageId) || 0) + 1);
             }
           }
@@ -11732,6 +12006,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       loadMoreAuditLogs,
       refreshVerificationStatus,
       isRefreshingInventory,
+      lastInventoryError,
       refreshMyInventory,
       syncNow,
       signOutUser,
@@ -11830,6 +12105,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       loadMoreAuditLogs,
       refreshVerificationStatus,
       isRefreshingInventory,
+      lastInventoryError,
       refreshMyInventory,
       syncNow,
       signOutUser,

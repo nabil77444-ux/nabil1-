@@ -1,4 +1,5 @@
 import { EXCLUSIVE_PACKAGES, type SaleDoc, type SaleLineItem } from '../types/taibah';
+import { buildUserIdentitySet, doesCardBelongToUser, normalizePhone } from './cardOwnership';
 import { normalizeDigits } from './firebase';
 
 export type CardInventoryKind = 'electronic' | 'paper';
@@ -10,6 +11,12 @@ export interface CachedAvailableCard {
   price?: number;
   cardNumber: string;
   ownerId: string;
+  ownerDocId?: string;
+  ownerPhone?: string;
+  ownerRole?: string;
+  clientId?: string;
+  assignedTo?: string;
+  agentId?: string;
   status?: string;
   sold?: boolean;
   cardType?: CardInventoryKind;
@@ -17,6 +24,8 @@ export interface CachedAvailableCard {
 
 export interface SellableCardOwnerContext {
   uid?: string | null;
+  id?: string | null;
+  docId?: string | null;
   role?: string | null;
   phone?: string | null;
   email?: string | null;
@@ -156,29 +165,7 @@ export function getSellableCardsForPackage(
       : canonicalPackageId(pkg);
   const targetPrice = resolvePackagePriceFromMeta(pkg);
 
-  const roleNorm = String(currentUser?.role || '').trim().toLowerCase();
-  const isAdmin = roleNorm === 'super_admin' || roleNorm === 'admin';
-
-  const ownerSet = new Set<string>();
-  const ownerLowerSet = new Set<string>();
-  const addOwner = (v: unknown) => {
-    const t = normalizeOwnerToken(v);
-    if (!t) return;
-    ownerSet.add(t);
-    ownerLowerSet.add(t.toLowerCase());
-  };
-  if (currentUser) {
-    addOwner(currentUser.uid);
-    addOwner(currentUser.linkedSourceId);
-    addOwner(currentUser.email);
-    for (const pv of normalizePhoneVariants(currentUser.phone)) {
-      addOwner(pv);
-    }
-    if (isAdmin) {
-      addOwner('super_admin');
-      addOwner('admin');
-    }
-  }
+  const identity = currentUser ? buildUserIdentitySet(currentUser) : null;
 
   const seenNumbers = new Set<string>();
   const seenIds = new Set<string>();
@@ -200,23 +187,15 @@ export function getSellableCardsForPackage(
     // 3. Accept electronic cards (or unspecified cardType); reject explicit paper cards
     if (resolveCardKind(card) === 'paper') continue;
 
-    // 4. Strict role-aware ownership match (tolerant of admin central legacy owner values)
-    if (currentUser && (ownerSet.size > 0 || isAdmin)) {
-      const cardOwnerRaw = normalizeOwnerToken(card.ownerId);
-      const cardOwnerLower = cardOwnerRaw.toLowerCase();
-      if (isAdmin) {
-        const isCentralOrMine =
-          !cardOwnerRaw ||
-          cardOwnerLower === 'admin' ||
-          cardOwnerLower === 'super_admin' ||
-          ownerSet.has(cardOwnerRaw) ||
-          ownerLowerSet.has(cardOwnerLower);
-        if (!isCentralOrMine) continue;
-      } else {
-        const phoneMatch = normalizePhoneVariants(cardOwnerRaw).some((pv) => ownerSet.has(pv));
-        const directMatch =
-          ownerSet.has(cardOwnerRaw) || ownerLowerSet.has(cardOwnerLower) || phoneMatch;
-        if (!directMatch) continue;
+    // 4. Unified role-aware ownership match (strict 100% isolation via cardOwnership.ts)
+    if (identity && (identity.allTokens.size > 0 || identity.isAdmin)) {
+      if (
+        !doesCardBelongToUser(card, identity, {
+          allowAdminCentral: identity.isAdmin,
+          allowAgentField: false,
+        })
+      ) {
+        continue;
       }
     }
 
@@ -759,6 +738,7 @@ function normalizeCardForStorage(c: CachedAvailableCard, fallbackOwnerId: string
   if (!normPkg) return null;
   const resolvedPrice =
     parseNormalizedPrice(c.price) || resolvePackagePriceFromMeta(normPkg) || undefined;
+  const normOwnerPhone = normalizePhone(c.ownerPhone);
   return {
     id: c.id,
     packageId: normPkg,
@@ -766,6 +746,12 @@ function normalizeCardForStorage(c: CachedAvailableCard, fallbackOwnerId: string
     ...(resolvedPrice ? { price: resolvedPrice } : {}),
     cardNumber: c.cardNumber,
     ownerId: c.ownerId ?? fallbackOwnerId,
+    ...(c.ownerDocId ? { ownerDocId: c.ownerDocId } : {}),
+    ...(normOwnerPhone ? { ownerPhone: normOwnerPhone } : {}),
+    ...(c.ownerRole ? { ownerRole: c.ownerRole } : {}),
+    ...(c.clientId ? { clientId: c.clientId } : {}),
+    ...(c.assignedTo ? { assignedTo: c.assignedTo } : {}),
+    ...(c.agentId ? { agentId: c.agentId } : {}),
     status: String(c.status || 'available').trim().toLowerCase(),
     cardType: resolveCardKind(c),
   };

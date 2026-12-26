@@ -92,6 +92,7 @@ export const StockCountScreen: React.FC<StockCountScreenProps> = ({ hideNumbers 
   const {
     personalStockSplit,
     isRefreshingInventory,
+    lastInventoryError,
     refreshMyInventory,
     isOnline,
   } = useFirebase();
@@ -153,6 +154,23 @@ export const StockCountScreen: React.FC<StockCountScreenProps> = ({ hideNumbers 
           <span>{isRefreshingInventory ? 'تحديث...' : 'تحديث'}</span>
         </button>
       </div>
+
+      {lastInventoryError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-xs font-extrabold text-red-800 dark:text-red-200 flex items-center justify-between gap-2"
+        >
+          <span className="min-w-0 leading-snug">{lastInventoryError}</span>
+          <button
+            type="button"
+            disabled={isRefreshingInventory}
+            onClick={() => void refreshMyInventory(true)}
+            className="shrink-0 px-2.5 py-1 rounded-lg bg-red-600 text-white text-[11px] font-extrabold whitespace-nowrap"
+          >
+            إعادة المحاولة
+          </button>
+        </div>
+      )}
 
       {/* Frame 1 (Top): Electronic Cards */}
       <section

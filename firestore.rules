@@ -288,7 +288,7 @@ service cloud.firestore {
     function isValidCardDoc(data) {
       return data.keys().hasAll(['packageId', 'cardNumber', 'status', 'ownerId', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
-          'packageId', 'cardNumber', 'status', 'ownerId', 'ownerPhone', 'ownerName', 'ownerRole',
+          'packageId', 'cardNumber', 'status', 'ownerId', 'ownerDocId', 'ownerPhone', 'ownerName', 'ownerRole',
           'agentId', 'assignedBy', 'clientId', 'assignedTo', 'cardType', 'price',
           'soldTo', 'soldToName', 'soldToPhone', 'sold', 'assignedAt',
           'saleType', 'saleId', 'batchId', 'recalledFrom', 'previousOwnerId', 'createdAt', 'updatedAt'
@@ -297,6 +297,7 @@ service cloud.firestore {
         data.cardNumber is string && data.cardNumber.size() >= 10 && data.cardNumber.size() <= 11 && data.cardNumber.matches('^[0-9]{10,11}$') &&
         data.status in ['available', 'assigned_to_agent', 'assigned', 'transferred', 'sold', 'returned', 'recalled', 'injected', 'reserved', 'pending', 'processing'] &&
         isValidId(data.ownerId) &&
+        (!('ownerDocId' in data) || isValidString(data.ownerDocId, 0, 128)) &&
         (!('ownerPhone' in data) || isValidString(data.ownerPhone, 0, 32)) &&
         (!('ownerName' in data) || isValidString(data.ownerName, 0, 128)) &&
         (!('ownerRole' in data) || data.ownerRole in ['super_admin', 'agent', 'client', '']) &&
@@ -820,6 +821,7 @@ service cloud.firestore {
       allow get: if isValidId(cardId) && isSignedIn() && (
         isSuperAdmin() ||
         existing().ownerId == request.auth.uid ||
+        (('ownerDocId' in existing()) && existing().ownerDocId == request.auth.uid) ||
         (('clientId' in existing()) && existing().clientId == request.auth.uid) ||
         (('assignedTo' in existing()) && existing().assignedTo == request.auth.uid) ||
         (('agentId' in existing()) && existing().agentId == request.auth.uid) ||
@@ -833,6 +835,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         isSuperAdmin() ||
         resource.data.ownerId == request.auth.uid ||
+        (('ownerDocId' in resource.data) && resource.data.ownerDocId == request.auth.uid) ||
         (('clientId' in resource.data) && resource.data.clientId == request.auth.uid) ||
         (('assignedTo' in resource.data) && resource.data.assignedTo == request.auth.uid) ||
         (('previousOwnerId' in resource.data) && resource.data.previousOwnerId == request.auth.uid) ||
@@ -859,10 +862,29 @@ service cloud.firestore {
             incoming().status in ['available', 'assigned_to_agent', 'assigned', 'transferred', 'sold', 'returned'] &&
             (!('previousOwnerId' in incoming()) || incoming().previousOwnerId == request.auth.uid || (('previousOwnerId' in existing()) && incoming().previousOwnerId == existing().previousOwnerId)) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'packageId', 'status', 'ownerId', 'ownerPhone', 'ownerName', 'ownerRole',
+              'packageId', 'status', 'ownerId', 'ownerDocId', 'ownerPhone', 'ownerName', 'ownerRole',
               'agentId', 'assignedBy', 'clientId', 'assignedTo', 'cardType', 'price',
               'soldTo', 'soldToName', 'soldToPhone', 'sold', 'assignedAt',
               'saleType', 'saleId', 'previousOwnerId', 'updatedAt'
+            ])
+          ) ||
+          (
+            // Safe self-repair for legacy cards legitimately matched to caller by ownerDocId/clientId/assignedTo/ownerPhone
+            incoming().createdAt == existing().createdAt &&
+            incoming().status == existing().status &&
+            incoming().ownerId == request.auth.uid &&
+            (
+              (('ownerDocId' in existing()) && existing().ownerDocId == request.auth.uid) ||
+              (('clientId' in existing()) && existing().clientId == request.auth.uid) ||
+              (('assignedTo' in existing()) && existing().assignedTo == request.auth.uid) ||
+              (('ownerPhone' in existing()) && existing().ownerPhone is string && existing().ownerPhone.size() >= 7 && (
+                (authPhoneFromTaibahEmail().size() >= 7 && existing().ownerPhone == authPhoneFromTaibahEmail()) ||
+                (authPhoneRaw().size() >= 7 && existing().ownerPhone == authPhoneRaw()) ||
+                (authPhoneLocal().size() >= 7 && existing().ownerPhone == authPhoneLocal())
+              ))
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerId', 'ownerDocId', 'ownerPhone', 'ownerRole', 'updatedAt'
             ])
           ) ||
           (
@@ -875,7 +897,7 @@ service cloud.firestore {
             incoming().recalledFrom == existing().ownerId &&
             incoming().previousOwnerId == existing().ownerId &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'ownerId', 'ownerPhone', 'ownerName', 'ownerRole', 'agentId', 'assignedBy', 'clientId', 'assignedTo',
+              'ownerId', 'ownerDocId', 'ownerPhone', 'ownerName', 'ownerRole', 'agentId', 'assignedBy', 'clientId', 'assignedTo',
               'status', 'soldTo', 'soldToName', 'soldToPhone', 'sold', 'assignedAt',
               'saleType', 'saleId', 'recalledFrom', 'previousOwnerId', 'updatedAt'
             ])

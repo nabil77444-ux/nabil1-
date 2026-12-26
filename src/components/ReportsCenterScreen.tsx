@@ -26,6 +26,11 @@ import { useDebounce } from '../hooks/useDebounce';
 import { db, normalizeDigits } from '../lib/firebase';
 import { centralRealtimeStore } from '../services/centralRealtimeStore';
 import {
+  buildPhoneQueryVariants,
+  buildUserIdentitySet,
+  doesCardBelongToUser,
+} from '../lib/cardOwnership';
+import {
   canonicalPackageId,
   getLocallyLockedCards,
   getPendingSoldCardIds,
@@ -697,6 +702,13 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
     const unsubs: Array<() => void> = [];
     const buckets = new Map<string, Map<string, CardDoc>>();
 
+    // Instant <100ms seed from CentralRealtimeStore indexed cache before snapshot returns
+    const preIndexed = centralRealtimeStore.getAllCards();
+    if (preIndexed.length > 0) {
+      setLiveCards(preIndexed);
+      setLiveCardsReady(true);
+    }
+
     const flushBuckets = () => {
       const merged = new Map<string, CardDoc>();
       for (const b of buckets.values()) {
@@ -704,8 +716,10 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
           merged.set(id, docData);
         }
       }
-      setLiveCards(Array.from(merged.values()));
+      const mergedArr = Array.from(merged.values());
+      setLiveCards(mergedArr);
       setLiveCardsReady(true);
+      centralRealtimeStore.setCardBucket('reports_live_stock', mergedArr);
     };
 
     const registeredKeys: string[] = [];
@@ -738,6 +752,10 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
         query(collection(db, 'cards'), where('ownerId', '==', profile.uid), limit(3000))
       );
       subscribeQuery(
+        'agent_doc',
+        query(collection(db, 'cards'), where('ownerDocId', '==', profile.uid), limit(2000))
+      );
+      subscribeQuery(
         'agent_prev',
         query(collection(db, 'cards'), where('previousOwnerId', '==', profile.uid), limit(3000))
       );
@@ -745,11 +763,35 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
         'agent_linked',
         query(collection(db, 'cards'), where('agentId', '==', profile.uid), limit(3000))
       );
+      for (const pv of buildPhoneQueryVariants(profile.phone).slice(0, 2)) {
+        subscribeQuery(
+          `agent_phone_${pv}`,
+          query(collection(db, 'cards'), where('ownerPhone', '==', pv), limit(2000))
+        );
+      }
     } else {
       subscribeQuery(
         'client_own',
         query(collection(db, 'cards'), where('ownerId', '==', profile.uid), limit(2500))
       );
+      subscribeQuery(
+        'client_doc',
+        query(collection(db, 'cards'), where('ownerDocId', '==', profile.uid), limit(2000))
+      );
+      subscribeQuery(
+        'client_cid',
+        query(collection(db, 'cards'), where('clientId', '==', profile.uid), limit(2000))
+      );
+      subscribeQuery(
+        'client_assigned',
+        query(collection(db, 'cards'), where('assignedTo', '==', profile.uid), limit(2000))
+      );
+      for (const pv of buildPhoneQueryVariants(profile.phone).slice(0, 2)) {
+        subscribeQuery(
+          `client_phone_${pv}`,
+          query(collection(db, 'cards'), where('ownerPhone', '==', pv), limit(2000))
+        );
+      }
     }
 
     return () => {
@@ -964,6 +1006,20 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
     const lockedNumbers = getLocallyLockedCards();
     const qNorm = normalizeDigits(debouncedStockSearch).trim().toLowerCase();
 
+    const activeIdentity = profile ? buildUserIdentitySet(profile, profile.uid) : null;
+    const selectedPersonProfile =
+      stockSelectedPerson !== 'all' &&
+      stockSelectedPerson !== 'admin_vault' &&
+      stockSelectedPerson !== 'my_stock' &&
+      stockSelectedPerson !== 'all_clients'
+        ? usersByUid.get(stockSelectedPerson) || null
+        : null;
+    const selectedPersonIdentity = selectedPersonProfile
+      ? buildUserIdentitySet(selectedPersonProfile, selectedPersonProfile.uid)
+      : stockSelectedPerson !== 'all'
+        ? buildUserIdentitySet({ uid: stockSelectedPerson }, stockSelectedPerson)
+        : null;
+
     const matchesSelectedOwner = (card: CardDoc): boolean => {
       const ownerId = card.ownerId || '';
       const ownerProfile = usersByUid.get(ownerId);
@@ -971,9 +1027,16 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
       if (isAdmin) {
         if (stockSelectedPerson !== 'all') {
           if (stockSelectedPerson === 'admin_vault') {
-            return ownerId === profile?.uid || ownerId === 'super_admin' || ownerId === 'admin' || !ownerId;
+            return activeIdentity
+              ? doesCardBelongToUser(card, activeIdentity, { allowAdminCentral: true })
+              : ownerId === profile?.uid || ownerId === 'super_admin' || ownerId === 'admin' || !ownerId;
           }
-          return ownerId === stockSelectedPerson || (ownerProfile?.uid === stockSelectedPerson);
+          return selectedPersonIdentity
+            ? doesCardBelongToUser(card, selectedPersonIdentity, {
+                allowAdminCentral: false,
+                allowAgentField: false,
+              })
+            : ownerId === stockSelectedPerson || ownerProfile?.uid === stockSelectedPerson;
         }
         if (stockRoleScope === 'agents') {
           return ownerProfile?.role === 'agent' || card.ownerRole === 'agent';
@@ -988,28 +1051,44 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
         return true;
       }
 
-      if (isAgent && profile) {
+      if (isAgent && profile && activeIdentity) {
+        const isMine = doesCardBelongToUser(card, activeIdentity, {
+          allowAdminCentral: false,
+          allowAgentField: false,
+        });
         if (stockSelectedPerson === 'my_stock') {
-          return ownerId === profile.uid;
+          return isMine;
         }
         if (stockSelectedPerson === 'all_clients') {
-          return agentLinkedClientIds.has(ownerId) || card.agentId === profile.uid || card.previousOwnerId === profile.uid
-            ? ownerId !== profile.uid
-            : false;
+          return !isMine && (
+            agentLinkedClientIds.has(ownerId) ||
+            card.agentId === profile.uid ||
+            card.previousOwnerId === profile.uid
+          );
         }
         if (stockSelectedPerson !== 'all') {
-          return ownerId === stockSelectedPerson || ownerProfile?.uid === stockSelectedPerson;
+          return selectedPersonIdentity
+            ? doesCardBelongToUser(card, selectedPersonIdentity, {
+                allowAdminCentral: false,
+                allowAgentField: false,
+              })
+            : ownerId === stockSelectedPerson || ownerProfile?.uid === stockSelectedPerson;
         }
         // Default 'all' for agent: own stock + all linked clients' stock
         return (
-          ownerId === profile.uid ||
+          isMine ||
           agentLinkedClientIds.has(ownerId) ||
           card.agentId === profile.uid ||
           card.previousOwnerId === profile.uid
         );
       }
 
-      return ownerId === profile?.uid;
+      return activeIdentity
+        ? doesCardBelongToUser(card, activeIdentity, {
+            allowAdminCentral: false,
+            allowAgentField: false,
+          })
+        : ownerId === profile?.uid;
     };
 
     let totalElectronic = 0;

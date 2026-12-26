@@ -25,13 +25,80 @@ import { SUPER_ADMIN_CONFIG } from '../types/taibah';
 
 const app = initializeApp(firebaseConfig);
 
+// Singleton guard prevents `failed-precondition` on hot/OTA reloads or duplicate module evaluation.
+const GLOBAL_FS_KEY = '__TAIBAH_FIRESTORE_DB__';
+
+function clearCorruptedFirestoreIndexedDB(): void {
+  try {
+    if (typeof indexedDB === 'undefined') return;
+    const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+    const projId = firebaseConfig.projectId || '';
+    const candidateNames = new Set<string>([
+      `firestore/[DEFAULT]/${projId}/${dbId}`,
+      `firestore/${app.name}/${projId}/${dbId}`,
+    ]);
+    const idbWithDatabases = indexedDB as IDBFactory & {
+      databases?: () => Promise<Array<{ name?: string }>>;
+    };
+    if (typeof idbWithDatabases.databases === 'function') {
+      void idbWithDatabases
+        .databases()
+        .then((dbs) => {
+          for (const info of dbs) {
+            const name = String(info?.name || '');
+            // Strictly target ONLY Firestore's persistence cache — NEVER touch taibah_offline_cards_db!
+            if (name.startsWith('firestore/') && (!dbId || name.includes(dbId))) {
+              try {
+                indexedDB.deleteDatabase(name);
+              } catch {
+                // ignore
+              }
+            }
+          }
+        })
+        .catch(() => {});
+    } else {
+      for (const name of candidateNames) {
+        try {
+          indexedDB.deleteDatabase(name);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function isIndexedDbCorruptionError(err: unknown): boolean {
+  const code =
+    typeof err === 'object' && err && 'code' in err
+      ? String((err as { code?: unknown }).code || '').toLowerCase()
+      : '';
+  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  return (
+    code === 'failed-precondition' ||
+    msg.includes('indexeddb') ||
+    msg.includes('corrupt') ||
+    msg.includes('backing store') ||
+    msg.includes('version error')
+  );
+}
+
 // CRITICAL: Connect to the provisioned Enterprise Firestore database ID using
 // `experimentalAutoDetectLongPolling: true` + `persistentSingleTabManager({ forceOwnership: true })`
 // + `CACHE_SIZE_UNLIMITED` inside safe `try/catch` fallbacks so mobile networks (3G/4G/Wi-Fi) and
 // Android WebView (minSdk 23) maintain rock-solid zero-drop connectivity & instant persistent boot.
 function createOfflineFirstFirestore(): Firestore {
+  const g = globalThis as unknown as Record<string, Firestore | undefined>;
+  if (g[GLOBAL_FS_KEY]) {
+    return g[GLOBAL_FS_KEY] as Firestore;
+  }
+
+  let instance: Firestore;
   try {
-    return initializeFirestore(
+    instance = initializeFirestore(
       app,
       {
         experimentalAutoDetectLongPolling: true,
@@ -42,9 +109,13 @@ function createOfflineFirstFirestore(): Firestore {
       },
       firebaseConfig.firestoreDatabaseId
     );
-  } catch {
+  } catch (firstErr) {
+    if (isIndexedDbCorruptionError(firstErr)) {
+      // Attempt silent recovery from corrupted/locked Firestore cache without losing server data
+      clearCorruptedFirestoreIndexedDB();
+    }
     try {
-      return initializeFirestore(
+      instance = initializeFirestore(
         app,
         {
           experimentalAutoDetectLongPolling: true,
@@ -57,7 +128,7 @@ function createOfflineFirstFirestore(): Firestore {
       );
     } catch {
       try {
-        return initializeFirestore(
+        instance = initializeFirestore(
           app,
           {
             experimentalAutoDetectLongPolling: true,
@@ -66,10 +137,13 @@ function createOfflineFirstFirestore(): Firestore {
           firebaseConfig.firestoreDatabaseId
         );
       } catch {
-        return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+        instance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
       }
     }
   }
+
+  g[GLOBAL_FS_KEY] = instance;
+  return instance;
 }
 
 // Prevent noisy SDK console errors (`Could not reach Cloud Firestore backend [code=unavailable]`)
