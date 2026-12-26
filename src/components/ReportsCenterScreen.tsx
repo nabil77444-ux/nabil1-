@@ -23,10 +23,9 @@ import { collection, limit, onSnapshot, query, where } from 'firebase/firestore'
 import { useFirebase } from '../contexts/FirebaseContext';
 import { useFeedback } from '../lib/feedback';
 import { useDebounce } from '../hooks/useDebounce';
-import { db, normalizeDigits } from '../lib/firebase';
+import { db, isFirestoreInternalAssertionError, normalizeDigits } from '../lib/firebase';
 import { centralRealtimeStore } from '../services/centralRealtimeStore';
 import {
-  buildPhoneQueryVariants,
   buildUserIdentitySet,
   doesCardBelongToUser,
 } from '../lib/cardOwnership';
@@ -690,39 +689,42 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
   }, [isAgent, profile, scopedUsers]);
 
   // ===========================================================================
-  // LIVE FIRESTORE onSnapshot SUBSCRIPTION FOR TAB 2 («المخزون المتوفر»)
+  // LIVE FIRESTORE / CENTRAL STORE SUBSCRIPTION FOR TAB 2 («المخزون المتوفر»)
+  // Reuses FirebaseContext's live `personal_cards` stream via centralRealtimeStore
+  // to eliminate duplicate `cards` onSnapshot targets and watch-stream churn.
   // ===========================================================================
   useEffect(() => {
     if (activeTab !== 'available_stock' || !profile) return;
-    if (!isOnline) {
-      setLiveCardsReady(true);
-      return;
-    }
 
-    const unsubs: Array<() => void> = [];
-    const buckets = new Map<string, Map<string, CardDoc>>();
-
-    // Instant <100ms seed from CentralRealtimeStore indexed cache before snapshot returns
-    const preIndexed = centralRealtimeStore.getAllCards();
-    if (preIndexed.length > 0) {
-      setLiveCards(preIndexed);
+    const syncFromCentralStore = () => {
+      const merged = centralRealtimeStore.getAllCards();
+      setLiveCards(merged);
       setLiveCardsReady(true);
-    }
-
-    const flushBuckets = () => {
-      const merged = new Map<string, CardDoc>();
-      for (const b of buckets.values()) {
-        for (const [id, docData] of b.entries()) {
-          merged.set(id, docData);
-        }
-      }
-      const mergedArr = Array.from(merged.values());
-      setLiveCards(mergedArr);
-      setLiveCardsReady(true);
-      centralRealtimeStore.setCardBucket('reports_live_stock', mergedArr);
     };
 
+    // Instant <100ms seed & live updates from shared CentralRealtimeStore
+    syncFromCentralStore();
+    const unsubscribeStore = centralRealtimeStore.subscribeCards(syncFromCentralStore);
+
+    if (!isOnline) {
+      setLiveCardsReady(true);
+      return () => {
+        unsubscribeStore();
+      };
+    }
+
     const registeredKeys: string[] = [];
+    const extraBuckets = new Map<string, CardDoc[]>();
+
+    const flushExtras = () => {
+      const mergedExtras = new Map<string, CardDoc>();
+      for (const rows of extraBuckets.values()) {
+        for (const row of rows) {
+          if (row.id) mergedExtras.set(row.id, row);
+        }
+      }
+      centralRealtimeStore.setCardBucket('reports_live_stock', Array.from(mergedExtras.values()));
+    };
 
     const subscribeQuery = (bucketKey: string, qRef: ReturnType<typeof query>) => {
       const storeKey = `reports_stock_${bucketKey}`;
@@ -730,15 +732,17 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
       const unsub = onSnapshot(
         qRef,
         (snap) => {
-          const map = new Map<string, CardDoc>();
+          const rows: CardDoc[] = [];
           snap.forEach((docSnap) => {
-            map.set(docSnap.id, { ...(docSnap.data() as CardDoc), id: docSnap.id });
+            rows.push({ ...(docSnap.data() as CardDoc), id: docSnap.id });
           });
-          buckets.set(bucketKey, map);
-          flushBuckets();
+          extraBuckets.set(bucketKey, rows);
+          flushExtras();
         },
-        () => {
-          setLiveCardsReady(true);
+        (err) => {
+          if (!isFirestoreInternalAssertionError(err)) {
+            setLiveCardsReady(true);
+          }
         }
       );
       centralRealtimeStore.register(storeKey, unsub);
@@ -747,14 +751,8 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
     if (isAdmin) {
       subscribeQuery('admin_all', query(collection(db, 'cards'), limit(5000)));
     } else if (isAgent) {
-      subscribeQuery(
-        'agent_own',
-        query(collection(db, 'cards'), where('ownerId', '==', profile.uid), limit(3000))
-      );
-      subscribeQuery(
-        'agent_doc',
-        query(collection(db, 'cards'), where('ownerDocId', '==', profile.uid), limit(2000))
-      );
+      // Own cards already stream in FirebaseContext's `personal_cards` bucket;
+      // only attach non-overlapping agent network queries here.
       subscribeQuery(
         'agent_prev',
         query(collection(db, 'cards'), where('previousOwnerId', '==', profile.uid), limit(3000))
@@ -763,48 +761,14 @@ export const ReportsCenterScreen: React.FC<ReportsCenterScreenProps> = ({
         'agent_linked',
         query(collection(db, 'cards'), where('agentId', '==', profile.uid), limit(3000))
       );
-      for (const pv of buildPhoneQueryVariants(profile.phone).slice(0, 2)) {
-        subscribeQuery(
-          `agent_phone_${pv}`,
-          query(collection(db, 'cards'), where('ownerPhone', '==', pv), limit(2000))
-        );
-      }
-    } else {
-      subscribeQuery(
-        'client_own',
-        query(collection(db, 'cards'), where('ownerId', '==', profile.uid), limit(2500))
-      );
-      subscribeQuery(
-        'client_doc',
-        query(collection(db, 'cards'), where('ownerDocId', '==', profile.uid), limit(2000))
-      );
-      subscribeQuery(
-        'client_cid',
-        query(collection(db, 'cards'), where('clientId', '==', profile.uid), limit(2000))
-      );
-      subscribeQuery(
-        'client_assigned',
-        query(collection(db, 'cards'), where('assignedTo', '==', profile.uid), limit(2000))
-      );
-      for (const pv of buildPhoneQueryVariants(profile.phone).slice(0, 2)) {
-        subscribeQuery(
-          `client_phone_${pv}`,
-          query(collection(db, 'cards'), where('ownerPhone', '==', pv), limit(2000))
-        );
-      }
     }
+    // Client role reads strictly from FirebaseContext's shared `personal_cards` stream (0 extra listeners!)
 
     return () => {
+      unsubscribeStore();
       for (const k of registeredKeys) {
         centralRealtimeStore.unregister(k);
       }
-      unsubs.forEach((u) => {
-        try {
-          u();
-        } catch {
-          // ignore
-        }
-      });
     };
   }, [activeTab, isAdmin, isAgent, isOnline, profile, stockRefreshNonce]);
 

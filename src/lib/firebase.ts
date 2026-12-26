@@ -87,9 +87,9 @@ function isIndexedDbCorruptionError(err: unknown): boolean {
 }
 
 // CRITICAL: Connect to the provisioned Enterprise Firestore database ID using
-// `experimentalAutoDetectLongPolling: true` + `persistentSingleTabManager({ forceOwnership: true })`
-// + `CACHE_SIZE_UNLIMITED` inside safe `try/catch` fallbacks so mobile networks (3G/4G/Wi-Fi) and
-// Android WebView (minSdk 23) maintain rock-solid zero-drop connectivity & instant persistent boot.
+// `experimentalAutoDetectLongPolling: true` + `persistentMultipleTabManager()` first
+// (avoiding `forceOwnership: true` lease hijacking across preview iframes/tabs/reloads that
+// triggers SDK 13.4.0 `ca9`/`b815` target-state assertions) with safe fallbacks.
 function createOfflineFirstFirestore(): Firestore {
   const g = globalThis as unknown as Record<string, Firestore | undefined>;
   if (g[GLOBAL_FS_KEY]) {
@@ -102,8 +102,9 @@ function createOfflineFirstFirestore(): Firestore {
       app,
       {
         experimentalAutoDetectLongPolling: true,
+        ignoreUndefinedProperties: true,
         localCache: persistentLocalCache({
-          tabManager: persistentSingleTabManager({ forceOwnership: true }),
+          tabManager: persistentMultipleTabManager(),
           cacheSizeBytes: CACHE_SIZE_UNLIMITED,
         }),
       },
@@ -119,8 +120,9 @@ function createOfflineFirstFirestore(): Firestore {
         app,
         {
           experimentalAutoDetectLongPolling: true,
+          ignoreUndefinedProperties: true,
           localCache: persistentLocalCache({
-            tabManager: persistentMultipleTabManager(),
+            tabManager: persistentSingleTabManager({ forceOwnership: false }),
             cacheSizeBytes: CACHE_SIZE_UNLIMITED,
           }),
         },
@@ -132,6 +134,7 @@ function createOfflineFirstFirestore(): Firestore {
           app,
           {
             experimentalAutoDetectLongPolling: true,
+            ignoreUndefinedProperties: true,
             localCache: memoryLocalCache(),
           },
           firebaseConfig.firestoreDatabaseId
@@ -207,6 +210,21 @@ export function isFirestoreQuotaError(error: unknown): boolean {
   );
 }
 
+/**
+ * Detect Firestore SDK internal watch-stream assertion bugs (e.g. ca9 / b815 target state underflow)
+ * so callers never trigger retry storms or crash the UI.
+ */
+export function isFirestoreInternalAssertionError(error: unknown): boolean {
+  if (!error) return false;
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    msg.includes('internal assertion failed') ||
+    msg.includes('unexpected state (id: ca9)') ||
+    msg.includes('unexpected state (id: b815)') ||
+    (msg.includes('firestore') && msg.includes('unexpected state'))
+  );
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
@@ -230,6 +248,10 @@ export function handleFirestoreError(
     operationType,
     path,
   };
+
+  if (isFirestoreInternalAssertionError(error)) {
+    return errInfo;
+  }
 
   if (isFirestoreQuotaError(error)) {
     const now = Date.now();

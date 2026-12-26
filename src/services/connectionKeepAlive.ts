@@ -18,8 +18,10 @@ type ReconnectCallback = (reason: string) => void;
 
 class FirestoreConnectionKeepAlive {
   private started = false;
+  private wasOffline = false;
   private lastConnectionType = '';
   private lastWakeAt = 0;
+  private lastReconnectNotifyAt = 0;
   private networkHandle: { remove: () => Promise<void> } | null = null;
   private appHandle: { remove: () => Promise<void> } | null = null;
   private onReconnect: ReconnectCallback | null = null;
@@ -32,19 +34,26 @@ class FirestoreConnectionKeepAlive {
     }
   }
 
-  private wakeNetworkAndFlush(reason: string): void {
+  private wakeNetworkAndFlush(reason: string, forceNetworkRecover: boolean): void {
     const now = Date.now();
-    // Coalesce burst reconnect events within 600ms so we don't thrash Firestore sockets
-    if (now - this.lastWakeAt < 600) return;
+    const shouldRecoverNetwork = forceNetworkRecover || this.wasOffline;
+
+    // Coalesce burst events; avoid thrashing Firestore watch streams on rapid tab/app switches.
+    if (now - this.lastWakeAt < (shouldRecoverNetwork ? 5000 : 2500)) return;
     this.lastWakeAt = now;
 
-    void enableNetwork(db).catch(() => {
-      // Safe to ignore if already enabled or temporarily offline
-    });
+    if (shouldRecoverNetwork) {
+      this.wasOffline = false;
+      void enableNetwork(db).catch(() => {
+        // Safe to ignore if already enabled or temporarily offline
+      });
+    }
 
-    autoSyncEngine.scheduleSync(`keepalive_${reason}`, 150, false);
+    autoSyncEngine.scheduleSync(`keepalive_${reason}`, 350, false);
 
-    if (this.onReconnect) {
+    // Only notify listeners to refresh on genuine offline->online or network interface changes.
+    if (shouldRecoverNetwork && this.onReconnect && now - this.lastReconnectNotifyAt >= 12000) {
+      this.lastReconnectNotifyAt = now;
       try {
         this.onReconnect(reason);
       } catch {
@@ -53,14 +62,19 @@ class FirestoreConnectionKeepAlive {
     }
   }
 
+  private handleOffline = () => {
+    this.wasOffline = true;
+  };
+
   private handleOnline = () => {
-    this.wakeNetworkAndFlush('window_online');
+    this.wakeNetworkAndFlush('window_online', true);
   };
 
   private handleVisibility = () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
       if (typeof navigator === 'undefined' || navigator.onLine) {
-        this.wakeNetworkAndFlush('visibility_resume');
+        // Never force enableNetwork(db) mid-stream while already online — only flush offline queue.
+        this.wakeNetworkAndFlush('visibility_resume', false);
       }
     }
   };
@@ -69,8 +83,10 @@ class FirestoreConnectionKeepAlive {
     this.onReconnect = onReconnect || null;
     if (this.started) return;
     this.started = true;
+    this.wasOffline = typeof navigator !== 'undefined' ? !navigator.onLine : false;
 
     if (typeof window !== 'undefined') {
+      window.addEventListener('offline', this.handleOffline);
       window.addEventListener('online', this.handleOnline);
     }
     if (typeof document !== 'undefined') {
@@ -84,9 +100,7 @@ class FirestoreConnectionKeepAlive {
           try {
             const initial = await Network.getStatus();
             this.lastConnectionType = String(initial?.connectionType || '');
-            if (initial?.connected) {
-              void enableNetwork(db).catch(() => {});
-            }
+            this.wasOffline = !initial?.connected;
           } catch {
             // ignore
           }
@@ -98,8 +112,12 @@ class FirestoreConnectionKeepAlive {
               Boolean(nextType) &&
               nextType !== this.lastConnectionType;
             this.lastConnectionType = nextType;
-            if (status?.connected) {
-              this.wakeNetworkAndFlush(switchedInterface ? `switch_${nextType}` : 'native_online');
+            if (!status?.connected) {
+              this.wasOffline = true;
+              return;
+            }
+            if (this.wasOffline || switchedInterface) {
+              this.wakeNetworkAndFlush(switchedInterface ? `switch_${nextType}` : 'native_online', true);
             }
           });
           if (!this.started) {
@@ -117,7 +135,7 @@ class FirestoreConnectionKeepAlive {
           if (!this.started) return;
           const handle = await App.addListener('appStateChange', ({ isActive }) => {
             if (!this.started || !isActive) return;
-            this.wakeNetworkAndFlush('app_foreground');
+            this.wakeNetworkAndFlush('app_foreground', false);
           });
           if (!this.started) {
             void handle.remove().catch(() => {});
@@ -135,6 +153,7 @@ class FirestoreConnectionKeepAlive {
     this.started = false;
     this.onReconnect = null;
     if (typeof window !== 'undefined') {
+      window.removeEventListener('offline', this.handleOffline);
       window.removeEventListener('online', this.handleOnline);
     }
     if (typeof document !== 'undefined') {

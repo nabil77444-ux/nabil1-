@@ -66,6 +66,16 @@ if (typeof window !== 'undefined') {
       event.preventDefault();
     }
   });
+
+  window.addEventListener('error', (event) => {
+    const msg = (event.error instanceof Error ? event.error.message : String(event.message || '')).toLowerCase();
+    const isFirestoreInternalAssertion =
+      msg.includes('internal assertion failed') ||
+      (msg.includes('firestore') && msg.includes('unexpected state'));
+    if (isFirestoreInternalAssertion) {
+      event.preventDefault();
+    }
+  });
 }
 
 createRoot(document.getElementById('root')!).render(<App />);

@@ -41,6 +41,7 @@ import {
   firestoreDatabaseId,
   generateSafeDocId,
   handleFirestoreError,
+  isFirestoreInternalAssertionError,
   isFirestoreOfflineError,
   isFirestoreQuotaError,
   isSuperAdminEmail,
@@ -1142,7 +1143,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   useEffect(() => {
     void initLocalAuthVaultFromIdb();
     connectionKeepAlive.start(() => {
-      setSyncNonce((n) => n + 1);
+      // Refresh inventory gently without tearing down healthy onSnapshot watch streams.
+      void refreshMyInventoryRef.current?.(false);
     });
     const readyTimer = window.setTimeout(() => setAuthReady(true), 250);
     return () => {
@@ -2566,27 +2568,17 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       };
 
       const profSnap = profileLiveRef.current;
-      const authEmailNow = auth.currentUser?.email || profSnap?.email || '';
-      const phoneVariants = buildPhoneQueryVariants(
-        profSnap?.phone || (authEmailNow.endsWith('@taibah.net') ? authEmailNow.split('@')[0] : '')
-      );
+      // Keep live watch targets minimal (1 primary `ownerId` + optional 1 `linkedSourceId`) to prevent
+      // Firestore SDK 13.4.0 watch-stream `ca9`/`b815` target churn. Legacy `ownerDocId`/`clientId`/
+      // `assignedTo`/`ownerPhone` cards are caught & auto-repaired via parallel `getDocs` in `refreshMyInventory`.
       const watchSpecs: Array<{
         key: string;
-        field: 'ownerId' | 'ownerDocId' | 'clientId' | 'assignedTo' | 'ownerPhone';
+        field: 'ownerId';
         val: string;
         isPrimary?: boolean;
-      }> = [
-        { key: 'cards_ownerId', field: 'ownerId', val: activeUser.uid, isPrimary: true },
-        { key: 'cards_ownerDocId', field: 'ownerDocId', val: activeUser.uid },
-        { key: 'cards_clientId', field: 'clientId', val: activeUser.uid },
-        { key: 'cards_assignedTo', field: 'assignedTo', val: activeUser.uid },
-      ];
+      }> = [{ key: 'cards_ownerId', field: 'ownerId', val: activeUser.uid, isPrimary: true }];
       if (profSnap?.linkedSourceId && profSnap.linkedSourceId !== activeUser.uid) {
         watchSpecs.push({ key: 'cards_linkedOwnerId', field: 'ownerId', val: profSnap.linkedSourceId });
-        watchSpecs.push({ key: 'cards_linkedDocId', field: 'ownerDocId', val: profSnap.linkedSourceId });
-      }
-      for (const pv of phoneVariants.slice(0, 3)) {
-        watchSpecs.push({ key: `cards_phone_${pv}`, field: 'ownerPhone', val: pv });
       }
 
       for (const spec of watchSpecs) {
@@ -2608,6 +2600,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               publishMergedPersonalCards();
             },
             (err) => {
+              if (isFirestoreInternalAssertionError(err)) return;
               if (spec.isPrimary) {
                 const msg = err instanceof Error ? err.message : String(err || '');
                 setLastInventoryError(
@@ -2621,6 +2614,14 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           )
         );
       }
+
+      // One-time background legacy-card catch & auto-repair shortly after mount (no extra onSnapshot targets)
+      const legacySweepTimer = window.setTimeout(() => {
+        if (!cancelled) {
+          void refreshMyInventoryRef.current?.(false);
+        }
+      }, 1500);
+      unsubscribers.push(() => window.clearTimeout(legacySweepTimer));
     }
 
     // 1E. Super-Admin-Only Bot Gateway Config (`settings/bot_gateway` — isolated from public settings/global)
@@ -2646,18 +2647,27 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       );
     }
 
-    // Shared auto-resubscribe backoff timer for transient snapshot disconnects (zero silent dead listeners)
+    // Backoff-throttled listener retry capped to prevent global tear-down/resubscribe storms (`ca9`/`b815`).
     let retryTimerId: number | null = null;
+    let retryAttempts = 0;
     const scheduleListenerRetry = (path: string, err: unknown) => {
+      if (isFirestoreInternalAssertionError(err)) return;
       handleFirestoreError(err, OperationType.LIST, path);
-      if (cancelled || retryTimerId !== null) return;
+      if (cancelled || retryTimerId !== null || retryAttempts >= 2) return;
       if (isFirestoreQuotaError(err)) return;
+      const errCode =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code || '').toLowerCase()
+          : '';
+      if (errCode === 'permission-denied' || errCode === 'failed-precondition') return;
+      retryAttempts += 1;
+      const delayMs = retryAttempts === 1 ? 15000 : 30000;
       retryTimerId = window.setTimeout(() => {
         retryTimerId = null;
         if (!cancelled && (typeof navigator === 'undefined' || navigator.onLine)) {
           setSyncNonce((n) => n + 1);
         }
-      }, 4500);
+      }, delayMs);
     };
 
     const RECENT_WINDOW_MS = 10 * 60 * 1000;
@@ -2886,7 +2896,6 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               targetRoute: 'stock_count',
             });
             void refreshMyInventoryRef.current?.(true);
-            setSyncNonce((n) => n + 1);
           } else if (
             initialSnapshotHydrated &&
             prevTopupStatusMapRef.current.size > 0 &&
@@ -3019,7 +3028,6 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                     targetRoute: 'stock_count',
                   });
                   void refreshMyInventoryRef.current?.(true);
-                  setSyncNonce((n) => n + 1);
                 } else if (
                   item.requesterId === activeUser.uid &&
                   item.status === 'rejected' &&
@@ -4832,7 +4840,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         const ownedDocsArr = Array.from(repairCandidates.values());
         if (ownedDocsArr.length > 0) {
-          centralRealtimeStore.upsertCards('personal_cards', ownedDocsArr);
+          centralRealtimeStore.upsertCards('personal_cards_legacy', ownedDocsArr);
         }
 
         // Silent background auto-repair of legacy mismatched `ownerId` cards
