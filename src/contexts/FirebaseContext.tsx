@@ -2568,8 +2568,9 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const anyFromServer = Array.from(sourceHasServerSnap.values()).some(Boolean);
 
         for (const rawCard of strictlyOwnedCards) {
-          if (!rawCard.cardNumber) continue;
-          const pkgId = canonicalPackageId(rawCard.packageId || rawCard.categoryId || rawCard.price);
+          const cardCode = String(rawCard.cardNumber || rawCard.code || rawCard.username || '').trim();
+          if (!cardCode) continue;
+          const pkgId = canonicalPackageId(rawCard.packageId || rawCard.categoryId || rawCard.packageName || rawCard.price);
           if (!pkgId) continue;
           const statusNorm = String(rawCard.status || '').trim().toLowerCase();
           const isExplicitSold = statusNorm === 'sold' || rawCard.sold === true;
@@ -2587,7 +2588,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             continue;
           }
           if (!isSellable) continue;
-          if (isCardTombstoned(rawCard.id, rawCard.cardNumber)) continue;
+          if (isCardTombstoned(rawCard.id, cardCode)) continue;
 
           if (kind === 'paper') {
             paperCounts[pkgId] = (paperCounts[pkgId] || 0) + 1;
@@ -2597,8 +2598,11 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               id: rawCard.id,
               packageId: pkgId,
               categoryId: rawCard.categoryId,
+              packageName: rawCard.packageName,
               price: parseNormalizedPrice(rawCard.price) || undefined,
-              cardNumber: rawCard.cardNumber,
+              cardNumber: cardCode,
+              code: rawCard.code || cardCode,
+              username: rawCard.username || cardCode,
               ownerId: rawCard.ownerId || activeUser.uid,
               ownerDocId: rawCard.ownerDocId,
               ownerPhone: normalizePhone(rawCard.ownerPhone) || identity.normalizedPhone || undefined,
@@ -2606,7 +2610,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               clientId: rawCard.clientId,
               assignedTo: rawCard.assignedTo,
               agentId: rawCard.agentId,
-              status: 'available',
+              status: statusNorm || 'available',
               sold: false,
               cardType: 'electronic',
             });
@@ -2658,17 +2662,17 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       for (const spec of watchSpecs) {
-        // Quota-safe live listener: ONLY available unsold cards (cap 500), with graceful
-        // fallback to single-field ownerId query if composite index is missing.
+        // Quota-safe live listener: raise cap to 2500 so high-volume accounts holding
+        // e.g. 485 pkg_100 + 170 pkg_200 never truncate higher denominations.
         const attachOwnerCardsListener = (useStatusFilter: boolean) => {
           const cardsQ = useStatusFilter
             ? query(
                 collection(db, 'cards'),
                 where(spec.field, '==', spec.val),
                 where('status', '==', 'available'),
-                limit(500)
+                limit(2500)
               )
-            : query(collection(db, 'cards'), where(spec.field, '==', spec.val), limit(500));
+            : query(collection(db, 'cards'), where(spec.field, '==', spec.val), limit(2500));
 
           registerLiveSub(
             useStatusFilter ? spec.key : `${spec.key}_fb`,
@@ -4803,7 +4807,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           const pkgQ = query(collection(db, 'packages'), where('price', '>', 0), limit(12));
           const adminCardsQ = useAdminDelta
             ? query(collection(db, 'cards'), where('updatedAt', '>', Timestamp.fromMillis(lastInvSyncMs)), limit(250))
-            : query(collection(db, 'cards'), where('status', '==', 'available'), limit(1000));
+            : query(collection(db, 'cards'), where('status', '==', 'available'), limit(2500));
 
           const [pkgRes, cardsRes] = await Promise.allSettled([
             raceWithTimeout(getDocs(pkgQ), 7500),
@@ -4874,28 +4878,36 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               categoryId?: string;
             };
             rawAdminDocs.push({ ...data, id: d.id });
+            const cardCode = String(data.cardNumber || data.code || data.username || '').trim();
             const statusNorm = String(data.status ?? '').trim().toLowerCase();
-            if (data.cardNumber && (statusNorm && excludedStatuses.has(statusNorm))) {
-              mergedAdminCards.delete(data.cardNumber);
+            if (cardCode && ((statusNorm && excludedStatuses.has(statusNorm)) || data.sold === true)) {
+              mergedAdminCards.delete(cardCode);
               continue;
             }
-            if (!data.cardNumber || isCardLocallyLocked(data.cardNumber, d.id)) continue;
+            if (!cardCode || isCardLocallyLocked(cardCode, d.id)) continue;
             if (!doesCardBelongToUser(data, adminIdentity, { allowAdminCentral: true })) continue;
             const normPkg = canonicalPackageId(
-              data.packageId || data.categoryId || data.denomination || data.price
+              data.packageId || data.categoryId || data.packageName || data.denomination || data.price
             );
             if (!normPkg) continue;
-            mergedAdminCards.set(data.cardNumber, {
+            mergedAdminCards.set(cardCode, {
               id: d.id,
               packageId: normPkg,
               categoryId: data.categoryId,
+              packageName: data.packageName,
               price: parseNormalizedPrice(data.price) || undefined,
-              cardNumber: data.cardNumber,
+              cardNumber: cardCode,
+              code: data.code || cardCode,
+              username: data.username || cardCode,
               ownerId: data.ownerId || activeUid,
               ownerDocId: data.ownerDocId,
               ownerPhone: normalizePhone(data.ownerPhone) || undefined,
               ownerRole: data.ownerRole,
+              clientId: data.clientId,
+              assignedTo: data.assignedTo,
+              agentId: data.agentId,
               status: statusNorm || 'available',
+              sold: data.sold === true,
               cardType: resolveCardKind(data),
             });
           }
@@ -4980,22 +4992,26 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               continue;
             }
             repairCandidates.set(d.id, fullDoc);
+            const cardCode = String(data.cardNumber || data.code || data.username || '').trim();
             const statusNorm = String(data.status ?? '').trim().toLowerCase();
-            if (data.cardNumber && statusNorm && excludedUserCardStatuses.has(statusNorm)) {
-              mergedByCard.delete(data.cardNumber);
+            if (cardCode && ((statusNorm && excludedUserCardStatuses.has(statusNorm)) || data.sold === true)) {
+              mergedByCard.delete(cardCode);
               continue;
             }
-            if (!data.cardNumber || isCardLocallyLocked(data.cardNumber, d.id)) continue;
+            if (!cardCode || isCardLocallyLocked(cardCode, d.id)) continue;
             const normPkg = canonicalPackageId(
-              data.packageId || data.categoryId || data.denomination || data.price
+              data.packageId || data.categoryId || data.packageName || data.denomination || data.price
             );
             if (!normPkg) continue;
-            mergedByCard.set(data.cardNumber, {
+            mergedByCard.set(cardCode, {
               id: d.id,
               packageId: normPkg,
               categoryId: data.categoryId,
+              packageName: data.packageName,
               price: parseNormalizedPrice(data.price) || undefined,
-              cardNumber: data.cardNumber,
+              cardNumber: cardCode,
+              code: data.code || cardCode,
+              username: data.username || cardCode,
               ownerId: data.ownerId || activeUid,
               ownerDocId: data.ownerDocId,
               ownerPhone: normalizePhone(data.ownerPhone) || userIdentity.normalizedPhone || undefined,
@@ -5004,6 +5020,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               assignedTo: data.assignedTo,
               agentId: data.agentId,
               status: statusNorm || 'available',
+              sold: data.sold === true,
               cardType: resolveCardKind(data),
             });
           }
@@ -5024,9 +5041,9 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 collection(db, 'cards'),
                 where('ownerId', '==', oid),
                 where('status', '==', 'available'),
-                limit(500)
+                limit(2500)
               );
-          const fallbackQ = query(collection(db, 'cards'), where('ownerId', '==', oid), limit(500));
+          const fallbackQ = query(collection(db, 'cards'), where('ownerId', '==', oid), limit(2500));
 
           try {
             const snap = canHitServer
@@ -5823,13 +5840,50 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
           let unifiedLocalPool = mergeCandidateCards(
             localOfflineCards,
+            Array.from(liveCardsByPkgRef.current.values()).flat(),
             getCachedAvailableCardsForOwners(ownerIds)
           );
 
-          const resolvePkgForItem = (pkgId: string) =>
-            packages.find((p) => p.id === pkgId) ||
-            EXCLUSIVE_PACKAGES.find((p) => p.id === pkgId) ||
-            pkgId;
+          const resolvePkgForItem = (pkgId: string) => {
+            const normId = canonicalPackageId(pkgId) || pkgId;
+            const found =
+              packages.find((p) => canonicalPackageId(p.id) === normId) ||
+              EXCLUSIVE_PACKAGES.find((p) => canonicalPackageId(p.id) === normId);
+            if (found) {
+              return { id: normId, price: parseNormalizedPrice(found.price) || parseNormalizedPrice(normId) || 0 };
+            }
+            return { id: normId, price: parseNormalizedPrice(normId) || parseNormalizedPrice(pkgId) || 0 };
+          };
+
+          const mapRawCardToCandidate = (
+            id: string,
+            cData: CardDoc & { price?: number | string; categoryId?: string; denomination?: string | number }
+          ): CachedAvailableCard | null => {
+            const cardCode = String(cData.cardNumber || cData.code || cData.username || '').trim();
+            if (!cardCode) return null;
+            return {
+              id,
+              packageId: canonicalPackageId(
+                cData.packageId || cData.categoryId || cData.packageName || cData.denomination || cData.price
+              ),
+              categoryId: cData.categoryId,
+              packageName: cData.packageName,
+              price: parseNormalizedPrice(cData.price) || undefined,
+              cardNumber: cardCode,
+              code: cData.code || cardCode,
+              username: cData.username || cardCode,
+              ownerId: cData.ownerId || activeUser.uid,
+              ownerDocId: cData.ownerDocId,
+              ownerPhone: normalizePhone(cData.ownerPhone) || undefined,
+              ownerRole: cData.ownerRole,
+              clientId: cData.clientId,
+              assignedTo: cData.assignedTo,
+              agentId: cData.agentId,
+              status: cData.status || 'available',
+              sold: cData.sold === true,
+              cardType: resolveCardKind(cData),
+            };
+          };
 
           const hasAllInPool = (pool: CachedAvailableCard[]) =>
             requestedItems.every((item) => {
@@ -5859,29 +5913,37 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             const queryOwnerIds = Array.from(
               new Set([activeUser.uid, profile.linkedSourceId || ''].map((s) => s.trim()).filter(Boolean))
             );
+            const missingItemsOffline = requestedItems.filter((item) => {
+              const deliverTarget = Math.min(item.quantity, item.deliverNow ?? item.quantity);
+              if (deliverTarget <= 0) return false;
+              return (
+                getSellableCardsForPackage(
+                  unifiedLocalPool,
+                  resolvePkgForItem(item.packageId),
+                  profile,
+                  pendingSoldIds
+                ).length < deliverTarget
+              );
+            });
             const queriesToTry =
               profile.role === 'super_admin'
-                ? [query(collection(db, 'cards'), where('status', '==', 'available'), limit(500))]
+                ? missingItemsOffline.map((item) => {
+                    const meta = resolvePkgForItem(item.packageId);
+                    return query(collection(db, 'cards'), where('packageId', '==', meta.id), limit(500));
+                  })
                 : queryOwnerIds.map((oid) =>
-                    query(collection(db, 'cards'), where('ownerId', '==', oid), limit(500))
+                    query(collection(db, 'cards'), where('ownerId', '==', oid), limit(2500))
                   );
             const firestoreCacheCards: CachedAvailableCard[] = [];
             for (const qTry of queriesToTry) {
               try {
                 const snap = await getDocsFromCache(qTry);
                 for (const d of snap.docs) {
-                  const cData = d.data() as CardDoc & { price?: number | string; categoryId?: string };
-                  if (!cData.cardNumber) continue;
-                  firestoreCacheCards.push({
-                    id: d.id,
-                    packageId: canonicalPackageId(cData.packageId || cData.categoryId || cData.price),
-                    categoryId: cData.categoryId,
-                    price: parseNormalizedPrice(cData.price) || undefined,
-                    cardNumber: cData.cardNumber,
-                    ownerId: cData.ownerId || activeUser.uid,
-                    status: cData.status || 'available',
-                    cardType: resolveCardKind(cData),
-                  });
+                  const mapped = mapRawCardToCandidate(
+                    d.id,
+                    d.data() as CardDoc & { price?: number | string; categoryId?: string; denomination?: string | number }
+                  );
+                  if (mapped) firestoreCacheCards.push(mapped);
                 }
               } catch {
                 // Cache miss on this query
@@ -5961,39 +6023,79 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               return null;
             }
 
-            // Online server fetch fallback (quota-safe bounded queries + read tracking)
+            // Online server fetch fallback — targeted per missing package for Super Admin,
+            // and full ownerId fetch (limit 2500) for Agent/Client so pkg_100 never crowds out pkg_200.
             const queryOwnerIds = Array.from(
               new Set([activeUser.uid, profile.linkedSourceId || ''].map((s) => s.trim()).filter(Boolean))
             );
-            const serverQueries = isQuotaExceededActive()
-              ? []
-              : profile.role === 'super_admin'
-                ? [query(collection(db, 'cards'), where('status', '==', 'available'), limit(500))]
-                : queryOwnerIds.map((oid) =>
-                    query(collection(db, 'cards'), where('ownerId', '==', oid), limit(500))
-                  );
+            const missingItems = requestedItems.filter((item) => {
+              const deliverTarget = Math.min(item.quantity, item.deliverNow ?? item.quantity);
+              if (deliverTarget <= 0) return false;
+              return (
+                getSellableCardsForPackage(
+                  unifiedLocalPool,
+                  resolvePkgForItem(item.packageId),
+                  profile,
+                  pendingSoldIds
+                ).length < deliverTarget
+              );
+            });
 
             const liveFetchedCards: CachedAvailableCard[] = [];
-            for (const qServer of serverQueries) {
-              try {
-                const snap = await getDocs(qServer);
-                trackFirestoreReads(snap.docs.length, 'sale_fallback');
-                for (const d of snap.docs) {
-                  const cData = d.data() as CardDoc & { price?: number | string; categoryId?: string };
-                  if (!cData.cardNumber || isCardLocallyLocked(cData.cardNumber, d.id)) continue;
-                  liveFetchedCards.push({
-                    id: d.id,
-                    packageId: canonicalPackageId(cData.packageId || cData.categoryId || cData.price),
-                    categoryId: cData.categoryId,
-                    price: parseNormalizedPrice(cData.price) || undefined,
-                    cardNumber: cData.cardNumber,
-                    ownerId: cData.ownerId || activeUser.uid,
-                    status: cData.status || 'available',
-                    cardType: resolveCardKind(cData),
-                  });
+            const ingestServerSnap = (snap: { docs: Array<{ id: string; data: () => unknown }> }) => {
+              trackFirestoreReads(snap.docs.length, 'sale_fallback');
+              for (const d of snap.docs) {
+                const mapped = mapRawCardToCandidate(
+                  d.id,
+                  d.data() as CardDoc & { price?: number | string; categoryId?: string; denomination?: string | number }
+                );
+                if (!mapped || isCardLocallyLocked(mapped.cardNumber, d.id)) continue;
+                liveFetchedCards.push(mapped);
+              }
+            };
+
+            if (!isQuotaExceededActive()) {
+              if (profile.role === 'super_admin') {
+                for (const item of missingItems) {
+                  const deliverTarget = Math.min(item.quantity, item.deliverNow ?? item.quantity);
+                  const meta = resolvePkgForItem(item.packageId);
+                  const cap = Math.min(1000, Math.max(200, deliverTarget + 50));
+                  const candidateQueries = [
+                    query(collection(db, 'cards'), where('packageId', '==', meta.id), limit(cap)),
+                    ...(meta.price > 0
+                      ? [
+                          query(collection(db, 'cards'), where('packageId', '==', String(meta.price)), limit(cap)),
+                          query(collection(db, 'cards'), where('price', '==', meta.price), limit(cap)),
+                        ]
+                      : []),
+                  ];
+                  for (const qServer of candidateQueries) {
+                    const currentCount = getSellableCardsForPackage(
+                      mergeCandidateCards(unifiedLocalPool, liveFetchedCards),
+                      meta,
+                      profile,
+                      pendingSoldIds
+                    ).length;
+                    if (currentCount >= deliverTarget) break;
+                    try {
+                      const snap = await getDocs(qServer);
+                      ingestServerSnap(snap);
+                    } catch {
+                      // ignore single query error and try next single-field variant
+                    }
+                  }
                 }
-              } catch {
-                // ignore single query error
+              } else {
+                for (const oid of queryOwnerIds) {
+                  try {
+                    const snap = await getDocs(
+                      query(collection(db, 'cards'), where('ownerId', '==', oid), limit(2500))
+                    );
+                    ingestServerSnap(snap);
+                  } catch {
+                    // ignore single query error
+                  }
+                }
               }
             }
 
@@ -6108,7 +6210,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                       stNorm === 'available' ||
                       stNorm === 'assigned_to_agent' ||
                       stNorm === 'assigned' ||
-                      stNorm === 'transferred';
+                      stNorm === 'transferred' ||
+                      stNorm === '';
                     if (!isAvail || cData.sold === true) return false;
                     const sellerIdentity = buildUserIdentitySet(profile, activeUser.uid);
                     const ownerOk = doesCardBelongToUser(cData, sellerIdentity, {
@@ -6317,39 +6420,176 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   // Deliver remaining cards for a partial electronic wholesale order
+  // Uses the exact same unified card pool + matcher as Direct/Wholesale sales (ZERO composite queries).
   const deliverPartialCards = useCallback(
     async (sale: SaleDoc, packageId: string, countToDeliver: number): Promise<string[]> => {
       const activeUser = auth.currentUser || firebaseUser;
       if (!activeUser || !profile || countToDeliver <= 0) return [];
 
       try {
-        const q =
-          profile.role === 'super_admin'
-            ? query(
-                collection(db, 'cards'),
-                where('packageId', '==', packageId),
-                where('status', '==', 'available'),
-                limit(countToDeliver)
-              )
-            : query(
-                collection(db, 'cards'),
-                where('ownerId', '==', activeUser.uid),
-                where('packageId', '==', packageId),
-                where('status', '==', 'available'),
-                limit(countToDeliver)
+        const normPkgId = canonicalPackageId(packageId) || packageId;
+        const pkgMeta =
+          packages.find((p) => canonicalPackageId(p.id) === normPkgId) ||
+          EXCLUSIVE_PACKAGES.find((p) => canonicalPackageId(p.id) === normPkgId);
+        const basePrice = parseNormalizedPrice(pkgMeta?.price) || parseNormalizedPrice(normPkgId) || 0;
+        const resolvePkg = { id: normPkgId, price: basePrice };
+
+        const ownerIds = buildOwnerIdentifiers(profile, activeUser.uid);
+        const pendingSoldIds = getPendingSoldCardIds();
+        const isAdminSeller = profile.role === 'super_admin';
+        const sellerIdentity = buildUserIdentitySet(profile, activeUser.uid);
+
+        const mergePool = (...lists: CachedAvailableCard[][]): CachedAvailableCard[] => {
+          const byNum = new Map<string, CachedAvailableCard>();
+          for (const list of lists) {
+            for (const c of list) {
+              if (c?.cardNumber && !byNum.has(c.cardNumber)) {
+                byNum.set(c.cardNumber, c);
+              }
+            }
+          }
+          return Array.from(byNum.values());
+        };
+
+        let unifiedPool = mergePool(
+          localOfflineCards,
+          Array.from(liveCardsByPkgRef.current.values()).flat(),
+          getCachedAvailableCardsForOwners(ownerIds)
+        );
+
+        let candidates = getSellableCardsForPackage(unifiedPool, resolvePkg, profile, pendingSoldIds);
+
+        if (candidates.length < countToDeliver) {
+          const idbCards = await hydrateOfflineCardsFromIDB(ownerIds);
+          if (idbCards.length > 0) {
+            unifiedPool = mergePool(unifiedPool, idbCards);
+            candidates = getSellableCardsForPackage(unifiedPool, resolvePkg, profile, pendingSoldIds);
+          }
+        }
+
+        if (candidates.length < countToDeliver && navigator.onLine && !isQuotaExceededActive()) {
+          const fetched: CachedAvailableCard[] = [];
+          const cap = Math.min(1000, Math.max(200, countToDeliver + 50));
+          const queries = isAdminSeller
+            ? [
+                query(collection(db, 'cards'), where('packageId', '==', normPkgId), limit(cap)),
+                ...(basePrice > 0
+                  ? [
+                      query(collection(db, 'cards'), where('packageId', '==', String(basePrice)), limit(cap)),
+                      query(collection(db, 'cards'), where('price', '==', basePrice), limit(cap)),
+                    ]
+                  : []),
+              ]
+            : Array.from(new Set([activeUser.uid, profile.linkedSourceId || ''].map((s) => s.trim()).filter(Boolean))).map(
+                (oid) => query(collection(db, 'cards'), where('ownerId', '==', oid), limit(2500))
               );
-        const snap = await getDocs(q);
-        if (snap.docs.length < countToDeliver) {
-          notifyError('المخزون غير كافٍ', `المتاح حالياً ${snap.docs.length} كرت فقط.`);
+
+          for (const qSingle of queries) {
+            if (isAdminSeller && candidates.length >= countToDeliver) break;
+            try {
+              const snap = await getDocs(qSingle);
+              trackFirestoreReads(snap.docs.length, 'partial_deliver_fallback');
+              for (const d of snap.docs) {
+                const cData = d.data() as CardDoc & {
+                  price?: number | string;
+                  categoryId?: string;
+                  denomination?: string | number;
+                };
+                const cardCode = String(cData.cardNumber || cData.code || cData.username || '').trim();
+                if (!cardCode || isCardLocallyLocked(cardCode, d.id)) continue;
+                fetched.push({
+                  id: d.id,
+                  packageId: canonicalPackageId(
+                    cData.packageId || cData.categoryId || cData.packageName || cData.denomination || cData.price
+                  ),
+                  categoryId: cData.categoryId,
+                  packageName: cData.packageName,
+                  price: parseNormalizedPrice(cData.price) || undefined,
+                  cardNumber: cardCode,
+                  code: cData.code || cardCode,
+                  username: cData.username || cardCode,
+                  ownerId: cData.ownerId || activeUser.uid,
+                  ownerDocId: cData.ownerDocId,
+                  ownerPhone: normalizePhone(cData.ownerPhone) || undefined,
+                  ownerRole: cData.ownerRole,
+                  clientId: cData.clientId,
+                  assignedTo: cData.assignedTo,
+                  agentId: cData.agentId,
+                  status: cData.status || 'available',
+                  sold: cData.sold === true,
+                  cardType: resolveCardKind(cData),
+                });
+              }
+              if (fetched.length > 0) {
+                unifiedPool = mergePool(unifiedPool, fetched);
+                candidates = getSellableCardsForPackage(unifiedPool, resolvePkg, profile, pendingSoldIds);
+              }
+            } catch {
+              // ignore single query error and continue to next single-field variant
+            }
+          }
+          if (fetched.length > 0) {
+            appendCachedAvailableCards(activeUser.uid, fetched);
+          }
+        }
+
+        if (candidates.length < countToDeliver) {
+          notifyError(
+            'المخزون غير كافٍ',
+            `المتوفر لباقة ${basePrice || normPkgId} ر.ي هو ${candidates.length} كرت والمطلوب تسليمه ${countToDeliver}.`
+          );
           return [];
         }
 
-        const pulled: string[] = [];
+        // Verify picked cards directly by `doc(db, 'cards', card.id)` to skip any card sold on another device
+        const verifiedCards: Array<{ id: string; cardNumber: string }> = [];
+        for (let i = 0; i < candidates.length && verifiedCards.length < countToDeliver; i++) {
+          const candidate = candidates[i];
+          if (!candidate?.id) continue;
+          try {
+            const snap = await getDoc(doc(db, 'cards', candidate.id));
+            if (!snap.exists()) {
+              recordSoldCardTombstone([candidate.id], [candidate.cardNumber]);
+              removeCardsFromCacheForOwners(ownerIds, [candidate.cardNumber]);
+              continue;
+            }
+            const cData = snap.data() as CardDoc & { ownerRole?: string };
+            const stNorm = String(cData.status || '').trim().toLowerCase();
+            const isAvail =
+              stNorm === 'available' ||
+              stNorm === 'assigned_to_agent' ||
+              stNorm === 'assigned' ||
+              stNorm === 'transferred' ||
+              stNorm === '';
+            const ownerOk = doesCardBelongToUser(cData, sellerIdentity, {
+              allowAdminCentral: isAdminSeller,
+              allowAgentField: false,
+            });
+            if (!isAvail || cData.sold === true || !ownerOk) {
+              recordSoldCardTombstone([candidate.id], [candidate.cardNumber]);
+              removeCardsFromCacheForOwners(ownerIds, [candidate.cardNumber]);
+              continue;
+            }
+            const verifiedCode = String(cData.cardNumber || cData.code || cData.username || candidate.cardNumber).trim();
+            verifiedCards.push({ id: candidate.id, cardNumber: verifiedCode });
+          } catch {
+            // Network blip on single-doc check — do not silently fail a card already in unified pool
+            verifiedCards.push({ id: candidate.id, cardNumber: candidate.cardNumber });
+          }
+        }
+
+        if (verifiedCards.length < countToDeliver) {
+          notifyError(
+            'المخزون غير كافٍ',
+            `المتوفر لباقة ${basePrice || normPkgId} ر.ي هو ${verifiedCards.length} كرت والمطلوب تسليمه ${countToDeliver}.`
+          );
+          return [];
+        }
+
+        const pulled = verifiedCards.map((c) => c.cardNumber);
         const batch = writeBatch(db);
-        for (const d of snap.docs) {
-          const cardData = d.data() as CardDoc;
-          pulled.push(cardData.cardNumber);
-          batch.update(d.ref, {
+        for (const verified of verifiedCards) {
+          batch.update(doc(db, 'cards', verified.id), {
             status: 'sold',
             sold: true,
             soldTo: (sale.buyerPhone || sale.buyerName).slice(0, 128),
@@ -6362,7 +6602,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
 
         const nextItems = (sale.items || []).map((it) =>
-          it.packageId === packageId
+          (canonicalPackageId(it.packageId) || it.packageId) === normPkgId
             ? {
                 ...it,
                 delivered: it.delivered + pulled.length,
@@ -6383,9 +6623,9 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           updatedAt: serverTimestamp(),
         });
 
-        const pkg = packages.find((p) => p.id === packageId);
+        const pkg = packages.find((p) => canonicalPackageId(p.id) === normPkgId);
         if (pkg) {
-          batch.update(doc(db, 'packages', packageId), {
+          batch.update(doc(db, 'packages', pkg.id), {
             availableCount: Math.max(0, (Number(pkg.availableCount) || 0) - pulled.length),
             soldCount: (Number(pkg.soldCount) || 0) + pulled.length,
             updatedAt: serverTimestamp(),
@@ -6393,9 +6633,11 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
 
         await batch.commit();
-        const sellerStatId = profile?.role === 'super_admin' ? 'summary' : `user_${activeUser.uid}`;
+        markCardsSoldInLocalPool(ownerIds, verifiedCards);
+        setOfflinePoolVersion((v) => v + 1);
+        const sellerStatId = isAdminSeller ? 'summary' : `user_${activeUser.uid}`;
         void applyStatsSummaryDelta(sellerStatId, activeUser.uid, {
-          [packageId]: { available: -pulled.length, sold: pulled.length },
+          [normPkgId]: { available: -pulled.length, sold: pulled.length },
         });
         await writeAuditLog('تسليم دفعة كروت', `تسليم ${pulled.length} كرت إضافي للفاتورة ${sale.invoiceNumber || sale.id}`);
         notifySuccess(`تم تسليم ${pulled.length} كرت من الدفعة المتبقية بنجاح`);
@@ -6406,7 +6648,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return [];
       }
     },
-    [firebaseUser, notifyError, notifySuccess, packages, profile, writeAuditLog]
+    [firebaseUser, localOfflineCards, notifyError, notifySuccess, packages, profile, writeAuditLog]
   );
 
   // Process returned cards for a sale
@@ -7897,8 +8139,9 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         };
 
         let unifiedPool = mergeIntoPool(
+          localOfflineCards,
           getCachedAvailableCardsForOwners(ownerIds),
-          Object.values(liveCardsByPkgRef.current).flat()
+          Array.from(liveCardsByPkgRef.current.values()).flat()
         );
 
         const poolSatisfiesItems = (pool: CachedAvailableCard[]): boolean => {
@@ -7926,26 +8169,18 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
 
         if (!poolSatisfiesItems(unifiedPool) && !isQuotaExceededActive()) {
-          const totalNeeded = items.reduce((s, i) => s + Math.max(0, Math.floor(Number(i.quantity) || 0)), 0);
-          const cap = Math.min(500, Math.max(100, totalNeeded + 50));
-          const singleFieldQ = isAdminActor
-            ? query(collection(db, 'cards'), where('status', '==', 'available'), limit(cap))
-            : query(collection(db, 'cards'), where('ownerId', '==', activeUser.uid), limit(cap));
-          try {
-            const snap = await raceWithTopupTimeout(
-              withExponentialRetry(() => getDocs(singleFieldQ), { retries: 1, baseDelayMs: 300 }),
-              'fetch_cards_single_field',
-              15000
-            );
+          const ingestTopupSnap = (snap: { docs: Array<{ id: string; data: () => unknown }> }): CachedAvailableCard[] => {
             trackFirestoreReads(snap.docs.length, 'topup_single_field');
-            const fetched: CachedAvailableCard[] = [];
+            const out: CachedAvailableCard[] = [];
             for (const d of snap.docs) {
-              const raw = d.data() as CardDoc & { categoryId?: string };
+              const raw = d.data() as CardDoc & { categoryId?: string; denomination?: string | number };
               const num = String(raw.cardNumber || raw.code || raw.username || '').trim();
               if (!num) continue;
-              fetched.push({
+              out.push({
                 id: d.id,
-                packageId: canonicalPackageId(raw.packageId || raw.categoryId || raw.packageName || raw.price),
+                packageId: canonicalPackageId(
+                  raw.packageId || raw.categoryId || raw.packageName || raw.denomination || raw.price
+                ),
                 categoryId: raw.categoryId,
                 packageName: raw.packageName,
                 price: parseNormalizedPrice(raw.price) || undefined,
@@ -7964,9 +8199,63 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 cardType: resolveCardKind(raw),
               });
             }
-            if (fetched.length > 0) {
-              unifiedPool = mergeIntoPool(unifiedPool, fetched);
-              appendCachedAvailableCards(activeUser.uid, fetched);
+            return out;
+          };
+
+          const discovered: CachedAvailableCard[] = [];
+          try {
+            if (isAdminActor) {
+              for (const item of items) {
+                const needed = Math.max(0, Math.floor(Number(item.quantity) || 0));
+                if (needed <= 0) continue;
+                const normPkg = canonicalPackageId(item.packageId || item.packagePrice || item.price || item.denomination);
+                const basePrice = parseNormalizedPrice(normPkg) || parseNormalizedPrice(item.packagePrice || item.price || item.denomination) || 0;
+                const cap = Math.min(1000, Math.max(200, needed + 50));
+                const queries = [
+                  ...(normPkg ? [query(collection(db, 'cards'), where('packageId', '==', normPkg), limit(cap))] : []),
+                  ...(basePrice > 0
+                    ? [
+                        query(collection(db, 'cards'), where('packageId', '==', String(basePrice)), limit(cap)),
+                        query(collection(db, 'cards'), where('price', '==', basePrice), limit(cap)),
+                      ]
+                    : []),
+                ];
+                for (const singleFieldQ of queries) {
+                  const availNow = getAvailableCardsForPackage(unifiedPool, profile, normPkg || basePrice, {
+                    allowPaper: false,
+                    excludeOwnerId: req.requesterId,
+                    pendingSoldCardIds: pendingSoldIds,
+                    lockedCardNumbers: lockedNums,
+                    isTombstoned: (id, num) => isCardTombstoned(id, num),
+                  }).length;
+                  if (availNow >= needed) break;
+                  const snap = await raceWithTopupTimeout(
+                    withExponentialRetry(() => getDocs(singleFieldQ), { retries: 1, baseDelayMs: 300 }),
+                    'fetch_cards_single_field',
+                    15000
+                  );
+                  const batchFetched = ingestTopupSnap(snap);
+                  if (batchFetched.length > 0) {
+                    discovered.push(...batchFetched);
+                    unifiedPool = mergeIntoPool(unifiedPool, batchFetched);
+                  }
+                }
+              }
+            } else {
+              const singleFieldQ = query(collection(db, 'cards'), where('ownerId', '==', activeUser.uid), limit(2500));
+              const snap = await raceWithTopupTimeout(
+                withExponentialRetry(() => getDocs(singleFieldQ), { retries: 1, baseDelayMs: 300 }),
+                'fetch_cards_single_field',
+                15000
+              );
+              const batchFetched = ingestTopupSnap(snap);
+              if (batchFetched.length > 0) {
+                discovered.push(...batchFetched);
+                unifiedPool = mergeIntoPool(unifiedPool, batchFetched);
+              }
+            }
+            if (discovered.length > 0) {
+              appendCachedAvailableCards(activeUser.uid, discovered);
             }
           } catch {
             // Keep existing unified pool; accurate shortage check below will inform user if short
@@ -8799,7 +9088,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         inFlightOpsRef.current.delete(opKey);
       }
     },
-    [firebaseUser, managedUsers, notifyError, notifySuccess, notifyWarning, profile, sendCloudNotification, writeAuditLog]
+    [firebaseUser, localOfflineCards, managedUsers, notifyError, notifySuccess, notifyWarning, profile, sendCloudNotification, writeAuditLog]
   );
 
   // =========================================================================
