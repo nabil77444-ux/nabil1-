@@ -1,6 +1,7 @@
 import { EXCLUSIVE_PACKAGES, type SaleDoc, type SaleLineItem } from '../types/taibah';
 import { buildUserIdentitySet, doesCardBelongToUser, normalizePhone } from './cardOwnership';
 import { normalizeDigits } from './firebase';
+import { getAvailableCardsForPackage } from '../utils/cardMatcher';
 
 export type CardInventoryKind = 'electronic' | 'paper';
 
@@ -8,8 +9,11 @@ export interface CachedAvailableCard {
   id: string;
   packageId: string;
   categoryId?: string;
+  packageName?: string;
   price?: number;
   cardNumber: string;
+  code?: string;
+  username?: string;
   ownerId: string;
   ownerDocId?: string;
   ownerPhone?: string;
@@ -20,6 +24,7 @@ export interface CachedAvailableCard {
   status?: string;
   sold?: boolean;
   cardType?: CardInventoryKind;
+  createdAtMs?: number;
 }
 
 export interface SellableCardOwnerContext {
@@ -155,76 +160,14 @@ export function getSellableCardsForPackage(
   pendingSoldCardIds?: Set<string>
 ): CachedAvailableCard[] {
   if (!Array.isArray(allCards) || allCards.length === 0) return [];
-
   const pendingIds = pendingSoldCardIds ?? getPendingSoldCardIds();
   const lockedNums = getLocallyLockedCards();
-
-  const targetPkgId =
-    typeof pkg === 'object' && pkg !== null
-      ? canonicalPackageId(pkg.id || pkg.code || pkg.price)
-      : canonicalPackageId(pkg);
-  const targetPrice = resolvePackagePriceFromMeta(pkg);
-
-  const identity = currentUser ? buildUserIdentitySet(currentUser) : null;
-
-  const seenNumbers = new Set<string>();
-  const seenIds = new Set<string>();
-  const result: CachedAvailableCard[] = [];
-
-  for (const card of allCards) {
-    if (!card || !card.cardNumber) continue;
-
-    // 1. Exclude permanently tombstoned, pending-sold & locally locked cards (Layer 1 Anti-Duplicate)
-    if (card.sold === true) continue;
-    if (isCardTombstoned(card.id, card.cardNumber)) continue;
-    if (card.id && pendingIds.has(card.id)) continue;
-    if (lockedNums.has(card.cardNumber)) continue;
-
-    // 2. Exclude non-sellable statuses (accept 'available', 'assigned_to_agent', 'active', 'assigned', '', undefined)
-    const statusNorm = String(card.status ?? '').trim().toLowerCase();
-    if (statusNorm && EXCLUDED_CARD_STATUSES.has(statusNorm)) continue;
-
-    // 3. Accept electronic cards (or unspecified cardType); reject explicit paper cards
-    if (resolveCardKind(card) === 'paper') continue;
-
-    // 4. Unified role-aware ownership match (strict 100% isolation via cardOwnership.ts)
-    if (identity && (identity.allTokens.size > 0 || identity.isAdmin)) {
-      if (
-        !doesCardBelongToUser(card, identity, {
-          allowAdminCentral: identity.isAdmin,
-          allowAgentField: false,
-        })
-      ) {
-        continue;
-      }
-    }
-
-    // 5. Type-insensitive package & price match (handles pkg_250, "250", 250, "٢٥٠", categoryId)
-    const cardPkgId = canonicalPackageId(card.packageId || card.categoryId || card.price);
-    const cardPrice =
-      parseNormalizedPrice(card.price) ||
-      resolvePackagePriceFromMeta(cardPkgId || card.packageId || card.categoryId || '');
-
-    const matchesPkg =
-      (Boolean(targetPkgId) && cardPkgId === targetPkgId) ||
-      (targetPrice > 0 && cardPrice > 0 && cardPrice === targetPrice);
-    if (!matchesPkg) continue;
-
-    // 6. Deduplicate strictly by cardNumber and doc id
-    if (seenNumbers.has(card.cardNumber) || (card.id && seenIds.has(card.id))) continue;
-    seenNumbers.add(card.cardNumber);
-    if (card.id) seenIds.add(card.id);
-
-    result.push({
-      ...card,
-      packageId: cardPkgId || targetPkgId,
-      price: cardPrice || targetPrice || undefined,
-      status: statusNorm || 'available',
-      cardType: 'electronic',
-    });
-  }
-
-  return result;
+  return getAvailableCardsForPackage(allCards, currentUser, pkg, {
+    allowPaper: false,
+    pendingSoldCardIds: pendingIds,
+    lockedCardNumbers: lockedNums,
+    isTombstoned: (id, cardNumber) => isCardTombstoned(id, cardNumber),
+  });
 }
 
 export interface OfflineQueuedSale {
@@ -733,8 +676,9 @@ export function releaseCardLocksLocally(cardNumbers: string[]): void {
 const memoryCardPoolByOwner = new Map<string, CachedAvailableCard[]>();
 
 function normalizeCardForStorage(c: CachedAvailableCard, fallbackOwnerId: string): CachedAvailableCard | null {
-  if (!c?.cardNumber) return null;
-  const normPkg = canonicalPackageId(c.packageId || c.categoryId || c.price);
+  const num = c?.cardNumber || c?.code || c?.username || '';
+  if (!num) return null;
+  const normPkg = canonicalPackageId(c.packageId || c.categoryId || c.packageName || c.price);
   if (!normPkg) return null;
   const resolvedPrice =
     parseNormalizedPrice(c.price) || resolvePackagePriceFromMeta(normPkg) || undefined;
@@ -743,8 +687,11 @@ function normalizeCardForStorage(c: CachedAvailableCard, fallbackOwnerId: string
     id: c.id,
     packageId: normPkg,
     ...(c.categoryId ? { categoryId: c.categoryId } : {}),
+    ...(c.packageName ? { packageName: c.packageName } : {}),
     ...(resolvedPrice ? { price: resolvedPrice } : {}),
-    cardNumber: c.cardNumber,
+    cardNumber: num,
+    ...(c.code ? { code: c.code } : {}),
+    ...(c.username ? { username: c.username } : {}),
     ownerId: c.ownerId ?? fallbackOwnerId,
     ...(c.ownerDocId ? { ownerDocId: c.ownerDocId } : {}),
     ...(normOwnerPhone ? { ownerPhone: normOwnerPhone } : {}),
@@ -753,7 +700,9 @@ function normalizeCardForStorage(c: CachedAvailableCard, fallbackOwnerId: string
     ...(c.assignedTo ? { assignedTo: c.assignedTo } : {}),
     ...(c.agentId ? { agentId: c.agentId } : {}),
     status: String(c.status || 'available').trim().toLowerCase(),
+    sold: false,
     cardType: resolveCardKind(c),
+    ...(c.createdAtMs ? { createdAtMs: c.createdAtMs } : {}),
   };
 }
 

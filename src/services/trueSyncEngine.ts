@@ -541,44 +541,67 @@ export async function runCloudDiagnostics(
         : 'جلسة المصادقة السحابية غير مفعّلة بعد',
     }));
   } else {
-    // Execute lightweight limit(1) probes in gentle batches of 2 so mobile/preview
-    // Firestore streams never saturate or trip 6000ms timeouts.
+    // Execute lightweight limit(1) probes sequentially (BATCH_SIZE = 1) with 1 auto-retry
+    // on deadline-exceeded / timeout so mobile & preview streams never saturate.
     collections = [];
-    const BATCH_SIZE = 2;
+    const runProbeWithRetry = async (
+      probe: (typeof probeDefs)[number]
+    ): Promise<CollectionHealthResult> => {
+      const t0 = performance.now();
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const count = await withTimeout(probe.run(), 12000);
+          trackFirestoreReads(Math.max(1, count), `diag_${probe.key}`);
+          return {
+            key: probe.key,
+            labelAr: probe.labelAr,
+            collectionName: probe.collectionName,
+            ok: true,
+            latencyMs: Math.max(1, Math.round(performance.now() - t0)),
+            docsChecked: count,
+          };
+        } catch (err) {
+          lastErr = err;
+          if (isFirestoreQuotaError(err)) {
+            markQuotaExceeded();
+            break;
+          }
+          const rawMsg = (
+            (err instanceof Error ? err.message : String(err || '')) +
+            ' ' +
+            (typeof err === 'object' && err !== null && 'code' in err
+              ? String((err as { code?: unknown }).code || '')
+              : '')
+          ).toLowerCase();
+          const isTimeoutErr =
+            rawMsg.includes('deadline-exceeded') ||
+            rawMsg.includes('timeout') ||
+            rawMsg.includes('timed out');
+          if (attempt === 0 && isTimeoutErr) {
+            await new Promise((res) => setTimeout(res, 250));
+            continue;
+          }
+          break;
+        }
+      }
+      const info = translateFirestoreErrorAr(lastErr);
+      return {
+        key: probe.key,
+        labelAr: probe.labelAr,
+        collectionName: probe.collectionName,
+        ok: false,
+        latencyMs: Math.max(1, Math.round(performance.now() - t0)),
+        docsChecked: 0,
+        errorCode: info.code,
+        errorAr: info.messageAr,
+      };
+    };
+
+    const BATCH_SIZE = 1;
     for (let i = 0; i < probeDefs.length; i += BATCH_SIZE) {
       const batch = probeDefs.slice(i, i + BATCH_SIZE);
-      const batchResults = await Promise.all(
-        batch.map(async (probe) => {
-          const t0 = performance.now();
-          try {
-            const count = await withTimeout(probe.run(), 12000);
-            trackFirestoreReads(Math.max(1, count), `diag_${probe.key}`);
-            return {
-              key: probe.key,
-              labelAr: probe.labelAr,
-              collectionName: probe.collectionName,
-              ok: true,
-              latencyMs: Math.max(1, Math.round(performance.now() - t0)),
-              docsChecked: count,
-            };
-          } catch (err) {
-            if (isFirestoreQuotaError(err)) {
-              markQuotaExceeded();
-            }
-            const info = translateFirestoreErrorAr(err);
-            return {
-              key: probe.key,
-              labelAr: probe.labelAr,
-              collectionName: probe.collectionName,
-              ok: false,
-              latencyMs: Math.max(1, Math.round(performance.now() - t0)),
-              docsChecked: 0,
-              errorCode: info.code,
-              errorAr: info.messageAr,
-            };
-          }
-        })
-      );
+      const batchResults = await Promise.all(batch.map(runProbeWithRetry));
       collections.push(...batchResults);
     }
   }

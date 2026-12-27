@@ -148,18 +148,20 @@ const SubScreenShell: React.FC<SubScreenShellProps> = ({
         >
           <ArrowRight className="w-5 h-5" />
         </button>
-        <div className="flex-1 min-w-0 text-center">
-          <h1 className="text-sm sm:text-base font-extrabold text-white truncate">{title}</h1>
+        <div className="flex-1 min-w-0 text-center px-0.5">
+          <h1 className="text-[13px] sm:text-base font-extrabold text-white leading-tight line-clamp-2">
+            {title}
+          </h1>
           {subtitle && (
-            <p className="text-[10.5px] sm:text-[11px] font-semibold text-blue-100 truncate">
+            <p className="text-[10px] sm:text-[11px] font-semibold text-blue-100 leading-tight line-clamp-1 mt-0.5">
               {subtitle}
             </p>
           )}
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           {headerAction}
           <GlobalSyncButton compact onDarkHeader />
-          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full p-0.5 bg-gradient-to-tr from-[#0F2147] via-[#93C5FD] to-[#2563EB] shrink-0 shadow">
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full p-0.5 bg-gradient-to-tr from-[#0F2147] via-[#93C5FD] to-[#2563EB] shrink-0 shadow">
             <div className="w-full h-full rounded-full bg-[#061124] flex items-center justify-center overflow-hidden p-0.5">
               <img
                 src={TAIBAH_ASSETS.logo}

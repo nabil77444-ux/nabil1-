@@ -122,7 +122,10 @@ export interface PackageDoc {
 export interface CardDoc {
   id: string;
   packageId: string;
+  packageName?: string;
   cardNumber: string;
+  code?: string;
+  username?: string;
   status: 'available' | 'assigned_to_agent' | 'assigned' | 'transferred' | 'sold' | 'returned' | 'recalled' | 'injected';
   ownerId: string;
   ownerDocId?: string;
@@ -151,6 +154,7 @@ export interface CardDoc {
   recalledFrom?: string;
   previousOwnerId?: string;
   createdAt?: Timestamp;
+  createdAtMs?: number;
   updatedAt?: Timestamp;
 }
 
@@ -337,11 +341,13 @@ export interface TopupRequest {
   discountRate?: number;
   targetId: string;
   targetAgentId?: string;
+  targetPhone?: string;
   targetRole?: 'agent' | 'admin';
   targetName?: string;
   items?: TopupLineItem[];
   totalCards: number;
   totalAmount: number;
+  totalCost?: number;
   status: 'pending' | 'waiting' | 'processing' | 'approved' | 'rejected' | string;
   rejectionReason?: string;
   notes?: string;
@@ -358,6 +364,7 @@ export interface TopupRequest {
   actualTotalAmount?: number;
   requestedTotalCards?: number;
   createdAt?: Timestamp;
+  createdAtMs?: number;
   updatedAt?: Timestamp;
 }
 

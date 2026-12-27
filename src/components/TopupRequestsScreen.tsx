@@ -136,16 +136,19 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
     );
   }, [isAgent, profile?.uid, managedUsers]);
 
-  // Agent Incoming Requests (strictly from clients belonging to this agent)
+  // Agent Incoming Requests (strictly from clients belonging to this agent, supporting phone routing)
   const agentIncomingRequests = useMemo(() => {
     if (!isAgent || !profile?.uid) return [];
     const uid = profile.uid;
+    const myPhone = String(profile.phone || '').replace(/[^\d]/g, '').replace(/^00967|^967/, '');
     return topupRequests
       .filter((req) => {
         if (req.requesterId === uid) return false;
+        const reqTargetPhone = String(req.targetPhone || '').replace(/[^\d]/g, '').replace(/^00967|^967/, '');
         return (
           req.targetAgentId === uid ||
           req.targetId === uid ||
+          (myPhone.length >= 7 && reqTargetPhone === myPhone) ||
           mySubClientIds.has(req.requesterId)
         );
       })
@@ -154,9 +157,12 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
         const aPending = isPendingTopupStatus(a.status) ? 1 : 0;
         const bPending = isPendingTopupStatus(b.status) ? 1 : 0;
         if (aPending !== bPending) return bPending - aPending;
-        return (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0);
+        return (
+          (b.createdAtMs ?? b.createdAt?.toMillis?.() ?? 0) -
+          (a.createdAtMs ?? a.createdAt?.toMillis?.() ?? 0)
+        );
       });
-  }, [isAgent, profile?.uid, topupRequests, mySubClientIds]);
+  }, [isAgent, profile?.uid, profile?.phone, topupRequests, mySubClientIds]);
 
   const agentIncomingPendingCount = useMemo(
     () => agentIncomingRequests.filter((r) => isPendingTopupStatus(r.status)).length,
@@ -168,7 +174,11 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
     if (!isAgent || !profile?.uid) return [];
     return topupRequests
       .filter((req) => req.requesterId === profile.uid)
-      .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+      .sort(
+        (a, b) =>
+          (b.createdAtMs ?? b.createdAt?.toMillis?.() ?? 0) -
+          (a.createdAtMs ?? a.createdAt?.toMillis?.() ?? 0)
+      );
   }, [isAgent, profile?.uid, topupRequests]);
 
   // Client Own Requests
@@ -176,7 +186,11 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
     if (!isClient || !profile?.uid) return [];
     return topupRequests
       .filter((req) => req.requesterId === profile.uid)
-      .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+      .sort(
+        (a, b) =>
+          (b.createdAtMs ?? b.createdAt?.toMillis?.() ?? 0) -
+          (a.createdAtMs ?? a.createdAt?.toMillis?.() ?? 0)
+      );
   }, [isClient, profile?.uid, topupRequests]);
 
   // Super Admin Requests: ALL requests (Agents + Direct Clients + Agent-linked Clients) with instant filter bar
@@ -186,7 +200,10 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
       const aPending = isPendingTopupStatus(a.status) ? 1 : 0;
       const bPending = isPendingTopupStatus(b.status) ? 1 : 0;
       if (aPending !== bPending) return bPending - aPending;
-      return (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0);
+      return (
+        (b.createdAtMs ?? b.createdAt?.toMillis?.() ?? 0) -
+        (a.createdAtMs ?? a.createdAt?.toMillis?.() ?? 0)
+      );
     });
   }, [isAdmin, topupRequests]);
 

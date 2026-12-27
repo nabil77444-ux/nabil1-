@@ -26,11 +26,13 @@ export interface OfflineTopupPayload {
   discountRate: number;
   targetId: string;
   targetAgentId?: string;
+  targetPhone?: string;
   targetRole?: 'agent' | 'admin';
   targetName: string;
   items: TopupLineItem[];
   totalCards: number;
   totalAmount: number;
+  totalCost?: number;
   notes: string;
 }
 

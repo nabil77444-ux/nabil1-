@@ -170,6 +170,7 @@ import {
   normalizePhone,
   type CardOwnershipUser,
 } from '../lib/cardOwnership';
+import { getAvailableCardsForPackage } from '../utils/cardMatcher';
 import { safeTimestampMs } from '../lib/safeUtils';
 import {
   enqueueOfflineOp,
@@ -373,7 +374,8 @@ interface FirebaseContextValue {
   importCardsBatch: (
     packageId: string,
     rawCardNumbers: string[],
-    onProgress?: (percent: number, done: number, total: number) => void
+    onProgress?: (percent: number, done: number, total: number) => void,
+    cardType?: 'electronic' | 'paper'
   ) => Promise<ImportCardsResult>;
   updatePackageInfo: (
     packageId: string,
@@ -2949,12 +2951,14 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       );
     }
 
-    // 4. Real-Time Topup Requests (Instant Admin/Agent arrival with targetId + targetAgentId support)
+    // 4. Real-Time Topup Requests (Instant Admin/Agent arrival with targetId + targetAgentId + targetPhone support)
     if (isAgent) {
       let incomingByTargetId: TopupRequest[] = [];
       let incomingByTargetAgentId: TopupRequest[] = [];
+      let incomingByTargetPhone: TopupRequest[] = [];
       let outgoingList: TopupRequest[] = [];
       let initialSnapshotHydrated = false;
+      const agentNormPhone = normalizePhone(profile?.phone);
 
       const handleTopupListUpdate = (nextList: TopupRequest[]) => {
         const nowMs = Date.now();
@@ -2994,7 +2998,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             });
           } else if (item.requesterId !== activeUser.uid && item.status === 'pending') {
             const eventKey = `topup_new_${item.id}`;
-            const createdMs = item.createdAt?.toMillis?.() ?? nowMs;
+            const createdMs = item.createdAtMs ?? item.createdAt?.toMillis?.() ?? nowMs;
             const isNew = initialSnapshotHydrated
               ? !prevTopupStatusMapRef.current.has(item.id)
               : nowMs - createdMs <= RECENT_WINDOW_MS;
@@ -3024,10 +3028,13 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const merged = new Map<string, TopupRequest>();
         for (const item of incomingByTargetId) merged.set(item.id, item);
         for (const item of incomingByTargetAgentId) merged.set(item.id, item);
+        for (const item of incomingByTargetPhone) merged.set(item.id, item);
         for (const item of outgoingList) merged.set(item.id, item);
         handleTopupListUpdate(
           Array.from(merged.values()).sort(
-            (a, b) => (b.createdAt?.toMillis?.() ?? Date.now()) - (a.createdAt?.toMillis?.() ?? Date.now())
+            (a, b) =>
+              (b.createdAtMs ?? b.createdAt?.toMillis?.() ?? 0) -
+              (a.createdAtMs ?? a.createdAt?.toMillis?.() ?? 0)
           )
         );
       };
@@ -3060,6 +3067,22 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         )
       );
 
+      if (agentNormPhone.length >= 7) {
+        unsubscribers.push(
+          onSnapshot(
+            query(collection(db, 'topupRequests'), where('targetPhone', '==', agentNormPhone), limit(50)),
+            (snap) => {
+              incomingByTargetPhone = snap.docs.map((d) => ({
+                id: d.id,
+                ...(d.data() as Omit<TopupRequest, 'id'>),
+              }));
+              publishMergedTopups();
+            },
+            (err) => scheduleListenerRetry('topupRequests', err)
+          )
+        );
+      }
+
       unsubscribers.push(
         onSnapshot(
           query(collection(db, 'topupRequests'), where('requesterId', '==', activeUser.uid), limit(50)),
@@ -3076,7 +3099,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } else {
       let topupHydrated = false;
       const topupQuery = isAdmin
-        ? query(collection(db, 'topupRequests'), limit(60))
+        ? query(collection(db, 'topupRequests'), limit(80))
         : query(collection(db, 'topupRequests'), where('requesterId', '==', activeUser.uid), limit(40));
       unsubscribers.push(
         onSnapshot(
@@ -3084,7 +3107,11 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           (snap) => {
             const list = snap.docs
               .map((d) => ({ id: d.id, ...(d.data() as Omit<TopupRequest, 'id'>) }))
-              .sort((a, b) => (b.createdAt?.toMillis?.() ?? Date.now()) - (a.createdAt?.toMillis?.() ?? Date.now()));
+              .sort(
+                (a, b) =>
+                  (b.createdAtMs ?? b.createdAt?.toMillis?.() ?? 0) -
+                  (a.createdAtMs ?? a.createdAt?.toMillis?.() ?? 0)
+              );
             const nowMs = Date.now();
 
             if (!isAdmin && topupHydrated && prevTopupStatusMapRef.current.size > 0) {
@@ -4400,19 +4427,22 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             await setDoc(doc(db, 'topupRequests', t.reqId), {
               requesterId: activeUser.uid,
               requesterName: (safeName.length >= 2 ? safeName : `${safeName} نت`).slice(0, 100),
-              requesterPhone: (t.requesterPhone || '').slice(0, 20),
+              requesterPhone: normalizePhone(t.requesterPhone || '').slice(0, 20),
               requesterRole: t.requesterRole,
               discountRate: t.discountRate,
               targetId: t.targetId,
               targetAgentId: resolvedTargetAgentId.slice(0, 128),
+              targetPhone: normalizePhone(t.targetPhone || '').slice(0, 32),
               targetRole: resolvedTargetRole,
               targetName: t.targetName.slice(0, 100),
               items: t.items.slice(0, 20),
               totalCards: t.totalCards,
               totalAmount: t.totalAmount,
+              totalCost: Number(t.totalCost ?? t.totalAmount) || 0,
               status: 'pending',
               notes: (t.notes || '').slice(0, 500),
               createdAt: serverTimestamp(),
+              createdAtMs: Number(op.createdAtMs || Date.now()),
               updatedAt: serverTimestamp(),
             });
             void setDoc(doc(collection(db, 'notifications')), {
@@ -5455,13 +5485,14 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   // =========================================================================
-  // ULTRA-FAST PARALLEL CARD IMPORT ENGINE (Exact 500-card writeBatch × Promise.all)
+  // ULTRA-FAST PARALLEL CARD IMPORT ENGINE (400-card writeBatch × 3 waves)
   // =========================================================================
   const importCardsBatch = useCallback(
     async (
       packageId: string,
       rawCardNumbers: string[],
-      onProgress?: (percent: number, done: number, total: number) => void
+      onProgress?: (percent: number, done: number, total: number) => void,
+      cardType: 'electronic' | 'paper' = 'electronic'
     ): Promise<ImportCardsResult> => {
       const startedAt = performance.now();
       const activeUser = auth.currentUser || firebaseUser;
@@ -5470,11 +5501,27 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return { totalParsed: 0, importedCount: 0, duplicateCount: 0, invalidCount: 0, elapsedMs: 0 };
       }
 
+      const normPkgId = canonicalPackageId(packageId);
+      const pkgMeta =
+        packages.find((p) => p.id === normPkgId) ||
+        EXCLUSIVE_PACKAGES.find((p) => p.id === normPkgId);
+      const pkgPrice = Number(pkgMeta?.price) || parseNormalizedPrice(normPkgId) || 100;
+      const pkgName = pkgMeta
+        ? `باقة ${pkgMeta.price} ر.ي (${pkgMeta.dataLabel})`
+        : `باقة ${pkgPrice} ر.ي`;
+      const adminPhone = normalizePhone(profile.phone || SUPER_ADMIN_CONFIG.phone).slice(0, 32);
+      const nowMs = Date.now();
+      const safeCardType: 'electronic' | 'paper' = cardType === 'paper' ? 'paper' : 'electronic';
+
       // Fast O(n) in-memory validation & deduplication via Set (zero per-card Firestore reads!)
       const validRegex = /^[0-9]{10,11}$/;
-      const existingPoolSet = new Set<string>(
-        getCachedAvailableCardsForOwners([activeUser.uid]).map((c) => c.cardNumber)
-      );
+      const ownerIds = buildOwnerIdentifiers(profile, activeUser.uid);
+      const existingPoolSet = new Set<string>();
+      for (const c of getCachedAvailableCardsForOwners(ownerIds)) {
+        if (c.cardNumber) existingPoolSet.add(String(c.cardNumber).trim());
+        if (c.code) existingPoolSet.add(String(c.code).trim());
+        if (c.username) existingPoolSet.add(String(c.username).trim());
+      }
       const uniqueSet = new Set<string>();
       let invalidCount = 0;
       let duplicateCount = 0;
@@ -5504,27 +5551,39 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         };
       }
 
+      const toSafeCardDocId = (code: string) => `card_${code.replace(/[^0-9a-zA-Z_-]/g, '')}`;
       const batchId = generateSafeDocId('batch');
-      const CHUNK_SIZE = 480; // Optimal 450–500 cards per Firestore writeBatch
-      const PARALLEL_WAVES = 10; // Commit batches in parallel via Promise.all
+      const CHUNK_SIZE = 400; // 400 cards per Firestore writeBatch
+      const PARALLEL_WAVES = 3; // 3 concurrent batches per wave
       const chunks: string[][] = [];
       for (let i = 0; i < toInsert.length; i += CHUNK_SIZE) {
         chunks.push(toInsert.slice(i, i + CHUNK_SIZE));
       }
 
-      // Pre-populate local RAM + localStorage card pool IMMEDIATELY so newly imported cards
-      // are readable at 0ms latency right away!
+      // Pre-populate local RAM + IndexedDB card pool IMMEDIATELY so counters update in <1s
       const addedCards: CachedAvailableCard[] = toInsert.slice(0, 5000).map((cardNumber) => ({
-        id: cardNumber,
-        packageId,
+        id: toSafeCardDocId(cardNumber),
+        packageId: normPkgId,
+        packageName: pkgName,
+        price: pkgPrice,
         cardNumber,
+        code: cardNumber,
+        username: cardNumber,
         ownerId: activeUser.uid,
+        ownerDocId: activeUser.uid,
+        ownerPhone: adminPhone,
+        ownerRole: 'super_admin',
+        status: 'available',
+        sold: false,
+        cardType: safeCardType,
+        createdAtMs: nowMs,
       }));
       appendCachedAvailableCards(activeUser.uid, addedCards);
+      setOfflinePoolVersion((v) => v + 1);
 
       let done = 0;
       try {
-        // Build & commit all 500-card batches in parallel waves via Promise.all
+        // Build & commit 400-card batches in waves of 3 concurrent batches
         const createdTs = serverTimestamp();
         for (let wave = 0; wave < chunks.length; wave += PARALLEL_WAVES) {
           const waveChunks = chunks.slice(wave, wave + PARALLEL_WAVES);
@@ -5533,13 +5592,24 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               const batch = writeBatch(db);
               for (let j = 0; j < chunk.length; j++) {
                 const cardNumber = chunk[j];
-                batch.set(doc(db, 'cards', cardNumber), {
-                  packageId,
+                const docId = toSafeCardDocId(cardNumber);
+                batch.set(doc(db, 'cards', docId), {
+                  code: cardNumber,
+                  username: cardNumber,
                   cardNumber,
-                  status: 'available',
+                  price: pkgPrice,
+                  packageId: normPkgId,
+                  packageName: pkgName,
+                  cardType: safeCardType,
                   ownerId: activeUser.uid,
+                  ownerDocId: activeUser.uid,
+                  ownerPhone: adminPhone,
+                  ownerRole: 'super_admin',
+                  status: 'available',
+                  sold: false,
                   batchId,
                   createdAt: createdTs,
+                  createdAtMs: nowMs,
                   updatedAt: createdTs,
                 });
               }
@@ -5557,7 +5627,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setRawPackages((prev) => {
           const base = prev.length > 0 ? prev : (EXCLUSIVE_PACKAGES as PackageDoc[]);
           const next = base.map((pkg) =>
-            pkg.id === packageId
+            pkg.id === normPkgId
               ? {
                   ...pkg,
                   availableCount: (Number(pkg.availableCount) || 0) + done,
@@ -5574,13 +5644,13 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         // Single atomic counter increment on the package document + lightweight stats/summary doc
         await Promise.all([
-          updateDoc(doc(db, 'packages', packageId), {
+          updateDoc(doc(db, 'packages', normPkgId), {
             availableCount: increment(done),
             uploadedCount: increment(done),
             updatedAt: serverTimestamp(),
           }),
           applyStatsSummaryDelta('summary', activeUser.uid, {
-            [packageId]: { available: done, uploaded: done },
+            [normPkgId]: { available: done, uploaded: done },
           }),
         ]);
 
@@ -5595,12 +5665,12 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         // Fire-and-forget audit & notification so UI finishes immediately
         writeAuditLog(
           'استيراد دفعة كروت',
-          `تم استيراد ${done} كرت جديد للباقة ${packageId} خلال ${elapsedSec} ثانية (استبعاد ${duplicateCount} مكرر محلياً)`
+          `تم استيراد ${done} كرت جديد للباقة ${normPkgId} خلال ${elapsedSec} ثانية (استبعاد ${duplicateCount} مكرر محلياً)`
         ).catch(() => {});
         sendCloudNotification({
           recipientId: 'super_admin',
           title: 'تم استيراد دفعة كروت جديدة',
-          body: `تمت إضافة ${done} كرت للباقة ${packageId} بنجاح خلال ${elapsedSec} ثانية.`,
+          body: `تمت إضافة ${done} كرت للباقة ${normPkgId} بنجاح خلال ${elapsedSec} ثانية.`,
           category: 'inventory',
           targetRoute: 'packages',
         }).catch(() => {});
@@ -5617,6 +5687,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       } catch (err) {
         // Rollback pre-cached cards if cloud commit failed
         removeCardsFromCacheForOwners([activeUser.uid], toInsert);
+        setOfflinePoolVersion((v) => v + 1);
         handleFirestoreError(err, OperationType.WRITE, 'cards/batch_import');
         notifyError('حدث خطأ أثناء الاستيراد', 'يرجى التحقق من الاتصال والمحاولة مجدداً.');
       }
@@ -5629,7 +5700,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         elapsedMs: Math.round(performance.now() - startedAt),
       };
     },
-    [firebaseUser, notifyError, notifySuccess, notifyWarning, profile, sendCloudNotification, writeAuditLog]
+    [firebaseUser, notifyError, notifySuccess, notifyWarning, packages, profile, sendCloudNotification, writeAuditLog]
   );
 
   const updatePackageInfo = useCallback(
@@ -7512,9 +7583,13 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             parentAgent?.name ||
             priorNamedTarget ||
             'الوكيل المباشر';
+      const targetPhone =
+        targetRole === 'admin'
+          ? normalizePhone(SUPER_ADMIN_CONFIG.phone).slice(0, 32)
+          : normalizePhone(parentAgent?.phone || '').slice(0, 32);
       const rawName = (profile.name || 'مستخدم طيبة نت').trim();
       const safeName = (rawName.length >= 2 ? rawName : `${rawName} نت`).slice(0, 100);
-      const safePhone = (profile.phone || '').slice(0, 20);
+      const safePhone = normalizePhone(profile.phone || '').slice(0, 20);
       const safeRole: 'agent' | 'client' = profile.role === 'agent' ? 'agent' : 'client';
       const safeDiscountRate = Number(
         profile.discountRate ||
@@ -7522,13 +7597,14 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           (safeRole === 'agent' ? 70 : 80)
       );
       const safeNotes = (input.notes || '').trim().slice(0, 500);
+      const createdAtMs = Date.now();
 
       const queueOfflineTopup = () => {
         enqueueOfflineOp({
           clientOpId: `op_${reqId}`,
           kind: 'topup_request',
           ownerUid: effectiveUid,
-          createdAtMs: Date.now(),
+          createdAtMs,
           topup: {
             reqId,
             requesterId: effectiveUid,
@@ -7538,11 +7614,13 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             discountRate: safeDiscountRate,
             targetId,
             targetAgentId,
+            targetPhone,
             targetRole,
             targetName: targetName.slice(0, 100),
             items: validItems.slice(0, 20),
             totalCards,
             totalAmount,
+            totalCost: totalAmount,
             notes: safeNotes,
           },
         });
@@ -7570,14 +7648,17 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             discountRate: safeDiscountRate,
             targetId,
             targetAgentId,
+            targetPhone,
             targetRole,
             targetName: targetName.slice(0, 100),
             items: validItems.slice(0, 20),
             totalCards,
             totalAmount,
+            totalCost: totalAmount,
             status: 'pending',
             notes: safeNotes,
             createdAt: serverTimestamp(),
+            createdAtMs,
             updatedAt: serverTimestamp(),
           }),
           8000
@@ -7755,10 +7836,13 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       // - Agent: strictly own clients ONLY
       const routing = resolveTopupRouting(req, managedUsers);
       if (profile.role === 'agent') {
+        const myPhone = normalizePhone(profile.phone);
+        const reqTargetPhone = normalizePhone(req.targetPhone);
         const isTargetedToMe =
           req.requesterId !== activeUser.uid &&
           (req.targetAgentId === activeUser.uid ||
             req.targetId === activeUser.uid ||
+            (myPhone.length >= 7 && reqTargetPhone === myPhone) ||
             routing.targetAgentId === activeUser.uid);
         if (!isTargetedToMe) {
           const msg = 'هذا الطلب غير موجّه إلى حسابك ولا يمكنك تنفيذه';
@@ -7793,143 +7877,100 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           return { ok: false, message: msg };
         }
 
-        // STEP 1: QUOTA-SAFE TARGETED PER-PACKAGE FRESH SERVER STOCK GATE
-        // Fetches ONLY requestedQty + 15 per package instead of bulk limit(4000) x 2 scans!
-        // Guarantees 100% exact parity with real cloud stock while cutting reads by >95%.
+        // STEP 1: UNIFIED SINGLE-SOURCE-OF-TRUTH CARD SELECTION (ZERO composite `where` queries!)
+        // Picks directly from the unified live/RAM/IndexedDB pool via `getAvailableCardsForPackage(...)`.
+        // Falls back to ONE bounded single-field query only if the unified pool is genuinely short.
         const isAdminActor = profile.role === 'super_admin';
+        const ownerIds = buildOwnerIdentifiers(profile, activeUser.uid);
         const pendingSoldIds = getPendingSoldCardIds();
-        const seenDocIds = new Set<string>();
-        const liveCandidates: CachedAvailableCard[] = [];
+        const lockedNums = getLocallyLockedCards();
 
-        let queryErrorCount = 0;
-        let lastQueryError: unknown = null;
-
-        const fetchedSnaps = await Promise.all(
-          items.map(async (item) => {
-            const normPkg = canonicalPackageId(item.packageId || item.price);
-            const needed = Math.max(1, Math.floor(Number(item.quantity) || 0));
-            const cap = Math.min(500, needed + 15);
-            const targetedQ = isAdminActor
-              ? normPkg
-                ? query(
-                    collection(db, 'cards'),
-                    where('status', '==', 'available'),
-                    where('packageId', '==', normPkg),
-                    limit(cap)
-                  )
-                : query(collection(db, 'cards'), where('status', '==', 'available'), limit(cap))
-              : normPkg
-                ? query(
-                    collection(db, 'cards'),
-                    where('ownerId', '==', activeUser.uid),
-                    where('packageId', '==', normPkg),
-                    limit(cap)
-                  )
-                : query(collection(db, 'cards'), where('ownerId', '==', activeUser.uid), limit(cap));
-            const fallbackQ = isAdminActor
-              ? query(collection(db, 'cards'), where('status', '==', 'available'), limit(Math.min(500, cap * 3)))
-              : query(collection(db, 'cards'), where('ownerId', '==', activeUser.uid), limit(Math.min(500, cap * 3)));
-
-            try {
-              const s = await raceWithTopupTimeout(
-                withExponentialRetry(() => getDocsFromServer(targetedQ), { retries: 2, baseDelayMs: 300 }),
-                'fetch_cards_server',
-                18000
-              );
-              trackFirestoreReads(s.docs.length, 'topup_targeted');
-              return s;
-            } catch (qErr) {
-              const msg = qErr instanceof Error ? qErr.message : String(qErr || '');
-              const isIndexErr =
-                msg.toLowerCase().includes('index') ||
-                (typeof qErr === 'object' && qErr !== null && 'code' in qErr && String((qErr as { code?: unknown }).code) === 'failed-precondition');
-              if (isIndexErr || isFirestoreOfflineError(qErr)) {
-                try {
-                  const fbSnap = await raceWithTopupTimeout(
-                    isIndexErr ? getDocsFromServer(fallbackQ) : getDocs(targetedQ),
-                    'fetch_cards_fallback',
-                    15000
-                  );
-                  trackFirestoreReads(fbSnap.docs.length, 'topup_fallback');
-                  return fbSnap;
-                } catch (fbErr) {
-                  queryErrorCount += 1;
-                  lastQueryError = fbErr;
-                  return null;
-                }
-              }
-              queryErrorCount += 1;
-              lastQueryError = qErr;
-              return null;
+        const mergeIntoPool = (...lists: CachedAvailableCard[][]): CachedAvailableCard[] => {
+          const byKey = new Map<string, CachedAvailableCard>();
+          for (const list of lists) {
+            for (const c of list) {
+              const key = c?.id || c?.cardNumber || '';
+              if (key && !byKey.has(key)) byKey.set(key, c);
             }
-          })
+          }
+          return Array.from(byKey.values());
+        };
+
+        let unifiedPool = mergeIntoPool(
+          getCachedAvailableCardsForOwners(ownerIds),
+          Object.values(liveCardsByPkgRef.current).flat()
         );
 
-        for (const snap of fetchedSnaps) {
-          if (!snap) continue;
-          for (const d of snap.docs) {
-            if (seenDocIds.has(d.id)) continue;
-            const raw = d.data() as CardDoc & {
-              price?: number | string;
-              categoryId?: string;
-              ownerRole?: string;
-              agentId?: string;
-            };
-            if (!raw.cardNumber || raw.sold === true) continue;
+        const poolSatisfiesItems = (pool: CachedAvailableCard[]): boolean => {
+          const used = new Set<string>();
+          for (const item of items) {
+            const needed = Math.max(0, Math.floor(Number(item.quantity) || 0));
+            const matching = getAvailableCardsForPackage(pool, profile, item.packageId || item.price, {
+              allowPaper: false,
+              excludeOwnerId: req.requesterId,
+              pendingSoldCardIds: pendingSoldIds,
+              lockedCardNumbers: lockedNums,
+              isTombstoned: (id, num) => isCardTombstoned(id, num),
+            }).filter((c) => !used.has(c.id));
+            if (matching.length < needed) return false;
+            for (const c of matching.slice(0, needed)) used.add(c.id);
+          }
+          return true;
+        };
 
-            const st = String(raw.status || '').trim().toLowerCase();
-            const isAvail =
-              st === 'available' ||
-              st === 'assigned_to_agent' ||
-              st === 'assigned' ||
-              st === 'transferred' ||
-              st === '';
-            if (!isAvail) continue;
-
-            const rawOwnerId = String(raw.ownerId || '').trim();
-            const rawOwnerRole = String(raw.ownerRole || '').trim().toLowerCase();
-            if (!isAdminActor) {
-              const ownedByAgent =
-                rawOwnerId === activeUser.uid ||
-                (!rawOwnerId && String(raw.agentId || '').trim() === activeUser.uid);
-              if (!ownedByAgent) continue;
-            } else {
-              const isCentralStock =
-                !rawOwnerId ||
-                rawOwnerId === activeUser.uid ||
-                rawOwnerId === 'super_admin' ||
-                rawOwnerId === 'admin' ||
-                rawOwnerRole === 'super_admin' ||
-                rawOwnerRole === 'admin';
-              if (!isCentralStock) continue;
-            }
-
-            if (rawOwnerId && rawOwnerId === req.requesterId) continue;
-            if (isCardTombstoned(d.id, raw.cardNumber)) continue;
-            if (isCardLocallyLocked(raw.cardNumber, d.id) || pendingSoldIds.has(d.id)) continue;
-            if (resolveCardKind(raw) === 'paper') continue;
-
-            const pkgId = canonicalPackageId(raw.packageId || raw.categoryId || raw.price);
-            const cardPrice = parseNormalizedPrice(raw.price) || parseNormalizedPrice(pkgId) || 0;
-            if (!pkgId && !cardPrice) continue;
-
-            seenDocIds.add(d.id);
-            liveCandidates.push({
-              id: d.id,
-              packageId: pkgId || canonicalPackageId(cardPrice),
-              categoryId: raw.categoryId,
-              price: cardPrice || undefined,
-              cardNumber: raw.cardNumber,
-              ownerId: rawOwnerId || activeUser.uid,
-              status: 'available',
-              sold: false,
-              cardType: 'electronic',
-            });
+        if (!poolSatisfiesItems(unifiedPool)) {
+          const idbCards = await hydrateOfflineCardsFromIDB(ownerIds);
+          if (idbCards.length > 0) {
+            unifiedPool = mergeIntoPool(unifiedPool, idbCards);
           }
         }
 
-        if (liveCandidates.length === 0 && queryErrorCount > 0 && lastQueryError) {
-          throw lastQueryError;
+        if (!poolSatisfiesItems(unifiedPool) && !isQuotaExceededActive()) {
+          const totalNeeded = items.reduce((s, i) => s + Math.max(0, Math.floor(Number(i.quantity) || 0)), 0);
+          const cap = Math.min(500, Math.max(100, totalNeeded + 50));
+          const singleFieldQ = isAdminActor
+            ? query(collection(db, 'cards'), where('status', '==', 'available'), limit(cap))
+            : query(collection(db, 'cards'), where('ownerId', '==', activeUser.uid), limit(cap));
+          try {
+            const snap = await raceWithTopupTimeout(
+              withExponentialRetry(() => getDocs(singleFieldQ), { retries: 1, baseDelayMs: 300 }),
+              'fetch_cards_single_field',
+              15000
+            );
+            trackFirestoreReads(snap.docs.length, 'topup_single_field');
+            const fetched: CachedAvailableCard[] = [];
+            for (const d of snap.docs) {
+              const raw = d.data() as CardDoc & { categoryId?: string };
+              const num = String(raw.cardNumber || raw.code || raw.username || '').trim();
+              if (!num) continue;
+              fetched.push({
+                id: d.id,
+                packageId: canonicalPackageId(raw.packageId || raw.categoryId || raw.packageName || raw.price),
+                categoryId: raw.categoryId,
+                packageName: raw.packageName,
+                price: parseNormalizedPrice(raw.price) || undefined,
+                cardNumber: num,
+                code: raw.code || num,
+                username: raw.username || num,
+                ownerId: raw.ownerId || activeUser.uid,
+                ownerDocId: raw.ownerDocId,
+                ownerPhone: raw.ownerPhone,
+                ownerRole: raw.ownerRole,
+                clientId: raw.clientId,
+                assignedTo: raw.assignedTo,
+                agentId: raw.agentId,
+                status: raw.status || 'available',
+                sold: raw.sold === true,
+                cardType: resolveCardKind(raw),
+              });
+            }
+            if (fetched.length > 0) {
+              unifiedPool = mergeIntoPool(unifiedPool, fetched);
+              appendCachedAvailableCards(activeUser.uid, fetched);
+            }
+          } catch {
+            // Keep existing unified pool; accurate shortage check below will inform user if short
+          }
         }
 
         // Strict All-or-Nothing Stock Gate with explicit partial confirmation support
@@ -7947,14 +7988,18 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             0;
           const normPkgId = canonicalPackageId(item.packageId || normalizedItemPrice);
 
-          const matching = liveCandidates.filter((c) => {
-            if (usedIds.has(c.id)) return false;
-            const cPkgId = canonicalPackageId(c.packageId || c.categoryId || c.price);
-            if (normPkgId && cPkgId === normPkgId) return true;
-            const cPrice = Number(c.price || 0) || parseNormalizedPrice(cPkgId) || 0;
-            if (normalizedItemPrice > 0 && cPrice === normalizedItemPrice) return true;
-            return false;
-          });
+          const matching = getAvailableCardsForPackage(
+            unifiedPool,
+            profile,
+            { id: normPkgId, price: normalizedItemPrice },
+            {
+              allowPaper: false,
+              excludeOwnerId: req.requesterId,
+              pendingSoldCardIds: pendingSoldIds,
+              lockedCardNumbers: lockedNums,
+              isTombstoned: (id, num) => isCardTombstoned(id, num),
+            }
+          ).filter((c) => !usedIds.has(c.id));
 
           const pkgMeta = packages.find(
             (p) => p.id === normPkgId || (normalizedItemPrice > 0 && p.price === normalizedItemPrice)
@@ -8652,10 +8697,13 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const routing = resolveTopupRouting(req, managedUsers);
       if (profile.role === 'agent') {
+        const myPhone = normalizePhone(profile.phone);
+        const reqTargetPhone = normalizePhone(req.targetPhone);
         const isTargetedToMe =
           req.requesterId !== activeUser.uid &&
           (req.targetAgentId === activeUser.uid ||
             req.targetId === activeUser.uid ||
+            (myPhone.length >= 7 && reqTargetPhone === myPhone) ||
             routing.targetAgentId === activeUser.uid);
         if (!isTargetedToMe) {
           const msg = 'هذا الطلب غير موجّه إلى حسابك ولا يمكنك رفضه';

@@ -215,11 +215,11 @@ export const CloudLinkDiagnosticsModal: React.FC<CloudLinkDiagnosticsModalProps>
             <div className="w-9 h-9 rounded-xl bg-white/15 border border-blue-200/50 flex items-center justify-center shrink-0">
               <Activity className="w-5 h-5 text-white" />
             </div>
-            <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
+            <div className="min-w-0 flex-1">
+              <h2 className="text-[13.5px] sm:text-base font-extrabold text-white leading-snug">
                 مركز فحص ربط السحابة وقاعدة البيانات
               </h2>
-              <p className="text-[10.5px] font-semibold text-blue-100 truncate">
+              <p className="text-[10.5px] font-semibold text-blue-100 leading-snug">
                 فحص لحظي حقيقي للاتصال والصلاحيات والجداول والكاش
               </p>
             </div>
@@ -382,25 +382,25 @@ export const CloudLinkDiagnosticsModal: React.FC<CloudLinkDiagnosticsModalProps>
               {(report?.collections || []).map((col) => (
                 <div
                   key={col.key}
-                  className={`rounded-xl border px-2.5 py-2 flex items-center justify-between gap-2 text-[11px] font-bold ${
+                  className={`rounded-xl border px-2.5 py-2 flex items-start sm:items-center justify-between gap-3 text-[11px] font-bold ${
                     col.ok
                       ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-300/80 dark:border-emerald-700/60'
                       : 'bg-red-50/80 dark:bg-red-950/35 border-red-300 dark:border-red-800'
                   }`}
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug">
                       <span className="font-black text-slate-900 dark:text-white">{col.labelAr}</span>
-                      <span className="text-[9.5px] font-mono opacity-65" dir="ltr">
+                      <span className="text-[9.5px] font-mono opacity-65 break-all" dir="ltr">
                         ({col.collectionName})
                       </span>
                     </div>
                     {!col.ok && col.errorAr && (
-                      <div className="text-[10.5px] text-red-700 dark:text-red-300 font-bold mt-0.5 flex flex-wrap items-center gap-1">
+                      <div className="text-[10.5px] text-red-700 dark:text-red-300 font-bold mt-1 flex flex-wrap items-center gap-1">
                         {col.errorCode && (
                           <span
                             dir="ltr"
-                            className="px-1.5 py-0.5 rounded bg-red-200/70 dark:bg-red-900/60 font-mono text-[9.5px] font-black"
+                            className="px-1.5 py-0.5 rounded bg-red-200/70 dark:bg-red-900/60 font-mono text-[9.5px] font-black shrink-0"
                           >
                             {col.errorCode}
                           </span>
@@ -409,10 +409,15 @@ export const CloudLinkDiagnosticsModal: React.FC<CloudLinkDiagnosticsModalProps>
                       </div>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-[10px] opacity-70 tabular-nums">{col.latencyMs}ms</span>
+                  <div className="flex items-center gap-2 shrink-0 self-center">
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                      dir="ltr"
+                      className="text-[10px] opacity-80 tabular-nums whitespace-nowrap min-w-[46px] text-left"
+                    >
+                      {col.latencyMs}ms
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black whitespace-nowrap shrink-0 ${
                         col.ok
                           ? 'bg-emerald-600 text-white'
                           : 'bg-[#DC2626] text-white'

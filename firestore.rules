@@ -288,19 +288,22 @@ service cloud.firestore {
     function isValidCardDoc(data) {
       return data.keys().hasAll(['packageId', 'cardNumber', 'status', 'ownerId', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
-          'packageId', 'cardNumber', 'status', 'ownerId', 'ownerDocId', 'ownerPhone', 'ownerName', 'ownerRole',
+          'packageId', 'packageName', 'cardNumber', 'code', 'username', 'status', 'ownerId', 'ownerDocId', 'ownerPhone', 'ownerName', 'ownerRole',
           'agentId', 'assignedBy', 'clientId', 'assignedTo', 'cardType', 'price',
           'soldTo', 'soldToName', 'soldToPhone', 'sold', 'assignedAt',
-          'saleType', 'saleId', 'batchId', 'transferBatchId', 'recalledFrom', 'previousOwnerId', 'createdAt', 'updatedAt'
+          'saleType', 'saleId', 'batchId', 'transferBatchId', 'recalledFrom', 'previousOwnerId', 'createdAt', 'createdAtMs', 'updatedAt'
         ]) &&
         isValidString(data.packageId, 1, 64) &&
+        (!('packageName' in data) || isValidString(data.packageName, 0, 100)) &&
         data.cardNumber is string && data.cardNumber.size() >= 10 && data.cardNumber.size() <= 11 && data.cardNumber.matches('^[0-9]{10,11}$') &&
+        (!('code' in data) || isValidString(data.code, 1, 64)) &&
+        (!('username' in data) || isValidString(data.username, 1, 64)) &&
         data.status in ['available', 'assigned_to_agent', 'assigned', 'transferred', 'sold', 'returned', 'recalled', 'injected', 'reserved', 'pending', 'processing'] &&
         isValidId(data.ownerId) &&
         (!('ownerDocId' in data) || isValidString(data.ownerDocId, 0, 128)) &&
         (!('ownerPhone' in data) || isValidString(data.ownerPhone, 0, 32)) &&
         (!('ownerName' in data) || isValidString(data.ownerName, 0, 128)) &&
-        (!('ownerRole' in data) || data.ownerRole in ['super_admin', 'agent', 'client', '']) &&
+        (!('ownerRole' in data) || data.ownerRole in ['super_admin', 'admin', 'agent', 'client', '']) &&
         (!('agentId' in data) || isValidString(data.agentId, 0, 128)) &&
         (!('assignedBy' in data) || isValidString(data.assignedBy, 0, 128)) &&
         (!('clientId' in data) || isValidString(data.clientId, 0, 128)) &&
@@ -319,6 +322,7 @@ service cloud.firestore {
         (!('recalledFrom' in data) || isValidString(data.recalledFrom, 0, 128)) &&
         (!('previousOwnerId' in data) || isValidString(data.previousOwnerId, 0, 128)) &&
         data.createdAt is timestamp &&
+        (!('createdAtMs' in data) || (data.createdAtMs is number && data.createdAtMs >= 0)) &&
         data.updatedAt is timestamp;
     }
 
@@ -380,10 +384,10 @@ service cloud.firestore {
       return data.keys().hasAll(['requesterId', 'requesterName', 'requesterRole', 'targetId', 'totalCards', 'totalAmount', 'status', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
           'requesterId', 'requesterName', 'requesterPhone', 'requesterRole', 'discountRate',
-          'targetId', 'targetAgentId', 'targetRole', 'targetName', 'items', 'totalCards', 'totalAmount',
+          'targetId', 'targetAgentId', 'targetPhone', 'targetRole', 'targetName', 'items', 'totalCards', 'totalAmount', 'totalCost',
           'status', 'rejectionReason', 'notes', 'processedBy', 'processedByName', 'processedByRole',
           'processedAt', 'approvedById', 'approvedByName', 'approvedAt',
-          'transferredCardIds', 'transferredCount', 'transferBatchId', 'actualTotalAmount', 'requestedTotalCards', 'createdAt', 'updatedAt'
+          'transferredCardIds', 'transferredCount', 'transferBatchId', 'actualTotalAmount', 'requestedTotalCards', 'createdAt', 'createdAtMs', 'updatedAt'
         ]) &&
         isValidId(data.requesterId) &&
         isValidString(data.requesterName, 1, 100) &&
@@ -392,11 +396,13 @@ service cloud.firestore {
         (!('discountRate' in data) || (data.discountRate is number && data.discountRate >= 0 && data.discountRate <= 100)) &&
         isValidString(data.targetId, 1, 128) &&
         (!('targetAgentId' in data) || isValidString(data.targetAgentId, 0, 128)) &&
+        (!('targetPhone' in data) || isValidString(data.targetPhone, 0, 32)) &&
         (!('targetRole' in data) || data.targetRole in ['agent', 'admin']) &&
         (!('targetName' in data) || isValidString(data.targetName, 0, 100)) &&
         (!('items' in data) || (data.items is list && data.items.size() <= 20 && (data.items.size() == 0 || data.items[0] is map))) &&
         data.totalCards is number && data.totalCards >= 1 &&
         data.totalAmount is number && data.totalAmount >= 0 &&
+        (!('totalCost' in data) || (data.totalCost is number && data.totalCost >= 0)) &&
         data.status in ['pending', 'waiting', 'processing', 'approved', 'rejected'] &&
         (!('rejectionReason' in data) || isValidString(data.rejectionReason, 0, 300)) &&
         (!('notes' in data) || isValidString(data.notes, 0, 500)) &&
@@ -413,6 +419,7 @@ service cloud.firestore {
         (!('actualTotalAmount' in data) || (data.actualTotalAmount is number && data.actualTotalAmount >= 0)) &&
         (!('requestedTotalCards' in data) || (data.requestedTotalCards is number && data.requestedTotalCards >= 0)) &&
         data.createdAt is timestamp &&
+        (!('createdAtMs' in data) || (data.createdAtMs is number && data.createdAtMs >= 0)) &&
         data.updatedAt is timestamp;
     }
 
@@ -1002,13 +1009,23 @@ service cloud.firestore {
         existing().requesterId == request.auth.uid ||
         existing().targetId == request.auth.uid ||
         (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid) ||
+        (('targetPhone' in existing()) && existing().targetPhone is string && existing().targetPhone.size() >= 7 && (
+          (authPhoneFromTaibahEmail().size() >= 7 && existing().targetPhone == authPhoneFromTaibahEmail()) ||
+          (authPhoneRaw().size() >= 7 && existing().targetPhone == authPhoneRaw()) ||
+          (authPhoneLocal().size() >= 7 && existing().targetPhone == authPhoneLocal())
+        )) ||
         isParentAgentOfOwner(existing().requesterId)
       );
       allow list: if isSignedIn() && (
         isSuperAdmin() ||
         resource.data.requesterId == request.auth.uid ||
         resource.data.targetId == request.auth.uid ||
-        (('targetAgentId' in resource.data) && resource.data.targetAgentId == request.auth.uid)
+        (('targetAgentId' in resource.data) && resource.data.targetAgentId == request.auth.uid) ||
+        (('targetPhone' in resource.data) && resource.data.targetPhone is string && resource.data.targetPhone.size() >= 7 && (
+          (authPhoneFromTaibahEmail().size() >= 7 && resource.data.targetPhone == authPhoneFromTaibahEmail()) ||
+          (authPhoneRaw().size() >= 7 && resource.data.targetPhone == authPhoneRaw()) ||
+          (authPhoneLocal().size() >= 7 && resource.data.targetPhone == authPhoneLocal())
+        ))
       );
       allow create: if isValidId(requestId) && isSignedIn() && isValidTopupRequest(incoming()) &&
         incoming().requesterId == request.auth.uid &&
@@ -1025,6 +1042,11 @@ service cloud.firestore {
             (
               existing().targetId == request.auth.uid ||
               (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid) ||
+              (('targetPhone' in existing()) && existing().targetPhone is string && existing().targetPhone.size() >= 7 && (
+                (authPhoneFromTaibahEmail().size() >= 7 && existing().targetPhone == authPhoneFromTaibahEmail()) ||
+                (authPhoneRaw().size() >= 7 && existing().targetPhone == authPhoneRaw()) ||
+                (authPhoneLocal().size() >= 7 && existing().targetPhone == authPhoneLocal())
+              )) ||
               isParentAgentOfOwner(existing().requesterId)
             ) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
