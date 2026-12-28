@@ -28,11 +28,17 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  startAfter,
   terminate,
   Timestamp,
   updateDoc,
   where,
   writeBatch,
+  type DocumentData,
+  type Query,
+  type QueryConstraint,
+  type QueryDocumentSnapshot,
+  type QuerySnapshot,
 } from 'firebase/firestore';
 import {
   auth,
@@ -468,6 +474,8 @@ interface FirebaseContextValue {
     req: TopupRequest,
     shortages: Array<{ packageId: string; price: number; label: string; missing: number; unitPrice: number }>
   ) => Promise<TopupActionResult>;
+  inspectAndRetryStuckTopup: (req: TopupRequest) => Promise<TopupActionResult>;
+  resetStuckTopupToPending: (req: TopupRequest) => Promise<TopupActionResult>;
   // Agents, Clients, Join Requests, Password Resets
   approveRegistration: (req: RegistrationRequest, roleOverride?: 'agent' | 'client') => Promise<void>;
   rejectRegistration: (req: RegistrationRequest, reason: string) => Promise<void>;
@@ -2662,17 +2670,17 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       for (const spec of watchSpecs) {
-        // Quota-safe live listener: raise cap to 2500 so high-volume accounts holding
-        // e.g. 485 pkg_100 + 170 pkg_200 never truncate higher denominations.
+        // Real-time owner cards listener: raise cap to 10,000 so accounts with 2,000+ cards
+        // per package are never silently truncated by a low global cap.
         const attachOwnerCardsListener = (useStatusFilter: boolean) => {
           const cardsQ = useStatusFilter
             ? query(
                 collection(db, 'cards'),
                 where(spec.field, '==', spec.val),
                 where('status', '==', 'available'),
-                limit(2500)
+                limit(10000)
               )
-            : query(collection(db, 'cards'), where(spec.field, '==', spec.val), limit(2500));
+            : query(collection(db, 'cards'), where(spec.field, '==', spec.val), limit(10000));
 
           registerLiveSub(
             useStatusFilter ? spec.key : `${spec.key}_fb`,
@@ -4803,15 +4811,64 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           const canHitServer = Boolean(auth.currentUser) && navigator.onLine;
           const useAdminDelta = canHitServer && existingLocal.length > 0 && lastInvSyncMs > 0;
 
-          // 1. Refresh the 8 package summary documents (only 8 reads) + bounded/delta cards query
+          // Paginated fetch helper: reads 1,000 docs per page with `startAfter` so NO package is truncated
+          const fetchPaginatedCardDocs = async (
+            constraints: QueryConstraint[],
+            maxTotal: number,
+            fromServer: boolean
+          ): Promise<QueryDocumentSnapshot[]> => {
+            const PAGE_SIZE = 1000;
+            const collected: QueryDocumentSnapshot[] = [];
+            let cursor: QueryDocumentSnapshot | null = null;
+            while (collected.length < maxTotal) {
+              const pageCap = Math.min(PAGE_SIZE, maxTotal - collected.length);
+              const qPage: Query<DocumentData, DocumentData> = cursor
+                ? query(collection(db, 'cards'), ...constraints, startAfter(cursor), limit(pageCap))
+                : query(collection(db, 'cards'), ...constraints, limit(pageCap));
+              const snap: QuerySnapshot<DocumentData, DocumentData> = fromServer
+                ? await raceWithTimeout(getDocs(qPage), 12000)
+                : await getDocsFromCache(qPage);
+              if (!snap || snap.empty) break;
+              collected.push(...snap.docs);
+              cursor = snap.docs[snap.docs.length - 1];
+              if (snap.docs.length < pageCap) break;
+            }
+            return collected;
+          };
+
+          // 1. Refresh the 8 package summary documents (only 8 reads) + delta or per-package paginated load
           const pkgQ = query(collection(db, 'packages'), where('price', '>', 0), limit(12));
-          const adminCardsQ = useAdminDelta
-            ? query(collection(db, 'cards'), where('updatedAt', '>', Timestamp.fromMillis(lastInvSyncMs)), limit(250))
-            : query(collection(db, 'cards'), where('status', '==', 'available'), limit(2500));
+          const loadAdminCards = async (): Promise<{ docs: QueryDocumentSnapshot[] }> => {
+            if (useAdminDelta) {
+              const deltaDocs = await fetchPaginatedCardDocs(
+                [where('updatedAt', '>', Timestamp.fromMillis(lastInvSyncMs))],
+                5000,
+                canHitServer
+              );
+              return { docs: deltaDocs };
+            }
+            // Per-package independent pagination: supports 2,000–10,000+ cards PER package with zero global truncation!
+            const byId = new Map<string, QueryDocumentSnapshot>();
+            await Promise.all(
+              EXCLUSIVE_PACKAGES.map(async (pkgMeta) => {
+                try {
+                  const pkgDocs = await fetchPaginatedCardDocs(
+                    [where('packageId', '==', pkgMeta.id)],
+                    10000,
+                    canHitServer
+                  );
+                  for (const d of pkgDocs) byId.set(d.id, d);
+                } catch {
+                  // Continue remaining packages if one query fails
+                }
+              })
+            );
+            return { docs: Array.from(byId.values()) };
+          };
 
           const [pkgRes, cardsRes] = await Promise.allSettled([
             raceWithTimeout(getDocs(pkgQ), 7500),
-            canHitServer ? raceWithTimeout(getDocs(adminCardsQ), 7500) : getDocsFromCache(adminCardsQ),
+            loadAdminCards(),
           ]);
 
           if (pkgRes.status === 'fulfilled' && pkgRes.value && !pkgRes.value.empty) {
@@ -5029,32 +5086,43 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         let anyQueryFulfilled = false;
         let primaryCount = 0;
 
+        const fetchOwnerPaginated = async (
+          constraints: QueryConstraint[],
+          maxTotal: number
+        ): Promise<QueryDocumentSnapshot[]> => {
+          const PAGE_SIZE = 1000;
+          const collected: QueryDocumentSnapshot[] = [];
+          let cursor: QueryDocumentSnapshot | null = null;
+          while (collected.length < maxTotal) {
+            const pageCap = Math.min(PAGE_SIZE, maxTotal - collected.length);
+            const qPage: Query<DocumentData, DocumentData> = cursor
+              ? query(collection(db, 'cards'), ...constraints, startAfter(cursor), limit(pageCap))
+              : query(collection(db, 'cards'), ...constraints, limit(pageCap));
+            const snap: QuerySnapshot<DocumentData, DocumentData> = canHitServer
+              ? await raceWithTimeout(getDocs(qPage), 12000)
+              : await getDocsFromCache(qPage);
+            if (!snap || snap.empty) break;
+            collected.push(...snap.docs);
+            cursor = snap.docs[snap.docs.length - 1];
+            if (snap.docs.length < pageCap) break;
+          }
+          return collected;
+        };
+
         for (const oid of queryOwnerIds) {
-          const primaryQ = useUserDelta
-            ? query(
-                collection(db, 'cards'),
-                where('ownerId', '==', oid),
-                where('updatedAt', '>', Timestamp.fromMillis(lastInvSyncMs)),
-                limit(250)
-              )
-            : query(
-                collection(db, 'cards'),
-                where('ownerId', '==', oid),
-                where('status', '==', 'available'),
-                limit(2500)
-              );
-          const fallbackQ = query(collection(db, 'cards'), where('ownerId', '==', oid), limit(2500));
+          const primaryConstraints: QueryConstraint[] = useUserDelta
+            ? [where('ownerId', '==', oid), where('updatedAt', '>', Timestamp.fromMillis(lastInvSyncMs))]
+            : [where('ownerId', '==', oid), where('status', '==', 'available')];
+          const fallbackConstraints: QueryConstraint[] = [where('ownerId', '==', oid)];
 
           try {
-            const snap = canHitServer
-              ? await raceWithTimeout(getDocs(primaryQ), 7500)
-              : await getDocsFromCache(primaryQ);
-            trackFirestoreReads(snap.docs.length, useUserDelta ? 'cards_user_delta' : 'cards_user_avail');
+            const docs = await fetchOwnerPaginated(primaryConstraints, useUserDelta ? 5000 : 20000);
+            trackFirestoreReads(docs.length, useUserDelta ? 'cards_user_delta' : 'cards_user_avail');
             clearQuotaExceeded();
             anyQueryFulfilled = true;
             if (canHitServer) anyServerQuerySucceeded = true;
-            primaryCount += snap.docs.length;
-            ingestDocs(snap.docs);
+            primaryCount += docs.length;
+            ingestDocs(docs);
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err || '');
             if (isFirestoreQuotaError(err)) {
@@ -5065,14 +5133,12 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             }
             if (msg.toLowerCase().includes('index') || (typeof err === 'object' && err !== null && 'code' in err && String((err as { code?: unknown }).code) === 'failed-precondition')) {
               try {
-                const fbSnap = canHitServer
-                  ? await raceWithTimeout(getDocs(fallbackQ), 7500)
-                  : await getDocsFromCache(fallbackQ);
-                trackFirestoreReads(fbSnap.docs.length, 'cards_user_fb');
+                const fbDocs = await fetchOwnerPaginated(fallbackConstraints, 20000);
+                trackFirestoreReads(fbDocs.length, 'cards_user_fb');
                 anyQueryFulfilled = true;
                 if (canHitServer) anyServerQuerySucceeded = true;
-                primaryCount += fbSnap.docs.length;
-                ingestDocs(fbSnap.docs);
+                primaryCount += fbDocs.length;
+                ingestDocs(fbDocs);
               } catch (fbErr) {
                 if (!primaryQueryError) primaryQueryError = fbErr;
               }
@@ -5577,8 +5643,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         chunks.push(toInsert.slice(i, i + CHUNK_SIZE));
       }
 
-      // Pre-populate local RAM + IndexedDB card pool IMMEDIATELY so counters update in <1s
-      const addedCards: CachedAvailableCard[] = toInsert.slice(0, 5000).map((cardNumber) => ({
+      // Pre-populate local RAM + IndexedDB card pool IMMEDIATELY so counters update in <1s (zero cap!)
+      const addedCards: CachedAvailableCard[] = toInsert.map((cardNumber) => ({
         id: toSafeCardDocId(cardNumber),
         packageId: normPkgId,
         packageName: pkgName,
@@ -5929,10 +5995,10 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               profile.role === 'super_admin'
                 ? missingItemsOffline.map((item) => {
                     const meta = resolvePkgForItem(item.packageId);
-                    return query(collection(db, 'cards'), where('packageId', '==', meta.id), limit(500));
+                    return query(collection(db, 'cards'), where('packageId', '==', meta.id), limit(10000));
                   })
                 : queryOwnerIds.map((oid) =>
-                    query(collection(db, 'cards'), where('ownerId', '==', oid), limit(2500))
+                    query(collection(db, 'cards'), where('ownerId', '==', oid), limit(20000))
                   );
             const firestoreCacheCards: CachedAvailableCard[] = [];
             for (const qTry of queriesToTry) {
@@ -6054,22 +6120,43 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               }
             };
 
+            const fetchSalePages = async (
+              constraints: QueryConstraint[],
+              maxTotal: number
+            ): Promise<QueryDocumentSnapshot[]> => {
+              const PAGE_SIZE = 1000;
+              const out: QueryDocumentSnapshot[] = [];
+              let cursor: QueryDocumentSnapshot | null = null;
+              while (out.length < maxTotal) {
+                const pageCap = Math.min(PAGE_SIZE, maxTotal - out.length);
+                const qPage: Query<DocumentData, DocumentData> = cursor
+                  ? query(collection(db, 'cards'), ...constraints, startAfter(cursor), limit(pageCap))
+                  : query(collection(db, 'cards'), ...constraints, limit(pageCap));
+                const snap: QuerySnapshot<DocumentData, DocumentData> = await getDocs(qPage);
+                if (!snap || snap.empty) break;
+                out.push(...snap.docs);
+                cursor = snap.docs[snap.docs.length - 1];
+                if (snap.docs.length < pageCap) break;
+              }
+              return out;
+            };
+
             if (!isQuotaExceededActive()) {
               if (profile.role === 'super_admin') {
                 for (const item of missingItems) {
                   const deliverTarget = Math.min(item.quantity, item.deliverNow ?? item.quantity);
                   const meta = resolvePkgForItem(item.packageId);
-                  const cap = Math.min(1000, Math.max(200, deliverTarget + 50));
-                  const candidateQueries = [
-                    query(collection(db, 'cards'), where('packageId', '==', meta.id), limit(cap)),
+                  const cap = Math.min(10000, Math.max(2500, deliverTarget + 200));
+                  const variants: QueryConstraint[][] = [
+                    [where('packageId', '==', meta.id)],
                     ...(meta.price > 0
                       ? [
-                          query(collection(db, 'cards'), where('packageId', '==', String(meta.price)), limit(cap)),
-                          query(collection(db, 'cards'), where('price', '==', meta.price), limit(cap)),
+                          [where('packageId', '==', String(meta.price))],
+                          [where('price', '==', meta.price)],
                         ]
                       : []),
                   ];
-                  for (const qServer of candidateQueries) {
+                  for (const constraints of variants) {
                     const currentCount = getSellableCardsForPackage(
                       mergeCandidateCards(unifiedLocalPool, liveFetchedCards),
                       meta,
@@ -6078,8 +6165,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                     ).length;
                     if (currentCount >= deliverTarget) break;
                     try {
-                      const snap = await getDocs(qServer);
-                      ingestServerSnap(snap);
+                      const docs = await fetchSalePages(constraints, cap);
+                      ingestServerSnap({ docs });
                     } catch {
                       // ignore single query error and try next single-field variant
                     }
@@ -6088,10 +6175,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               } else {
                 for (const oid of queryOwnerIds) {
                   try {
-                    const snap = await getDocs(
-                      query(collection(db, 'cards'), where('ownerId', '==', oid), limit(2500))
-                    );
-                    ingestServerSnap(snap);
+                    const docs = await fetchSalePages([where('ownerId', '==', oid)], 20000);
+                    ingestServerSnap({ docs });
                   } catch {
                     // ignore single query error
                   }
@@ -6469,27 +6554,48 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         if (candidates.length < countToDeliver && navigator.onLine && !isQuotaExceededActive()) {
           const fetched: CachedAvailableCard[] = [];
-          const cap = Math.min(1000, Math.max(200, countToDeliver + 50));
-          const queries = isAdminSeller
+          const cap = Math.min(10000, Math.max(2500, countToDeliver + 200));
+          const fetchDeliverPages = async (
+            constraints: QueryConstraint[],
+            maxTotal: number
+          ): Promise<QueryDocumentSnapshot[]> => {
+            const PAGE_SIZE = 1000;
+            const out: QueryDocumentSnapshot[] = [];
+            let cursor: QueryDocumentSnapshot | null = null;
+            while (out.length < maxTotal) {
+              const pageCap = Math.min(PAGE_SIZE, maxTotal - out.length);
+              const qPage: Query<DocumentData, DocumentData> = cursor
+                ? query(collection(db, 'cards'), ...constraints, startAfter(cursor), limit(pageCap))
+                : query(collection(db, 'cards'), ...constraints, limit(pageCap));
+              const snap: QuerySnapshot<DocumentData, DocumentData> = await getDocs(qPage);
+              if (!snap || snap.empty) break;
+              out.push(...snap.docs);
+              cursor = snap.docs[snap.docs.length - 1];
+              if (snap.docs.length < pageCap) break;
+            }
+            return out;
+          };
+
+          const queryVariants: QueryConstraint[][] = isAdminSeller
             ? [
-                query(collection(db, 'cards'), where('packageId', '==', normPkgId), limit(cap)),
+                [where('packageId', '==', normPkgId)],
                 ...(basePrice > 0
                   ? [
-                      query(collection(db, 'cards'), where('packageId', '==', String(basePrice)), limit(cap)),
-                      query(collection(db, 'cards'), where('price', '==', basePrice), limit(cap)),
+                      [where('packageId', '==', String(basePrice))],
+                      [where('price', '==', basePrice)],
                     ]
                   : []),
               ]
             : Array.from(new Set([activeUser.uid, profile.linkedSourceId || ''].map((s) => s.trim()).filter(Boolean))).map(
-                (oid) => query(collection(db, 'cards'), where('ownerId', '==', oid), limit(2500))
+                (oid) => [where('ownerId', '==', oid)]
               );
 
-          for (const qSingle of queries) {
+          for (const constraints of queryVariants) {
             if (isAdminSeller && candidates.length >= countToDeliver) break;
             try {
-              const snap = await getDocs(qSingle);
-              trackFirestoreReads(snap.docs.length, 'partial_deliver_fallback');
-              for (const d of snap.docs) {
+              const docs = await fetchDeliverPages(constraints, isAdminSeller ? cap : 20000);
+              trackFirestoreReads(docs.length, 'partial_deliver_fallback');
+              for (const d of docs) {
                 const cData = d.data() as CardDoc & {
                   price?: number | string;
                   categoryId?: string;
@@ -8108,6 +8214,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const reqRef = doc(db, 'topupRequests', req.id);
       let lockedToProcessing = false;
       let approvalCommitted = false;
+      let transferBatchId = req.transferBatchId || `tb_${req.id.slice(-8)}_${Date.now()}`;
+      let requestedTotalCards = Math.max(0, Number(req.requestedTotalCards || req.totalCards || 0));
       const lockedCardNumbers: string[] = [];
       const lockedCardIds: string[] = [];
 
@@ -8202,6 +8310,34 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             return out;
           };
 
+          const fetchTopupPages = async (
+            constraints: QueryConstraint[],
+            maxTotal: number
+          ): Promise<QueryDocumentSnapshot[]> => {
+            const PAGE_SIZE = 1000;
+            const out: QueryDocumentSnapshot[] = [];
+            let cursor: QueryDocumentSnapshot | null = null;
+            while (out.length < maxTotal) {
+              const pageCap = Math.min(PAGE_SIZE, maxTotal - out.length);
+              const qPage: Query<DocumentData, DocumentData> = cursor
+                ? query(collection(db, 'cards'), ...constraints, startAfter(cursor), limit(pageCap))
+                : query(collection(db, 'cards'), ...constraints, limit(pageCap));
+              const snap: QuerySnapshot<DocumentData, DocumentData> = await raceWithTopupTimeout(
+                withExponentialRetry<QuerySnapshot<DocumentData, DocumentData>>(
+                  () => getDocs(qPage),
+                  { retries: 1, baseDelayMs: 300 }
+                ),
+                'fetch_cards_single_field',
+                15000
+              );
+              if (!snap || snap.empty) break;
+              out.push(...snap.docs);
+              cursor = snap.docs[snap.docs.length - 1];
+              if (snap.docs.length < pageCap) break;
+            }
+            return out;
+          };
+
           const discovered: CachedAvailableCard[] = [];
           try {
             if (isAdminActor) {
@@ -8210,17 +8346,17 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 if (needed <= 0) continue;
                 const normPkg = canonicalPackageId(item.packageId || item.packagePrice || item.price || item.denomination);
                 const basePrice = parseNormalizedPrice(normPkg) || parseNormalizedPrice(item.packagePrice || item.price || item.denomination) || 0;
-                const cap = Math.min(1000, Math.max(200, needed + 50));
-                const queries = [
-                  ...(normPkg ? [query(collection(db, 'cards'), where('packageId', '==', normPkg), limit(cap))] : []),
+                const cap = Math.min(10000, Math.max(2500, needed + 200));
+                const variants: QueryConstraint[][] = [
+                  ...(normPkg ? [[where('packageId', '==', normPkg)]] : []),
                   ...(basePrice > 0
                     ? [
-                        query(collection(db, 'cards'), where('packageId', '==', String(basePrice)), limit(cap)),
-                        query(collection(db, 'cards'), where('price', '==', basePrice), limit(cap)),
+                        [where('packageId', '==', String(basePrice))],
+                        [where('price', '==', basePrice)],
                       ]
                     : []),
                 ];
-                for (const singleFieldQ of queries) {
+                for (const constraints of variants) {
                   const availNow = getAvailableCardsForPackage(unifiedPool, profile, normPkg || basePrice, {
                     allowPaper: false,
                     excludeOwnerId: req.requesterId,
@@ -8229,12 +8365,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                     isTombstoned: (id, num) => isCardTombstoned(id, num),
                   }).length;
                   if (availNow >= needed) break;
-                  const snap = await raceWithTopupTimeout(
-                    withExponentialRetry(() => getDocs(singleFieldQ), { retries: 1, baseDelayMs: 300 }),
-                    'fetch_cards_single_field',
-                    15000
-                  );
-                  const batchFetched = ingestTopupSnap(snap);
+                  const docs = await fetchTopupPages(constraints, cap);
+                  const batchFetched = ingestTopupSnap({ docs });
                   if (batchFetched.length > 0) {
                     discovered.push(...batchFetched);
                     unifiedPool = mergeIntoPool(unifiedPool, batchFetched);
@@ -8242,13 +8374,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 }
               }
             } else {
-              const singleFieldQ = query(collection(db, 'cards'), where('ownerId', '==', activeUser.uid), limit(2500));
-              const snap = await raceWithTopupTimeout(
-                withExponentialRetry(() => getDocs(singleFieldQ), { retries: 1, baseDelayMs: 300 }),
-                'fetch_cards_single_field',
-                15000
-              );
-              const batchFetched = ingestTopupSnap(snap);
+              const docs = await fetchTopupPages([where('ownerId', '==', activeUser.uid)], 20000);
+              const batchFetched = ingestTopupSnap({ docs });
               if (batchFetched.length > 0) {
                 discovered.push(...batchFetched);
                 unifiedPool = mergeIntoPool(unifiedPool, batchFetched);
@@ -8354,12 +8481,14 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               freshData.updatedAt && typeof freshData.updatedAt.toMillis === 'function'
                 ? freshData.updatedAt.toMillis()
                 : 0;
+            const freshStatusNorm = String(freshData.status || '').toLowerCase();
             const isStaleProcessing =
-              String(freshData.status || '').toLowerCase() === 'processing' &&
+              (freshStatusNorm === 'processing' || freshStatusNorm === 'transferring') &&
               updatedAtMs > 0 &&
-              Date.now() - updatedAtMs > 90_000;
+              Date.now() - updatedAtMs > 120_000;
+            const isPartialRetry = freshStatusNorm === 'partial';
 
-            if (!freshPending && !isStaleProcessing) {
+            if (!freshPending && !isStaleProcessing && !isPartialRetry) {
               const who =
                 freshData.processedByRole === 'agent' && freshData.processedByName
                   ? `الوكيل ${freshData.processedByName}`
@@ -8371,6 +8500,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               reqRef,
               stripUndefinedDeep({
                 status: 'processing',
+                transferBatchId,
                 processedBy: activeUser.uid,
                 processedByName: actorName,
                 processedByRole: profile.role,
@@ -8397,14 +8527,13 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const nowMs = Date.now();
         const invoiceNumber = `TN-${String(nowMs).slice(-6)}`;
         const saleId = generateSafeDocId('topup_sale');
-        const transferBatchId = `tb_${req.id.slice(-8)}_${nowMs}`;
         const allPickedCards: Array<{ card: CachedAvailableCard; pkgId: string; price: number }> = [];
         const lineItems: SaleLineItem[] = [];
         const deliveredByPkg: Record<string, number> = {};
         let totalAmount = 0;
         let faceValueTotal = 0;
         let totalCardsTransferred = 0;
-        let requestedTotalCards = 0;
+        requestedTotalCards = 0;
 
         for (let idx = 0; idx < items.length; idx++) {
           const item = items[idx];
@@ -8522,7 +8651,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             updatedAt: serverTimestamp(),
           });
 
-        const transferredCardIdsPreview = lockedCardIds.slice(0, 450);
+        const transferredCardIdsPreview = lockedCardIds.slice(0, 2000);
         const approvalUpdatePayload = stripUndefinedDeep({
           status: 'approved' as const,
           approvedById: activeUser.uid,
@@ -8731,13 +8860,35 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (lockedCardNumbers.length > 0) releaseCardLocksLocally(lockedCardNumbers);
         if (lockedCardIds.length > 0) releasePendingSoldCardIds(lockedCardIds);
 
+        const rawErrReason = (err instanceof Error ? err.message : String(err || 'خطأ أثناء النقل')).slice(0, 380);
         if (lockedToProcessing && !approvalCommitted) {
+          let committedBatchCount = 0;
+          try {
+            if (transferBatchId) {
+              const checkSnap = await getDocsFromServer(
+                query(collection(db, 'cards'), where('transferBatchId', '==', transferBatchId), limit(5000))
+              );
+              committedBatchCount = checkSnap.docs.length;
+            }
+          } catch {
+            // Keep rollback moving immediately even if inspection query fails offline
+          }
+          const rollbackStatus =
+            committedBatchCount > 0 && committedBatchCount < requestedTotalCards
+              ? 'partial'
+              : committedBatchCount > 0 && requestedTotalCards > 0
+                ? 'approved'
+                : 'pending';
           await updateDoc(
             reqRef,
             stripUndefinedDeep({
-              status: 'pending',
-              processedBy: '',
-              processedByName: '',
+              status: rollbackStatus,
+              ...(rollbackStatus === 'pending'
+                ? { processedBy: '', processedByName: '' }
+                : { transferredCount: committedBatchCount }),
+              failureReason: rawErrReason,
+              lastError: rawErrReason,
+              rollbackAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             })
           ).catch(() => {});
@@ -8777,12 +8928,26 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       try {
         let matchedDocs: Array<Record<string, unknown>> = [];
         if (req.transferBatchId) {
-          const auditCap = Math.min(500, (req.requestedTotalCards || req.totalCards || 100) + 50);
-          const snap = await getDocsFromServer(
-            query(collection(db, 'cards'), where('transferBatchId', '==', req.transferBatchId), limit(auditCap))
-          );
-          trackFirestoreReads(snap.size, 'topup_audit');
-          matchedDocs = snap.docs.map((d) => d.data() as Record<string, unknown>);
+          const auditCap = Math.min(10000, (req.requestedTotalCards || req.totalCards || 100) + 100);
+          const PAGE = 1000;
+          let cursor: QueryDocumentSnapshot | null = null;
+          while (matchedDocs.length < auditCap) {
+            const pageLimit = Math.min(PAGE, auditCap - matchedDocs.length);
+            const qAudit: Query<DocumentData, DocumentData> = cursor
+              ? query(
+                  collection(db, 'cards'),
+                  where('transferBatchId', '==', req.transferBatchId),
+                  startAfter(cursor),
+                  limit(pageLimit)
+                )
+              : query(collection(db, 'cards'), where('transferBatchId', '==', req.transferBatchId), limit(pageLimit));
+            const snap: QuerySnapshot<DocumentData, DocumentData> = await getDocsFromServer(qAudit);
+            trackFirestoreReads(snap.size, 'topup_audit');
+            if (snap.empty) break;
+            matchedDocs.push(...snap.docs.map((d) => d.data() as Record<string, unknown>));
+            cursor = snap.docs[snap.docs.length - 1];
+            if (snap.docs.length < pageLimit) break;
+          }
         }
         if (matchedDocs.length === 0 && Array.isArray(req.transferredCardIds) && req.transferredCardIds.length > 0) {
           const sampleIds = req.transferredCardIds.slice(0, 120);
@@ -8950,6 +9115,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             discountRate: req.discountRate,
             targetId: auth.currentUser.uid,
             targetRole: 'admin',
+            parentRequestId: req.id,
             items: syntheticReq.items,
             totalCards: syntheticReq.totalCards,
             totalAmount: syntheticReq.totalAmount,
@@ -8959,14 +9125,177 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             updatedAt: serverTimestamp(),
           })
         );
-        return await approveTopupRequest({ ...syntheticReq, id: tempId }, { allowPartial: false });
+        const fixRes = await approveTopupRequest({ ...syntheticReq, id: tempId }, { allowPartial: false });
+        if (fixRes.ok && (fixRes.transferredCount || 0) > 0) {
+          // Update original request counts (e.g. 10/20 -> 20/20) safely without failing if secondary fields lag
+          const origReqTotal = Math.max(0, Number(req.requestedTotalCards || req.totalCards || 0));
+          const prevDelivered = Math.max(0, Number(req.transferredCount || 0));
+          const nextDelivered = Math.min(
+            origReqTotal > 0 ? origReqTotal : prevDelivered + (fixRes.transferredCount || 0),
+            prevDelivered + (fixRes.transferredCount || 0)
+          );
+          const nextAmount = Number(req.actualTotalAmount ?? 0) + Number(fixRes.actualTotalAmount || 0);
+          try {
+            await updateDoc(
+              doc(db, 'topupRequests', req.id),
+              stripUndefinedDeep({
+                status: 'approved',
+                transferredCount: nextDelivered,
+                requestedTotalCards: origReqTotal || nextDelivered,
+                actualTotalAmount: nextAmount > 0 ? nextAmount : req.totalAmount,
+                updatedAt: serverTimestamp(),
+              })
+            );
+          } catch {
+            // Original doc update isolated so successful card transfer is never rolled back
+          }
+          try {
+            await writeAuditLog(
+              'إكمال نقص طلب تغذية',
+              `تم إكمال نقص ${fixRes.transferredCount} كرت للطلب #${req.id.slice(-6)} (${nextDelivered}/${origReqTotal || nextDelivered})`
+            );
+          } catch {
+            // Non-blocking audit log
+          }
+        }
+        return fixRes;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'تعذر إنشاء طلب إكمال النقص.';
         notifyError('تعذر إكمال النقص', msg);
         return { ok: false, message: msg };
       }
     },
-    [approveTopupRequest, notifyError, profile]
+    [approveTopupRequest, notifyError, profile, writeAuditLog]
+  );
+
+  // Unlock a stuck `processing`/`transferring` request immediately back to `pending`
+  const resetStuckTopupToPending = useCallback(
+    async (req: TopupRequest): Promise<TopupActionResult> => {
+      const activeUser = auth.currentUser || firebaseUser;
+      if (!activeUser || !profile || (profile.role !== 'super_admin' && profile.role !== 'agent')) {
+        return { ok: false, message: 'لا تملك صلاحية فك تعليق هذا الطلب.' };
+      }
+      try {
+        await updateDoc(
+          doc(db, 'topupRequests', req.id),
+          stripUndefinedDeep({
+            status: 'pending',
+            processedBy: '',
+            processedByName: '',
+            failureReason: 'تم فك التعليق وإعادة الطلب إلى الانتظار يدوياً',
+            rollbackAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+        try {
+          await writeAuditLog('فك تعليق طلب تغذية', `إعادة الطلب #${req.id.slice(-6)} إلى الانتظار`);
+        } catch {
+          // Non-blocking audit log
+        }
+        notifySuccess('تم فك التعليق وإعادة الطلب إلى قيد الانتظار بنجاح ✅');
+        return { ok: true, message: 'تم فك التعليق بنجاح' };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'تعذر فك تعليق الطلب.';
+        notifyError('تعذر فك التعليق', msg);
+        return { ok: false, message: msg };
+      }
+    },
+    [firebaseUser, notifyError, notifySuccess, profile, writeAuditLog]
+  );
+
+  // Inspect whether any cards already transferred for this batch ID (zero duplicates!), then finish or unlock
+  const inspectAndRetryStuckTopup = useCallback(
+    async (req: TopupRequest): Promise<TopupActionResult> => {
+      const activeUser = auth.currentUser || firebaseUser;
+      if (!activeUser || !profile || (profile.role !== 'super_admin' && profile.role !== 'agent')) {
+        return { ok: false, message: 'لا تملك صلاحية فحص وإعادة نقل هذا الطلب.' };
+      }
+      try {
+        const expectedTotal = Math.max(0, Number(req.requestedTotalCards || req.totalCards || 0));
+        let foundDocs: QueryDocumentSnapshot[] = [];
+        if (req.transferBatchId) {
+          const snap = await getDocsFromServer(
+            query(collection(db, 'cards'), where('transferBatchId', '==', req.transferBatchId), limit(5000))
+          );
+          foundDocs = snap.docs;
+        }
+        if (foundDocs.length >= expectedTotal && expectedTotal > 0) {
+          await updateDoc(
+            doc(db, 'topupRequests', req.id),
+            stripUndefinedDeep({
+              status: 'approved',
+              transferredCount: foundDocs.length,
+              requestedTotalCards: expectedTotal,
+              updatedAt: serverTimestamp(),
+            })
+          );
+          notifySuccess(`تأكد وصول جميع الكروت (${foundDocs.length}/${expectedTotal}) — تم إنهاء الطلب دون تكرار ✅`);
+          return { ok: true, transferredCount: foundDocs.length };
+        }
+        if (foundDocs.length > 0 && foundDocs.length < expectedTotal) {
+          // Compute exact missing cards per package (zero duplicates!) and complete shortage for Admin
+          const deliveredByPkg = new Map<string, number>();
+          for (const d of foundDocs) {
+            const raw = d.data() as CardDoc;
+            const pid = canonicalPackageId(raw.packageId || raw.price);
+            if (pid) deliveredByPkg.set(pid, (deliveredByPkg.get(pid) || 0) + 1);
+          }
+          const items = (req.items || []).filter((i) => Number(i.quantity) > 0);
+          const buyerHint = managedUsers.find((u) => u.uid === req.requesterId);
+          const discountRate =
+            req.discountRate ||
+            buyerHint?.discountRate ||
+            (req.requesterRole === 'agent' ? appSettings.agentDiscountPercent : appSettings.clientDiscountPercent);
+          const missingItems = items
+            .map((it) => {
+              const pid = canonicalPackageId(it.packageId || it.packagePrice || it.price || 0);
+              const price = parseNormalizedPrice(it.packagePrice || it.price || pid) || 100;
+              const unitPrice = Number(it.unitPrice) || Math.round((price * discountRate) / 100);
+              const reqQty = Math.max(0, Math.floor(Number(it.quantity) || 0));
+              const delivered = deliveredByPkg.get(pid) || 0;
+              const missing = Math.max(0, reqQty - delivered);
+              return { packageId: pid, price, label: it.packageLabel || `باقة ${price} ر.ي`, missing, unitPrice };
+            })
+            .filter((m) => m.missing > 0);
+
+          await updateDoc(
+            doc(db, 'topupRequests', req.id),
+            stripUndefinedDeep({
+              status: 'partial',
+              transferredCount: foundDocs.length,
+              requestedTotalCards: expectedTotal,
+              updatedAt: serverTimestamp(),
+            })
+          );
+          if (profile.role === 'super_admin' && missingItems.length > 0) {
+            notifyInfo('وصول جزئي سابق', `وُجد ${foundDocs.length} كرت واصل مسبقاً — جاري إكمال المتبقي فقط لمنع التكرار.`);
+            return await completeTopupShortage(
+              { ...req, transferredCount: foundDocs.length },
+              missingItems
+            );
+          }
+          notifyWarning(`تم رصد ${foundDocs.length} كرت واصل من أصل ${expectedTotal} — تم تحديث الطلب إلى نقل جزئي.`);
+          return { ok: true, transferredCount: foundDocs.length };
+        }
+
+        // 0 cards arrived under this batchId -> safe to unlock & retry cleanly!
+        await updateDoc(
+          doc(db, 'topupRequests', req.id),
+          stripUndefinedDeep({
+            status: 'pending',
+            processedBy: '',
+            processedByName: '',
+            updatedAt: serverTimestamp(),
+          })
+        );
+        return await approveTopupRequest({ ...req, status: 'pending' });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'تعذر فحص وإعادة نقل الطلب.';
+        notifyError('فشل الفحص وإعادة النقل', msg);
+        return { ok: false, message: msg };
+      }
+    },
+    [appSettings, approveTopupRequest, completeTopupShortage, firebaseUser, managedUsers, notifyError, notifyInfo, notifySuccess, notifyWarning, profile]
   );
 
   const rejectTopupRequest = useCallback(
@@ -9027,7 +9356,18 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               throw new Error('TOPUP_NOT_FOUND');
             }
             const freshData = freshSnap.data() as TopupRequest;
-            if (!isPendingTopupStatus(freshData.status)) {
+            const freshSt = String(freshData.status || '').toLowerCase();
+            const freshUpdMs =
+              freshData.updatedAt && typeof freshData.updatedAt.toMillis === 'function'
+                ? freshData.updatedAt.toMillis()
+                : freshData.createdAt && typeof freshData.createdAt.toMillis === 'function'
+                  ? freshData.createdAt.toMillis()
+                  : 0;
+            const isStuckOrPartial =
+              freshSt === 'partial' ||
+              ((freshSt === 'processing' || freshSt === 'transferring') &&
+                (freshUpdMs === 0 || Date.now() - freshUpdMs > 120_000));
+            if (!isPendingTopupStatus(freshData.status) && !isStuckOrPartial) {
               const who =
                 freshData.processedByRole === 'agent' && freshData.processedByName
                   ? `الوكيل ${freshData.processedByName}`
@@ -12961,6 +13301,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       auditTopupRequestParity,
       adjustTopupAmountToActual,
       completeTopupShortage,
+      inspectAndRetryStuckTopup,
+      resetStuckTopupToPending,
       approveRegistration,
       rejectRegistration,
       createManualUser,
@@ -13064,6 +13406,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       auditTopupRequestParity,
       adjustTopupAmountToActual,
       completeTopupShortage,
+      inspectAndRetryStuckTopup,
+      resetStuckTopupToPending,
       approveRegistration,
       rejectRegistration,
       createManualUser,

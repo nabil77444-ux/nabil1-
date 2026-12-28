@@ -30,17 +30,32 @@ service cloud.firestore {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
 
-    function isSuperAdmin() {
+    function isAdmin() {
       return isSignedIn() && (
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['super_admin', 'admin']
+        ) ||
         (
           request.auth.token.email_verified == true &&
           (
             request.auth.token.email == 'nabil77444@gmail.com' ||
             request.auth.token.email == 'nabil7766998@gmail.com'
           )
+        ) ||
+        (
+          request.auth.token.phone_number is string &&
+          (
+            request.auth.token.phone_number == '+967772466998' ||
+            request.auth.token.phone_number == '772466998'
+          )
         )
       );
+    }
+
+    function isSuperAdmin() {
+      return isAdmin();
     }
 
     function isOwner(uid) {
@@ -385,7 +400,8 @@ service cloud.firestore {
         data.keys().hasOnly([
           'requesterId', 'requesterName', 'requesterPhone', 'requesterRole', 'discountRate',
           'targetId', 'targetAgentId', 'targetPhone', 'targetRole', 'targetName', 'items', 'totalCards', 'totalAmount', 'totalCost',
-          'status', 'rejectionReason', 'notes', 'processedBy', 'processedByName', 'processedByRole',
+          'status', 'rejectionReason', 'failureReason', 'lastError', 'rollbackAt', 'parentRequestId', 'notes',
+          'processedBy', 'processedByName', 'processedByRole',
           'processedAt', 'approvedById', 'approvedByName', 'approvedAt',
           'transferredCardIds', 'transferredCount', 'transferBatchId', 'actualTotalAmount', 'requestedTotalCards', 'createdAt', 'createdAtMs', 'updatedAt'
         ]) &&
@@ -403,17 +419,21 @@ service cloud.firestore {
         data.totalCards is number && data.totalCards >= 1 &&
         data.totalAmount is number && data.totalAmount >= 0 &&
         (!('totalCost' in data) || (data.totalCost is number && data.totalCost >= 0)) &&
-        data.status in ['pending', 'waiting', 'processing', 'approved', 'rejected'] &&
+        data.status in ['pending', 'waiting', 'processing', 'transferring', 'partial', 'approved', 'completed', 'rejected'] &&
         (!('rejectionReason' in data) || isValidString(data.rejectionReason, 0, 300)) &&
+        (!('failureReason' in data) || isValidString(data.failureReason, 0, 400)) &&
+        (!('lastError' in data) || isValidString(data.lastError, 0, 400)) &&
+        (!('rollbackAt' in data) || data.rollbackAt is timestamp) &&
+        (!('parentRequestId' in data) || isValidString(data.parentRequestId, 0, 128)) &&
         (!('notes' in data) || isValidString(data.notes, 0, 500)) &&
         (!('processedBy' in data) || isValidString(data.processedBy, 0, 128)) &&
         (!('processedByName' in data) || isValidString(data.processedByName, 0, 100)) &&
-        (!('processedByRole' in data) || data.processedByRole in ['super_admin', 'agent']) &&
+        (!('processedByRole' in data) || data.processedByRole in ['super_admin', 'admin', 'agent']) &&
         (!('processedAt' in data) || data.processedAt is timestamp) &&
         (!('approvedById' in data) || isValidString(data.approvedById, 0, 128)) &&
         (!('approvedByName' in data) || isValidString(data.approvedByName, 0, 100)) &&
         (!('approvedAt' in data) || data.approvedAt is timestamp) &&
-        (!('transferredCardIds' in data) || (data.transferredCardIds is list && data.transferredCardIds.size() <= 500 && (data.transferredCardIds.size() == 0 || (data.transferredCardIds[0] is string && data.transferredCardIds[0].size() <= 128)))) &&
+        (!('transferredCardIds' in data) || (data.transferredCardIds is list && data.transferredCardIds.size() <= 2000 && (data.transferredCardIds.size() == 0 || (data.transferredCardIds[0] is string && data.transferredCardIds[0].size() <= 128)))) &&
         (!('transferredCount' in data) || (data.transferredCount is number && data.transferredCount >= 0)) &&
         (!('transferBatchId' in data) || isValidString(data.transferBatchId, 0, 128)) &&
         (!('actualTotalAmount' in data) || (data.actualTotalAmount is number && data.actualTotalAmount >= 0)) &&
@@ -551,6 +571,7 @@ service cloud.firestore {
     // 2. Users (PII Isolated: Owner, Self Email/Phone Match, Parent Agent, or Super Admin)
     // =========================================================================
     match /users/{uid} {
+      allow read, write: if isAdmin();
       allow get: if isValidId(uid) && isSignedIn() && (
         isOwner(uid) ||
         isSuperAdmin() ||
@@ -817,6 +838,7 @@ service cloud.firestore {
     // 5. Packages (The 8 Exclusive Taibah Net Packages)
     // =========================================================================
     match /packages/{packageId} {
+      allow read, write: if isAdmin();
       allow get: if isValidId(packageId) && isSignedIn();
       allow list: if isSuperAdmin() || (isSignedIn() && resource.data.price > 0);
       allow create: if isValidId(packageId) && isValidPackageDoc(incoming()) && isSuperAdmin() && incoming().updatedAt == request.time;
@@ -834,6 +856,7 @@ service cloud.firestore {
     // 6. Cards Inventory (10 or 11 digit voucher codes)
     // =========================================================================
     match /cards/{cardId} {
+      allow read, write: if isAdmin();
       allow get: if isValidId(cardId) && isSignedIn() && (
         isSuperAdmin() ||
         existing().ownerId == request.auth.uid ||
@@ -926,6 +949,7 @@ service cloud.firestore {
     // 7. Sales (Direct, Electronic Wholesale, Paper Invoices)
     // =========================================================================
     match /sales/{saleId} {
+      allow read, write: if isAdmin();
       allow get: if isValidId(saleId) && isSignedIn() && (
         isSuperAdmin() ||
         existing().sellerId == request.auth.uid ||
@@ -957,7 +981,12 @@ service cloud.firestore {
     // =========================================================================
     // 8. Customer Ledger Accounts
     // =========================================================================
+    match /invoices/{invoiceId} {
+      allow read, write: if isAdmin();
+    }
+
     match /customers/{customerId} {
+      allow read, write: if isAdmin();
       allow get: if isValidId(customerId) && isSignedIn() && (isSuperAdmin() || existing().ownerId == request.auth.uid);
       allow list: if isSignedIn() && (isSuperAdmin() || resource.data.ownerId == request.auth.uid);
       allow create: if isValidId(customerId) && isSignedIn() && isValidCustomerAccount(incoming()) &&
@@ -981,6 +1010,7 @@ service cloud.firestore {
     // 9. Ledger Entries
     // =========================================================================
     match /ledgerEntries/{entryId} {
+      allow read, write: if isAdmin();
       allow get: if isValidId(entryId) && isSignedIn() && (isSuperAdmin() || existing().ownerId == request.auth.uid);
       allow list: if isSignedIn() && (isSuperAdmin() || resource.data.ownerId == request.auth.uid);
       allow create: if isValidId(entryId) && isSignedIn() && isValidLedgerEntry(incoming()) &&
@@ -1004,8 +1034,9 @@ service cloud.firestore {
     // 10. Topup / Feed Requests (Two-Tier Hierarchy)
     // =========================================================================
     match /topupRequests/{requestId} {
+      allow read, write: if isAdmin();
       allow get: if isValidId(requestId) && isSignedIn() && (
-        isSuperAdmin() ||
+        isAdmin() ||
         existing().requesterId == request.auth.uid ||
         existing().targetId == request.auth.uid ||
         (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid) ||
@@ -1017,7 +1048,7 @@ service cloud.firestore {
         isParentAgentOfOwner(existing().requesterId)
       );
       allow list: if isSignedIn() && (
-        isSuperAdmin() ||
+        isAdmin() ||
         resource.data.requesterId == request.auth.uid ||
         resource.data.targetId == request.auth.uid ||
         (('targetAgentId' in resource.data) && resource.data.targetAgentId == request.auth.uid) ||
@@ -1027,42 +1058,49 @@ service cloud.firestore {
           (authPhoneLocal().size() >= 7 && resource.data.targetPhone == authPhoneLocal())
         ))
       );
-      allow create: if isValidId(requestId) && isSignedIn() && isValidTopupRequest(incoming()) &&
-        incoming().requesterId == request.auth.uid &&
-        incoming().status == 'pending' &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(requestId) && isSignedIn() && isValidTopupRequest(incoming()) &&
-        incoming().requesterId == existing().requesterId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          isSuperAdmin() ||
+      allow create: if isValidId(requestId) && isSignedIn() && isValidTopupRequest(incoming()) && (
+        isAdmin() ||
+        (
+          incoming().requesterId == request.auth.uid &&
+          incoming().status == 'pending' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time
+        )
+      );
+      allow update: if isValidId(requestId) && isSignedIn() && (
+        isAdmin() ||
+        (
+          isValidTopupRequest(incoming()) &&
+          incoming().requesterId == existing().requesterId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          existing().status in ['pending', 'waiting', 'processing', 'transferring', 'partial'] &&
           (
-            existing().status in ['pending', 'waiting', 'processing'] &&
-            (
-              existing().targetId == request.auth.uid ||
-              (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid) ||
-              (('targetPhone' in existing()) && existing().targetPhone is string && existing().targetPhone.size() >= 7 && (
-                (authPhoneFromTaibahEmail().size() >= 7 && existing().targetPhone == authPhoneFromTaibahEmail()) ||
-                (authPhoneRaw().size() >= 7 && existing().targetPhone == authPhoneRaw()) ||
-                (authPhoneLocal().size() >= 7 && existing().targetPhone == authPhoneLocal())
-              )) ||
-              isParentAgentOfOwner(existing().requesterId)
-            ) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'rejectionReason', 'notes', 'processedBy', 'processedByName', 'processedByRole',
-              'processedAt', 'approvedById', 'approvedByName', 'approvedAt',
-              'transferredCardIds', 'transferredCount', 'transferBatchId', 'actualTotalAmount', 'requestedTotalCards', 'updatedAt'
-            ])
-          )
-        );
-      allow delete: if isValidId(requestId) && isSuperAdmin();
+            existing().targetId == request.auth.uid ||
+            (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid) ||
+            (('targetPhone' in existing()) && existing().targetPhone is string && existing().targetPhone.size() >= 7 && (
+              (authPhoneFromTaibahEmail().size() >= 7 && existing().targetPhone == authPhoneFromTaibahEmail()) ||
+              (authPhoneRaw().size() >= 7 && existing().targetPhone == authPhoneRaw()) ||
+              (authPhoneLocal().size() >= 7 && existing().targetPhone == authPhoneLocal())
+            )) ||
+            isParentAgentOfOwner(existing().requesterId)
+          ) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'rejectionReason', 'failureReason', 'lastError', 'rollbackAt', 'notes',
+            'processedBy', 'processedByName', 'processedByRole',
+            'processedAt', 'approvedById', 'approvedByName', 'approvedAt',
+            'transferredCardIds', 'transferredCount', 'transferBatchId', 'actualTotalAmount', 'requestedTotalCards', 'updatedAt'
+          ])
+        )
+      );
+      allow delete: if isValidId(requestId) && isAdmin();
     }
 
     // =========================================================================
     // 11. Real-Time Notifications (Strict Recipient Isolation)
     // =========================================================================
     match /notifications/{notificationId} {
+      allow read, write: if isAdmin();
       allow get: if isValidId(notificationId) && isSignedIn() && (
         isSuperAdmin() ||
         existing().recipientId == request.auth.uid ||
@@ -1103,6 +1141,7 @@ service cloud.firestore {
     // 12. Audit Logs & Legacy Alias (Read-Only Historical Recovery)
     // =========================================================================
     match /auditLogs/{logId} {
+      allow read, write: if isAdmin();
       allow get: if isValidId(logId) && isSuperAdmin();
       allow list: if isSuperAdmin();
       allow create: if isValidId(logId) && isSignedIn() && isValidAuditLogDoc(incoming()) &&
@@ -1124,6 +1163,7 @@ service cloud.firestore {
     // 13. Global App Settings & Super-Admin-Only Bot Gateway Credentials
     // =========================================================================
     match /settings/{settingId} {
+      allow read, write: if isAdmin();
       allow get: if isValidId(settingId) && (
         settingId == 'global' ||
         (settingId == 'bot_gateway' && isSuperAdmin())
@@ -1309,6 +1349,7 @@ service cloud.firestore {
     }
 
     match /paymentReceipts/{receiptId} {
+      allow read, write: if isAdmin();
       allow get: if isValidId(receiptId) && isSignedIn() && (
         isSuperAdmin() ||
         existing().userId == request.auth.uid ||

@@ -11,6 +11,8 @@ import {
   Minus,
   Phone,
   Plus,
+  RefreshCw,
+  RotateCcw,
   Send,
   ShieldCheck,
   UserCheck,
@@ -72,6 +74,23 @@ function getParentAgentIdOf(user?: {
   return '';
 }
 
+function getTopupUpdatedAtMs(req: TopupRequest): number {
+  const upd = req.updatedAt;
+  if (upd && typeof upd.toMillis === 'function') return upd.toMillis();
+  const cr = req.createdAt;
+  if (cr && typeof cr.toMillis === 'function') return cr.toMillis();
+  if (typeof req.createdAtMs === 'number' && req.createdAtMs > 0) return req.createdAtMs;
+  return 0;
+}
+
+function isStuckProcessingTopup(req: TopupRequest): boolean {
+  const st = String(req.status || '').trim().toLowerCase();
+  if (st !== 'processing' && st !== 'transferring') return false;
+  const tsMs = getTopupUpdatedAtMs(req);
+  if (tsMs <= 0) return true;
+  return Date.now() - tsMs > 120_000;
+}
+
 export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNumbers }) => {
   const {
     profile,
@@ -89,6 +108,8 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
     auditTopupRequestParity,
     adjustTopupAmountToActual,
     completeTopupShortage,
+    inspectAndRetryStuckTopup,
+    resetStuckTopupToPending,
   } = useFirebase();
 
   const displayPackages = packages.length > 0 ? packages : (EXCLUSIVE_PACKAGES as PackageDoc[]);
@@ -557,14 +578,29 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
         </span>
       );
     }
-    if (req.status === 'processing') {
+    if (isStuckProcessingTopup(req)) {
+      return (
+        <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-lg flex items-center gap-1 bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-200 border border-orange-400/70">
+          <AlertTriangle className="w-3 h-3 shrink-0" /> متوقف أثناء النقل (معلّق)
+        </span>
+      );
+    }
+    const stLower = String(req.status || '').toLowerCase();
+    if (stLower === 'processing' || stLower === 'transferring') {
       return (
         <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-lg flex items-center gap-1 bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-200">
           <Loader2 className="w-3 h-3 shrink-0 animate-spin" /> جاري نقل الكروت...
         </span>
       );
     }
-    if (req.status === 'approved') {
+    if (stLower === 'partial') {
+      return (
+        <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-lg flex items-center gap-1 bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-200 border border-amber-400/60">
+          <AlertTriangle className="w-3 h-3 shrink-0" /> نقل جزئي ({req.transferredCount || 0}/{req.requestedTotalCards || req.totalCards})
+        </span>
+      );
+    }
+    if (stLower === 'approved' || stLower === 'completed') {
       const fulfilledByLabel =
         req.processedByRole === 'agent' && req.processedByName
           ? `تمت التغذية بواسطة الوكيل ${req.processedByName} ✅`
@@ -581,6 +617,86 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
       <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-lg flex items-center gap-1 bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300">
         <XCircle className="w-3 h-3 shrink-0" /> مرفوض
       </span>
+    );
+  };
+
+  const renderStuckRecoveryButtons = (req: TopupRequest) => {
+    const busy = processingRequestId === req.id;
+    return (
+      <div className="space-y-1.5 pt-1">
+        {req.failureReason && (
+          <div className="text-[10.5px] font-bold text-orange-800 dark:text-orange-200 bg-orange-50 dark:bg-orange-950/40 border border-orange-300/70 rounded-lg px-2.5 py-1.5">
+            سبب التوقف: {req.failureReason}
+          </div>
+        )}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setActionFeedback(null);
+              setProcessingRequestId(req.id);
+              setProcessingAction('approve');
+              try {
+                const res = await inspectAndRetryStuckTopup(req);
+                if (!res.ok && res.message) {
+                  setActionFeedback({ type: 'error', text: res.message });
+                } else if (res.ok && res.message) {
+                  setActionFeedback({ type: 'success', text: res.message });
+                }
+              } finally {
+                setProcessingRequestId(null);
+                setProcessingAction(null);
+              }
+            }}
+            className="min-h-[38px] px-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-extrabold flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-60"
+          >
+            {busy && processingAction === 'approve' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>فحص وإعادة النقل</span>
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setActionFeedback(null);
+              setProcessingRequestId(req.id);
+              setProcessingAction('reject');
+              try {
+                const res = await resetStuckTopupToPending(req);
+                if (!res.ok && res.message) {
+                  setActionFeedback({ type: 'error', text: res.message });
+                } else if (res.ok && res.message) {
+                  setActionFeedback({ type: 'success', text: res.message });
+                }
+              } finally {
+                setProcessingRequestId(null);
+                setProcessingAction(null);
+              }
+            }}
+            className="min-h-[38px] px-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-extrabold flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-60"
+          >
+            <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+            <span>إعادة للانتظار (فك التعليق)</span>
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setActionFeedback(null);
+              setRejectTarget(req);
+              setRejectReason('إغلاق طلب متوقف أثناء النقل');
+            }}
+            className="min-h-[38px] px-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-[11px] font-extrabold flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-60"
+          >
+            <XCircle className="w-3.5 h-3.5 shrink-0" />
+            <span>رفض الطلب</span>
+          </button>
+        </div>
+      </div>
     );
   };
 
@@ -978,6 +1094,9 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                         </button>
                       </div>
                     )}
+                    {!isOfflineQueuedTopupId(req.id) &&
+                      (isStuckProcessingTopup(req) || String(req.status || '').toLowerCase() === 'partial') &&
+                      renderStuckRecoveryButtons(req)}
                   </div>
                 );
               })}
@@ -1097,6 +1216,10 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                     : 'تمت التغذية بواسطة الإدارة'
                   : 'تمت التغذية';
 
+                const stuckCount = group.requests.filter(
+                  (r) => !isOfflineQueuedTopupId(r.id) && (isStuckProcessingTopup(r) || String(r.status || '').toLowerCase() === 'partial')
+                ).length;
+
                 return (
                   <div
                     key={group.requesterId}
@@ -1108,14 +1231,18 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                       className={`w-full px-3 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center justify-between gap-2 ${
                         group.offlinePendingCount > 0
                           ? 'bg-blue-50 text-blue-800 border border-blue-200 dark:bg-blue-950/60 dark:text-blue-200 dark:border-blue-700/60'
-                          : hasPending
-                            ? 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-700/60'
-                            : 'bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-700/60'
+                          : stuckCount > 0
+                            ? 'bg-orange-50 text-orange-800 border border-orange-300 dark:bg-orange-950/60 dark:text-orange-200 dark:border-orange-500/60'
+                            : hasPending
+                              ? 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-700/60'
+                              : 'bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-700/60'
                       }`}
                     >
                       <span className="flex items-center gap-1.5 min-w-0 truncate">
                         {group.offlinePendingCount > 0 ? (
                           <CloudOff className="w-3.5 h-3.5 shrink-0" />
+                        ) : stuckCount > 0 ? (
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                         ) : hasPending ? (
                           <Clock className="w-3.5 h-3.5 shrink-0" />
                         ) : (
@@ -1124,9 +1251,11 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                         <span className="truncate">
                           {group.offlinePendingCount > 0
                             ? `بانتظار المزامنة أوفلاين (${group.offlinePendingCount})`
-                            : hasPending
-                              ? `قيد الانتظار (${group.pendingCount} طلب)`
-                              : groupFulfilledText}
+                            : stuckCount > 0
+                              ? `متوقف أثناء النقل — معلّق (${stuckCount} طلب)`
+                              : hasPending
+                                ? `قيد الانتظار (${group.pendingCount} طلب)`
+                                : groupFulfilledText}
                         </span>
                       </span>
                       <span className="text-[10px] opacity-80 shrink-0 whitespace-nowrap">
@@ -1376,6 +1505,11 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                       </div>
                     )}
 
+                    {!isOffQueued &&
+                      (isAdmin || isAgent) &&
+                      (isStuckProcessingTopup(req) || String(req.status || '').toLowerCase() === 'partial') &&
+                      renderStuckRecoveryButtons(req)}
+
                     {canExecute && (
                       <div className="grid grid-cols-2 gap-2 pt-1">
                         <button
@@ -1496,7 +1630,7 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                             value={qty === 0 ? '' : String(qty)}
                             placeholder="0"
                             onChange={(e) => {
-                              const digits = normalizeDigits(e.target.value).replace(/[^\d]/g, '').slice(0, 4);
+                              const digits = normalizeDigits(e.target.value).replace(/[^\d]/g, '').slice(0, 5);
                               setPackageQty(pkg.id, digits ? Number.parseInt(digits, 10) : 0);
                             }}
                             aria-label={`عدد كروت باقة ${pkg.price}`}

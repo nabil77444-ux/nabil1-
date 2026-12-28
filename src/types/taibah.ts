@@ -348,8 +348,12 @@ export interface TopupRequest {
   totalCards: number;
   totalAmount: number;
   totalCost?: number;
-  status: 'pending' | 'waiting' | 'processing' | 'approved' | 'rejected' | string;
+  status: 'pending' | 'waiting' | 'processing' | 'transferring' | 'partial' | 'approved' | 'completed' | 'rejected' | string;
   rejectionReason?: string;
+  failureReason?: string;
+  lastError?: string;
+  rollbackAt?: Timestamp;
+  parentRequestId?: string;
   notes?: string;
   processedBy?: string;
   processedByName?: string;
