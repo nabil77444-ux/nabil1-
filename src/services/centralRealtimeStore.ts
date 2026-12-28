@@ -1,5 +1,5 @@
 import type { CardDoc } from '../types/taibah';
-import { normalizePhone } from '../lib/cardOwnership';
+import { normalizePhone } from './identityService';
 import { safeNumber } from '../lib/safeUtils';
 
 /**

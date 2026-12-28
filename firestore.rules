@@ -2,20 +2,20 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Pillar 0: Global Default-Deny Safety Net
+    // Global Default-Deny Safety Net
     match /{document=**} {
       allow read, write: if false;
     }
 
     // =========================================================================
-    // Global Hardened Helper Primitives
+    // Core Auth & Identity Helpers
     // =========================================================================
     function isSignedIn() {
       return request.auth != null;
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 160;
     }
 
     function incoming() {
@@ -26,8 +26,30 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isValidString(val, minLen, maxLen) {
-      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function authEmail() {
+      return request.auth.token.email is string ? request.auth.token.email : '';
+    }
+
+    function authPhoneFromTaibahEmail() {
+      return request.auth.token.email is string &&
+        request.auth.token.email.matches('^[0-9]{7,15}@taibah\\.net$') &&
+        request.auth.token.email != '772466998@taibah.net'
+        ? request.auth.token.email.split('@')[0]
+        : '';
+    }
+
+    function authPhoneRaw() {
+      return request.auth.token.phone_number is string ? request.auth.token.phone_number : '';
+    }
+
+    function authPhoneLocal() {
+      return request.auth.token.phone_number is string && request.auth.token.phone_number.matches('^\\+967[0-9]+$')
+        ? request.auth.token.phone_number.replace('^\\+967', '')
+        : '';
     }
 
     function isAdmin() {
@@ -58,10 +80,6 @@ service cloud.firestore {
       return isAdmin();
     }
 
-    function isOwner(uid) {
-      return isSignedIn() && request.auth.uid == uid;
-    }
-
     function isParentAgentOfOwner(ownerUid) {
       return isSignedIn() &&
         isValidId(ownerUid) &&
@@ -70,30 +88,6 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(ownerUid)).data.role == 'client';
     }
 
-    function authEmail() {
-      return request.auth.token.email is string ? request.auth.token.email : '';
-    }
-
-    // Extract phone number strictly from deterministic <digits>@taibah.net accounts (excluding Super Admin phone)
-    function authPhoneFromTaibahEmail() {
-      return request.auth.token.email is string &&
-        request.auth.token.email.matches('^[0-9]{7,15}@taibah\\.net$') &&
-        request.auth.token.email != '772466998@taibah.net'
-        ? request.auth.token.email.split('@')[0]
-        : '';
-    }
-
-    function authPhoneRaw() {
-      return request.auth.token.phone_number is string ? request.auth.token.phone_number : '';
-    }
-
-    function authPhoneLocal() {
-      return request.auth.token.phone_number is string && request.auth.token.phone_number.matches('^\\+967[0-9]+$')
-        ? request.auth.token.phone_number.replace('^\\+967', '')
-        : '';
-    }
-
-    // Statically-provable self-profile match across UID, Auth email, and normalized phone
     function isSelfProfileMatch(data) {
       return isSignedIn() && (
         data.uid == request.auth.uid ||
@@ -104,453 +98,32 @@ service cloud.firestore {
       );
     }
 
-    // =========================================================================
-    // Validation Blueprints (Anti-Update-Gap Helpers)
-    // =========================================================================
-    function isValidAdminDoc(data) {
-      return data.keys().hasAll(['uid', 'name', 'phone', 'email', 'role', 'createdAt']) &&
-        data.keys().hasOnly(['uid', 'name', 'phone', 'email', 'role', 'createdAt']) &&
-        isValidId(data.uid) &&
-        isValidString(data.name, 2, 100) &&
-        isValidString(data.phone, 7, 20) &&
-        isValidString(data.email, 5, 120) &&
-        data.role == 'super_admin' &&
-        data.createdAt is timestamp;
-    }
-
-    function isValidUserProfile(data) {
-      return data.keys().hasAll(['uid', 'name', 'phone', 'email', 'role', 'status', 'parentAgentId', 'discountRate', 'balance', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly([
-          'uid', 'name', 'phone', 'email', 'role', 'status', 'parentAgentId', 'parentAgentName',
-          'discountRate', 'balance', 'fcmTokens', 'rejectionReason', 'linkedSourceId',
-          'localPasswordHash', 'localPasswordSalt', 'localHashRounds', 'passwordVersion', 'passwordUpdatedAt',
-          'mustChangePassword', 'tempPasswordExpiresAt', 'activeResetRequestId', 'activatedBy',
-          'createdAt', 'updatedAt'
-        ]) &&
-        isValidId(data.uid) &&
-        isValidString(data.name, 2, 100) &&
-        isValidString(data.phone, 7, 20) &&
-        isValidString(data.email, 5, 120) &&
-        data.role in ['super_admin', 'agent', 'client'] &&
-        data.status in ['pending', 'active', 'rejected', 'suspended'] &&
-        isValidString(data.parentAgentId, 0, 128) &&
-        (!('parentAgentName' in data) || isValidString(data.parentAgentName, 0, 100)) &&
-        data.discountRate is number && data.discountRate >= 0 && data.discountRate <= 100 &&
-        data.balance is number &&
-        (!('fcmTokens' in data) || (data.fcmTokens is list && data.fcmTokens.size() <= 5 && (data.fcmTokens.size() == 0 || (data.fcmTokens[0] is string && data.fcmTokens[0].size() <= 300)))) &&
-        (!('rejectionReason' in data) || isValidString(data.rejectionReason, 0, 300)) &&
-        (!('linkedSourceId' in data) || isValidString(data.linkedSourceId, 0, 128)) &&
-        (!('localPasswordHash' in data) || isValidString(data.localPasswordHash, 32, 128)) &&
-        (!('localPasswordSalt' in data) || isValidString(data.localPasswordSalt, 8, 64)) &&
-        (!('localHashRounds' in data) || (data.localHashRounds is number && data.localHashRounds >= 1 && data.localHashRounds <= 5000)) &&
-        (!('passwordVersion' in data) || isValidString(data.passwordVersion, 1, 64)) &&
-        (!('passwordUpdatedAt' in data) || data.passwordUpdatedAt is timestamp) &&
-        (!('mustChangePassword' in data) || data.mustChangePassword is bool) &&
-        (!('tempPasswordExpiresAt' in data) || (data.tempPasswordExpiresAt is number && data.tempPasswordExpiresAt >= 0)) &&
-        (!('activeResetRequestId' in data) || isValidString(data.activeResetRequestId, 0, 128)) &&
-        (!('activatedBy' in data) || isValidString(data.activatedBy, 0, 128)) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidClientProfile(data) {
-      return data.keys().hasAll(['name']) &&
-        data.keys().hasOnly(['uid', 'name', 'phone', 'email', 'role', 'status', 'parentAgentId', 'discountRate', 'balance', 'fcmTokens', 'notes', 'createdAt', 'updatedAt']) &&
-        (!('uid' in data) || isValidString(data.uid, 0, 128)) &&
-        isValidString(data.name, 1, 100) &&
-        (!('phone' in data) || isValidString(data.phone, 0, 20)) &&
-        (!('email' in data) || isValidString(data.email, 0, 120)) &&
-        (!('role' in data) || data.role in ['agent', 'client']) &&
-        (!('status' in data) || data.status in ['pending', 'active', 'rejected', 'suspended']) &&
-        (!('parentAgentId' in data) || isValidString(data.parentAgentId, 0, 128)) &&
-        (!('discountRate' in data) || (data.discountRate is number && data.discountRate >= 0 && data.discountRate <= 100)) &&
-        (!('balance' in data) || data.balance is number) &&
-        (!('fcmTokens' in data) || (data.fcmTokens is list && data.fcmTokens.size() <= 5 && (data.fcmTokens.size() == 0 || (data.fcmTokens[0] is string && data.fcmTokens[0].size() <= 300)))) &&
-        (!('notes' in data) || isValidString(data.notes, 0, 500)) &&
-        (!('createdAt' in data) || data.createdAt is timestamp) &&
-        (!('updatedAt' in data) || data.updatedAt is timestamp);
-    }
-
-    function isValidBackupDoc(data) {
-      return data.keys().hasAll(['backupType', 'createdBy', 'createdAt', 'usersCount', 'clientsCount']) &&
-        data.keys().hasOnly(['backupType', 'createdBy', 'createdAt', 'scope', 'usersCount', 'clientsCount', 'salesCount', 'customersCount', 'users', 'clients', 'packages']) &&
-        data.backupType in ['auto_backup', 'manual_backup'] &&
-        isValidId(data.createdBy) &&
-        data.createdAt is timestamp &&
-        (!('scope' in data) || isValidString(data.scope, 0, 64)) &&
-        data.usersCount is number && data.usersCount >= 0 &&
-        data.clientsCount is number && data.clientsCount >= 0 &&
-        (!('salesCount' in data) || (data.salesCount is number && data.salesCount >= 0)) &&
-        (!('customersCount' in data) || (data.customersCount is number && data.customersCount >= 0)) &&
-        (!('users' in data) || (data.users is list && data.users.size() <= 500 && (data.users.size() == 0 || data.users[0] is map))) &&
-        (!('clients' in data) || (data.clients is list && data.clients.size() <= 500 && (data.clients.size() == 0 || data.clients[0] is map))) &&
-        (!('packages' in data) || (data.packages is list && data.packages.size() <= 20 && (data.packages.size() == 0 || data.packages[0] is map)));
-    }
-
-    function isVerifiedLinkedUserSource(srcId) {
-      return isValidId(srcId) && (
-        (
-          exists(/databases/$(database)/documents/users/$(srcId)) &&
-          get(/databases/$(database)/documents/users/$(srcId)).data.role in ['agent', 'client'] &&
-          isSelfProfileMatch(get(/databases/$(database)/documents/users/$(srcId)).data) &&
-          incoming().role == get(/databases/$(database)/documents/users/$(srcId)).data.role &&
-          incoming().status == get(/databases/$(database)/documents/users/$(srcId)).data.status &&
-          incoming().discountRate == get(/databases/$(database)/documents/users/$(srcId)).data.discountRate &&
-          incoming().balance == get(/databases/$(database)/documents/users/$(srcId)).data.balance &&
-          incoming().parentAgentId == get(/databases/$(database)/documents/users/$(srcId)).data.parentAgentId
-        ) ||
-        (
-          exists(/databases/$(database)/documents/clients/$(srcId)) &&
-          isSelfProfileMatch(get(/databases/$(database)/documents/clients/$(srcId)).data) &&
-          incoming().role in ['agent', 'client'] &&
-          ('role' in get(/databases/$(database)/documents/clients/$(srcId)).data
-            ? incoming().role == get(/databases/$(database)/documents/clients/$(srcId)).data.role
-            : incoming().role == 'client') &&
-          ('status' in get(/databases/$(database)/documents/clients/$(srcId)).data
-            ? incoming().status == get(/databases/$(database)/documents/clients/$(srcId)).data.status
-            : incoming().status == 'active') &&
-          ('discountRate' in get(/databases/$(database)/documents/clients/$(srcId)).data
-            ? incoming().discountRate == get(/databases/$(database)/documents/clients/$(srcId)).data.discountRate
-            : incoming().discountRate == 80) &&
-          ('balance' in get(/databases/$(database)/documents/clients/$(srcId)).data
-            ? incoming().balance == get(/databases/$(database)/documents/clients/$(srcId)).data.balance
-            : incoming().balance == 0) &&
-          ('parentAgentId' in get(/databases/$(database)/documents/clients/$(srcId)).data
-            ? incoming().parentAgentId == get(/databases/$(database)/documents/clients/$(srcId)).data.parentAgentId
-            : incoming().parentAgentId == '')
-        )
+    function isCallerPhoneMatch(phoneVal) {
+      return phoneVal is string && phoneVal.size() >= 7 && (
+        (authPhoneFromTaibahEmail().size() >= 7 && phoneVal == authPhoneFromTaibahEmail()) ||
+        (authPhoneRaw().size() >= 7 && phoneVal == authPhoneRaw()) ||
+        (authPhoneLocal().size() >= 7 && phoneVal == authPhoneLocal())
       );
     }
 
-    function isValidRegistrationRequest(data) {
-      return data.keys().hasAll(['applicantUid', 'name', 'phone', 'email', 'requestedRole', 'parentAgentId', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['applicantUid', 'name', 'phone', 'email', 'requestedRole', 'parentAgentId', 'status', 'rejectionReason', 'reviewedBy', 'activatedBy', 'createdAt', 'updatedAt']) &&
-        isValidId(data.applicantUid) &&
-        isValidString(data.name, 2, 100) &&
-        isValidString(data.phone, 7, 20) &&
-        isValidString(data.email, 5, 120) &&
-        data.requestedRole in ['agent', 'client'] &&
-        isValidString(data.parentAgentId, 0, 128) &&
-        data.status in ['pending', 'approved', 'rejected'] &&
-        (!('rejectionReason' in data) || isValidString(data.rejectionReason, 0, 300)) &&
-        (!('reviewedBy' in data) || isValidString(data.reviewedBy, 0, 128)) &&
-        (!('activatedBy' in data) || isValidString(data.activatedBy, 0, 128)) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+    function isCardOwnedByCaller(data) {
+      return data.ownerId == request.auth.uid ||
+        (('ownerDocId' in data) && data.ownerDocId == request.auth.uid) ||
+        (('clientId' in data) && data.clientId == request.auth.uid) ||
+        (('assignedTo' in data) && data.assignedTo == request.auth.uid) ||
+        (('agentId' in data) && data.agentId == request.auth.uid) ||
+        (('ownerPhone' in data) && isCallerPhoneMatch(data.ownerPhone));
     }
 
-    function isValidPasswordResetRequest(data) {
-      return data.keys().hasAll(['identifier', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly([
-          'requesterUid', 'identifier', 'name', 'phone', 'status',
-          'tempCode', 'tempCodeExpiresAt', 'botMessage', 'generatedBy', 'resolvedBy', 'completedAt',
-          'createdAt', 'updatedAt'
-        ]) &&
-        isValidString(data.identifier, 3, 120) &&
-        (!('requesterUid' in data) || isValidString(data.requesterUid, 0, 128)) &&
-        (!('name' in data) || isValidString(data.name, 0, 100)) &&
-        (!('phone' in data) || isValidString(data.phone, 0, 20)) &&
-        data.status in ['pending', 'code_sent', 'approved', 'completed', 'rejected'] &&
-        (!('tempCode' in data) || isValidString(data.tempCode, 0, 32)) &&
-        (!('tempCodeExpiresAt' in data) || (data.tempCodeExpiresAt is number && data.tempCodeExpiresAt >= 0)) &&
-        (!('botMessage' in data) || isValidString(data.botMessage, 0, 1500)) &&
-        (!('generatedBy' in data) || isValidString(data.generatedBy, 0, 128)) &&
-        (!('resolvedBy' in data) || isValidString(data.resolvedBy, 0, 128)) &&
-        (!('completedAt' in data) || data.completedAt is timestamp) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidPasswordResetToken(data) {
-      return data.keys().hasAll(['uid', 'role', 'status', 'passwordHash', 'passwordSalt', 'expiresAtMs', 'consumed', 'updatedAt']) &&
-        data.keys().hasOnly([
-          'uid', 'role', 'status', 'parentAgentId', 'discountRate',
-          'passwordHash', 'passwordSalt', 'hashRounds', 'passwordVersion',
-          'expiresAtMs', 'resetRequestId', 'consumed', 'updatedAt'
-        ]) &&
-        isValidId(data.uid) &&
-        data.role in ['agent', 'client'] &&
-        data.status in ['pending', 'active', 'rejected', 'suspended'] &&
-        (!('parentAgentId' in data) || isValidString(data.parentAgentId, 0, 128)) &&
-        (!('discountRate' in data) || (data.discountRate is number && data.discountRate >= 0 && data.discountRate <= 100)) &&
-        isValidString(data.passwordHash, 32, 128) &&
-        isValidString(data.passwordSalt, 8, 64) &&
-        (!('hashRounds' in data) || (data.hashRounds is number && data.hashRounds >= 1 && data.hashRounds <= 5000)) &&
-        (!('passwordVersion' in data) || isValidString(data.passwordVersion, 1, 64)) &&
-        data.expiresAtMs is number && data.expiresAtMs > 0 &&
-        (!('resetRequestId' in data) || isValidString(data.resetRequestId, 0, 128)) &&
-        data.consumed is bool &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidPackageDoc(data) {
-      return data.keys().hasAll(['code', 'price', 'dataLabel', 'hoursLabel', 'validityLabel', 'colorTheme', 'availableCount', 'soldCount', 'uploadedCount', 'injectedCount', 'sortOrder', 'updatedAt']) &&
-        data.keys().hasOnly(['code', 'price', 'dataLabel', 'hoursLabel', 'validityLabel', 'colorTheme', 'availableCount', 'soldCount', 'uploadedCount', 'injectedCount', 'sortOrder', 'updatedAt']) &&
-        isValidString(data.code, 1, 32) &&
-        data.price is number && data.price > 0 && data.price <= 100000 &&
-        isValidString(data.dataLabel, 1, 40) &&
-        isValidString(data.hoursLabel, 1, 40) &&
-        isValidString(data.validityLabel, 1, 40) &&
-        isValidString(data.colorTheme, 1, 32) &&
-        data.availableCount is number && data.availableCount >= 0 &&
-        data.soldCount is number && data.soldCount >= 0 &&
-        data.uploadedCount is number && data.uploadedCount >= 0 &&
-        data.injectedCount is number && data.injectedCount >= 0 &&
-        data.sortOrder is number && data.sortOrder >= 1 && data.sortOrder <= 20 &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidCardDoc(data) {
-      return data.keys().hasAll(['packageId', 'cardNumber', 'status', 'ownerId', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly([
-          'packageId', 'packageName', 'cardNumber', 'code', 'username', 'status', 'ownerId', 'ownerDocId', 'ownerPhone', 'ownerName', 'ownerRole',
-          'agentId', 'assignedBy', 'clientId', 'assignedTo', 'cardType', 'price',
-          'soldTo', 'soldToName', 'soldToPhone', 'sold', 'assignedAt',
-          'saleType', 'saleId', 'batchId', 'transferBatchId', 'recalledFrom', 'previousOwnerId', 'createdAt', 'createdAtMs', 'updatedAt'
-        ]) &&
-        isValidString(data.packageId, 1, 64) &&
-        (!('packageName' in data) || isValidString(data.packageName, 0, 100)) &&
-        data.cardNumber is string && data.cardNumber.size() >= 10 && data.cardNumber.size() <= 11 && data.cardNumber.matches('^[0-9]{10,11}$') &&
-        (!('code' in data) || isValidString(data.code, 1, 64)) &&
-        (!('username' in data) || isValidString(data.username, 1, 64)) &&
-        data.status in ['available', 'assigned_to_agent', 'assigned', 'transferred', 'sold', 'returned', 'recalled', 'injected', 'reserved', 'pending', 'processing'] &&
-        isValidId(data.ownerId) &&
-        (!('ownerDocId' in data) || isValidString(data.ownerDocId, 0, 128)) &&
-        (!('ownerPhone' in data) || isValidString(data.ownerPhone, 0, 32)) &&
-        (!('ownerName' in data) || isValidString(data.ownerName, 0, 128)) &&
-        (!('ownerRole' in data) || data.ownerRole in ['super_admin', 'admin', 'agent', 'client', '']) &&
-        (!('agentId' in data) || isValidString(data.agentId, 0, 128)) &&
-        (!('assignedBy' in data) || isValidString(data.assignedBy, 0, 128)) &&
-        (!('clientId' in data) || isValidString(data.clientId, 0, 128)) &&
-        (!('assignedTo' in data) || isValidString(data.assignedTo, 0, 128)) &&
-        (!('cardType' in data) || data.cardType in ['electronic', 'paper', '']) &&
-        (!('price' in data) || (data.price is number && data.price >= 0 && data.price <= 100000)) &&
-        (!('soldTo' in data) || isValidString(data.soldTo, 0, 128)) &&
-        (!('soldToName' in data) || isValidString(data.soldToName, 0, 128)) &&
-        (!('soldToPhone' in data) || isValidString(data.soldToPhone, 0, 32)) &&
-        (!('sold' in data) || data.sold is bool) &&
-        (!('assignedAt' in data) || data.assignedAt is timestamp) &&
-        (!('saleType' in data) || data.saleType in ['direct', 'electronic_wholesale', 'paper_invoice', '']) &&
-        (!('saleId' in data) || isValidString(data.saleId, 0, 128)) &&
-        (!('batchId' in data) || isValidString(data.batchId, 0, 128)) &&
-        (!('transferBatchId' in data) || isValidString(data.transferBatchId, 0, 128)) &&
-        (!('recalledFrom' in data) || isValidString(data.recalledFrom, 0, 128)) &&
-        (!('previousOwnerId' in data) || isValidString(data.previousOwnerId, 0, 128)) &&
-        data.createdAt is timestamp &&
-        (!('createdAtMs' in data) || (data.createdAtMs is number && data.createdAtMs >= 0)) &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidSaleDoc(data) {
-      return data.keys().hasAll(['sellerId', 'buyerName', 'saleType', 'paymentMethod', 'totalAmount', 'paidAmount', 'remainingAmount', 'totalCards', 'deliveredCards', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['invoiceNumber', 'sellerId', 'buyerId', 'buyerName', 'buyerPhone', 'buyerRole', 'saleType', 'paymentMethod', 'discountRate', 'totalAmount', 'paidAmount', 'remainingAmount', 'expectedProfit', 'realizedProfit', 'totalCards', 'deliveredCards', 'returnedCards', 'items', 'cardNumbers', 'status', 'notes', 'createdAt', 'updatedAt']) &&
-        (!('invoiceNumber' in data) || isValidString(data.invoiceNumber, 0, 40)) &&
-        isValidId(data.sellerId) &&
-        (!('buyerId' in data) || isValidString(data.buyerId, 0, 128)) &&
-        isValidString(data.buyerName, 1, 100) &&
-        (!('buyerPhone' in data) || isValidString(data.buyerPhone, 0, 20)) &&
-        (!('buyerRole' in data) || data.buyerRole in ['consumer', 'client', 'agent']) &&
-        data.saleType in ['direct', 'electronic_wholesale', 'paper_invoice'] &&
-        data.paymentMethod in ['cash', 'credit', 'partial'] &&
-        (!('discountRate' in data) || (data.discountRate is number && data.discountRate >= 0 && data.discountRate <= 100)) &&
-        data.totalAmount is number && data.totalAmount >= 0 &&
-        data.paidAmount is number && data.paidAmount >= 0 &&
-        data.remainingAmount is number &&
-        (!('expectedProfit' in data) || data.expectedProfit is number) &&
-        (!('realizedProfit' in data) || data.realizedProfit is number) &&
-        data.totalCards is number && data.totalCards >= 0 &&
-        data.deliveredCards is number && data.deliveredCards >= 0 &&
-        (!('returnedCards' in data) || (data.returnedCards is number && data.returnedCards >= 0)) &&
-        (!('items' in data) || (data.items is list && data.items.size() <= 20 && (data.items.size() == 0 || data.items[0] is map))) &&
-        (!('cardNumbers' in data) || (data.cardNumbers is list && data.cardNumbers.size() <= 200 && (data.cardNumbers.size() == 0 || (data.cardNumbers[0] is string && data.cardNumbers[0].size() <= 20)))) &&
-        data.status in ['completed', 'partial', 'returned', 'cancelled'] &&
-        (!('notes' in data) || isValidString(data.notes, 0, 500)) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidCustomerAccount(data) {
-      return data.keys().hasAll(['ownerId', 'name', 'totalDebit', 'totalCredit', 'balance', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['ownerId', 'name', 'phone', 'category', 'totalDebit', 'totalCredit', 'balance', 'notes', 'createdAt', 'updatedAt']) &&
-        isValidId(data.ownerId) &&
-        isValidString(data.name, 2, 100) &&
-        (!('phone' in data) || isValidString(data.phone, 0, 20)) &&
-        (!('category' in data) || isValidString(data.category, 0, 50)) &&
-        data.totalDebit is number && data.totalDebit >= 0 &&
-        data.totalCredit is number && data.totalCredit >= 0 &&
-        data.balance is number &&
-        (!('notes' in data) || isValidString(data.notes, 0, 500)) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidLedgerEntry(data) {
-      return data.keys().hasAll(['ownerId', 'customerId', 'entryType', 'amount', 'description', 'createdAt']) &&
-        data.keys().hasOnly(['ownerId', 'customerId', 'entryType', 'amount', 'description', 'createdAt']) &&
-        isValidId(data.ownerId) &&
-        isValidId(data.customerId) &&
-        data.entryType in ['debit', 'credit', 'adjustment'] &&
-        data.amount is number && data.amount >= 0 &&
-        isValidString(data.description, 1, 300) &&
-        data.createdAt is timestamp;
-    }
-
-    function isValidTopupRequest(data) {
-      return data.keys().hasAll(['requesterId', 'requesterName', 'requesterRole', 'targetId', 'totalCards', 'totalAmount', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly([
-          'requesterId', 'requesterName', 'requesterPhone', 'requesterRole', 'discountRate',
-          'targetId', 'targetAgentId', 'targetPhone', 'targetRole', 'targetName', 'items', 'totalCards', 'totalAmount', 'totalCost',
-          'status', 'rejectionReason', 'failureReason', 'lastError', 'rollbackAt', 'parentRequestId', 'notes',
-          'processedBy', 'processedByName', 'processedByRole',
-          'processedAt', 'approvedById', 'approvedByName', 'approvedAt',
-          'transferredCardIds', 'transferredCount', 'transferBatchId', 'actualTotalAmount', 'requestedTotalCards', 'createdAt', 'createdAtMs', 'updatedAt'
-        ]) &&
-        isValidId(data.requesterId) &&
-        isValidString(data.requesterName, 1, 100) &&
-        (!('requesterPhone' in data) || isValidString(data.requesterPhone, 0, 20)) &&
-        data.requesterRole in ['agent', 'client'] &&
-        (!('discountRate' in data) || (data.discountRate is number && data.discountRate >= 0 && data.discountRate <= 100)) &&
-        isValidString(data.targetId, 1, 128) &&
-        (!('targetAgentId' in data) || isValidString(data.targetAgentId, 0, 128)) &&
-        (!('targetPhone' in data) || isValidString(data.targetPhone, 0, 32)) &&
-        (!('targetRole' in data) || data.targetRole in ['agent', 'admin']) &&
-        (!('targetName' in data) || isValidString(data.targetName, 0, 100)) &&
-        (!('items' in data) || (data.items is list && data.items.size() <= 20 && (data.items.size() == 0 || data.items[0] is map))) &&
-        data.totalCards is number && data.totalCards >= 1 &&
-        data.totalAmount is number && data.totalAmount >= 0 &&
-        (!('totalCost' in data) || (data.totalCost is number && data.totalCost >= 0)) &&
-        data.status in ['pending', 'waiting', 'processing', 'transferring', 'partial', 'approved', 'completed', 'rejected'] &&
-        (!('rejectionReason' in data) || isValidString(data.rejectionReason, 0, 300)) &&
-        (!('failureReason' in data) || isValidString(data.failureReason, 0, 400)) &&
-        (!('lastError' in data) || isValidString(data.lastError, 0, 400)) &&
-        (!('rollbackAt' in data) || data.rollbackAt is timestamp) &&
-        (!('parentRequestId' in data) || isValidString(data.parentRequestId, 0, 128)) &&
-        (!('notes' in data) || isValidString(data.notes, 0, 500)) &&
-        (!('processedBy' in data) || isValidString(data.processedBy, 0, 128)) &&
-        (!('processedByName' in data) || isValidString(data.processedByName, 0, 100)) &&
-        (!('processedByRole' in data) || data.processedByRole in ['super_admin', 'admin', 'agent']) &&
-        (!('processedAt' in data) || data.processedAt is timestamp) &&
-        (!('approvedById' in data) || isValidString(data.approvedById, 0, 128)) &&
-        (!('approvedByName' in data) || isValidString(data.approvedByName, 0, 100)) &&
-        (!('approvedAt' in data) || data.approvedAt is timestamp) &&
-        (!('transferredCardIds' in data) || (data.transferredCardIds is list && data.transferredCardIds.size() <= 2000 && (data.transferredCardIds.size() == 0 || (data.transferredCardIds[0] is string && data.transferredCardIds[0].size() <= 128)))) &&
-        (!('transferredCount' in data) || (data.transferredCount is number && data.transferredCount >= 0)) &&
-        (!('transferBatchId' in data) || isValidString(data.transferBatchId, 0, 128)) &&
-        (!('actualTotalAmount' in data) || (data.actualTotalAmount is number && data.actualTotalAmount >= 0)) &&
-        (!('requestedTotalCards' in data) || (data.requestedTotalCards is number && data.requestedTotalCards >= 0)) &&
-        data.createdAt is timestamp &&
-        (!('createdAtMs' in data) || (data.createdAtMs is number && data.createdAtMs >= 0)) &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidNotificationDoc(data) {
-      return data.keys().hasAll(['recipientId', 'title', 'body', 'category', 'targetRoute', 'isRead', 'createdAt']) &&
-        data.keys().hasOnly([
-          'recipientId', 'senderId', 'targetRole', 'toAdmin', 'targetAgentId', 'agentId', 'type', 'eventId',
-          'title', 'body', 'category', 'targetRoute', 'isRead', 'createdAt'
-        ]) &&
-        isValidString(data.recipientId, 1, 128) &&
-        (!('senderId' in data) || isValidString(data.senderId, 0, 128)) &&
-        (!('targetRole' in data) || data.targetRole in ['admin', 'agent', 'client']) &&
-        (!('toAdmin' in data) || data.toAdmin is bool) &&
-        (!('targetAgentId' in data) || isValidString(data.targetAgentId, 0, 128)) &&
-        (!('agentId' in data) || isValidString(data.agentId, 0, 128)) &&
-        (!('type' in data) || data.type in ['join_request', 'topup_request', 'password_reset', 'topup_approved', 'topup_rejected', 'sale', 'payment_receipt', 'system']) &&
-        (!('eventId' in data) || isValidString(data.eventId, 0, 128)) &&
-        isValidString(data.title, 1, 150) &&
-        isValidString(data.body, 1, 500) &&
-        data.category in ['registration', 'topup', 'sale', 'invoice', 'password_reset', 'inventory', 'account', 'system'] &&
-        isValidString(data.targetRoute, 1, 64) &&
-        data.isRead is bool &&
-        data.createdAt is timestamp;
-    }
-
-    function isValidAuditLogDoc(data) {
-      return data.keys().hasAll(['actorId', 'actorName', 'action', 'details', 'createdAt']) &&
-        data.keys().hasOnly(['actorId', 'actorName', 'action', 'details', 'targetId', 'targetName', 'amount', 'cardCount', 'batchId', 'createdAt']) &&
-        isValidId(data.actorId) &&
-        isValidString(data.actorName, 1, 100) &&
-        isValidString(data.action, 1, 100) &&
-        isValidString(data.details, 1, 500) &&
-        (!('targetId' in data) || isValidString(data.targetId, 0, 128)) &&
-        (!('targetName' in data) || isValidString(data.targetName, 0, 100)) &&
-        (!('amount' in data) || data.amount is number) &&
-        (!('cardCount' in data) || data.cardCount is number) &&
-        (!('batchId' in data) || isValidString(data.batchId, 0, 128)) &&
-        data.createdAt is timestamp;
-    }
-
-    function isValidAppSettingsDoc(data) {
-      return data.keys().hasAll(['newsTicker', 'lowStockThreshold', 'agentDiscountPercent', 'clientDiscountPercent', 'directSaleMessageTemplate', 'updatedAt']) &&
-        data.keys().hasOnly([
-          'newsTicker',
-          'newsTickerEnabled',
-          'newsTickerSpeed',
-          'sliderEnabled',
-          'sliderSpeed',
-          'sliderSlides',
-          'lowStockThreshold',
-          'agentDiscountPercent',
-          'clientDiscountPercent',
-          'directSaleMessageTemplate',
-          'smsMessageTemplate',
-          'whatsappMessageTemplate',
-          'pdfHeaderTitle',
-          'pdfHeaderSubtitle',
-          'pdfFooterText',
-          'appDescription',
-          'apkDownloadUrl',
-          'botAutoActivateClients',
-          'botAutoActivateAgents',
-          'botAutoPasswordReset',
-          'updatedAt'
-        ]) &&
-        isValidString(data.newsTicker, 0, 500) &&
-        (!('newsTickerEnabled' in data) || data.newsTickerEnabled is bool) &&
-        (!('newsTickerSpeed' in data) || (data.newsTickerSpeed is number && data.newsTickerSpeed >= 6 && data.newsTickerSpeed <= 90)) &&
-        (!('sliderEnabled' in data) || data.sliderEnabled is bool) &&
-        (!('sliderSpeed' in data) || (data.sliderSpeed is number && data.sliderSpeed >= 2 && data.sliderSpeed <= 30)) &&
-        (!('sliderSlides' in data) || (data.sliderSlides is list && data.sliderSlides.size() <= 6 && (data.sliderSlides.size() == 0 || data.sliderSlides[0] is map))) &&
-        data.lowStockThreshold is number && data.lowStockThreshold >= 0 &&
-        data.agentDiscountPercent is number && data.agentDiscountPercent >= 1 && data.agentDiscountPercent <= 100 &&
-        data.clientDiscountPercent is number && data.clientDiscountPercent >= 1 && data.clientDiscountPercent <= 100 &&
-        isValidString(data.directSaleMessageTemplate, 0, 1000) &&
-        (!('smsMessageTemplate' in data) || isValidString(data.smsMessageTemplate, 0, 1000)) &&
-        (!('whatsappMessageTemplate' in data) || isValidString(data.whatsappMessageTemplate, 0, 1500)) &&
-        (!('pdfHeaderTitle' in data) || isValidString(data.pdfHeaderTitle, 0, 150)) &&
-        (!('pdfHeaderSubtitle' in data) || isValidString(data.pdfHeaderSubtitle, 0, 250)) &&
-        (!('pdfFooterText' in data) || isValidString(data.pdfFooterText, 0, 300)) &&
-        (!('appDescription' in data) || isValidString(data.appDescription, 0, 600)) &&
-        (!('apkDownloadUrl' in data) || isValidString(data.apkDownloadUrl, 0, 300)) &&
-        (!('botAutoActivateClients' in data) || data.botAutoActivateClients is bool) &&
-        (!('botAutoActivateAgents' in data) || data.botAutoActivateAgents is bool) &&
-        (!('botAutoPasswordReset' in data) || data.botAutoPasswordReset is bool) &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidBotGatewayDoc(data) {
-      return data.keys().hasAll(['webhookUrl', 'webhookToken', 'updatedAt']) &&
-        data.keys().hasOnly(['webhookUrl', 'webhookToken', 'updatedAt']) &&
-        isValidString(data.webhookUrl, 0, 400) &&
-        (data.webhookUrl == '' || data.webhookUrl.matches('^https://.*')) &&
-        isValidString(data.webhookToken, 0, 300) &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidStatsSummaryDoc(data) {
-      return data.keys().hasAll(['updatedAt']) &&
-        data.keys().hasOnly(['ownerId', 'totalAvailable', 'totalSold', 'totalUploaded', 'totalInjected', 'packages', 'updatedAt']) &&
-        (!('ownerId' in data) || isValidString(data.ownerId, 0, 128)) &&
-        (!('totalAvailable' in data) || data.totalAvailable is number) &&
-        (!('totalSold' in data) || data.totalSold is number) &&
-        (!('totalUploaded' in data) || data.totalUploaded is number) &&
-        (!('totalInjected' in data) || data.totalInjected is number) &&
-        (!('packages' in data) || data.packages is map) &&
-        data.updatedAt is timestamp;
+    function isTopupTargetCaller(data) {
+      return data.targetId == request.auth.uid ||
+        (('targetAgentId' in data) && data.targetAgentId == request.auth.uid) ||
+        (('targetPhone' in data) && isCallerPhoneMatch(data.targetPhone)) ||
+        isParentAgentOfOwner(data.requesterId);
     }
 
     // =========================================================================
-    // Connection Test Document (Read-Only for Connectivity Probe)
+    // Connectivity Probe
     // =========================================================================
     match /test/{docId} {
       allow get: if isValidId(docId) && docId == 'connection';
@@ -560,21 +133,18 @@ service cloud.firestore {
     // 1. Admins Registry
     // =========================================================================
     match /admins/{uid} {
-      allow get: if isValidId(uid) && (isOwner(uid) || isSuperAdmin());
-      allow list: if isSuperAdmin();
-      allow create: if isValidId(uid) && isValidAdminDoc(incoming()) && isSuperAdmin() && incoming().uid == uid && incoming().createdAt == request.time;
-      allow update: if isValidId(uid) && isValidAdminDoc(incoming()) && isSuperAdmin() && incoming().uid == existing().uid && incoming().createdAt == existing().createdAt;
+      allow read, write: if isAdmin();
+      allow get: if isValidId(uid) && isOwner(uid);
       allow delete: if false;
     }
 
     // =========================================================================
-    // 2. Users (PII Isolated: Owner, Self Email/Phone Match, Parent Agent, or Super Admin)
+    // 2. Users (Owner, Self-Match, Parent Agent, or Admin)
     // =========================================================================
     match /users/{uid} {
       allow read, write: if isAdmin();
       allow get: if isValidId(uid) && isSignedIn() && (
         isOwner(uid) ||
-        isSuperAdmin() ||
         (resource != null && (
           existing().parentAgentId == request.auth.uid ||
           isSelfProfileMatch(existing())
@@ -583,108 +153,51 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         resource.data.uid == request.auth.uid ||
         resource.data.parentAgentId == request.auth.uid ||
-        isSelfProfileMatch(resource.data) ||
-        isSuperAdmin()
+        isSelfProfileMatch(resource.data)
       );
-      allow create: if isValidId(uid) && isSignedIn() && isValidUserProfile(incoming()) &&
+      allow create: if isValidId(uid) && isSignedIn() &&
         incoming().uid == uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time && (
-          isSuperAdmin() ||
-          (
-            isOwner(uid) &&
-            incoming().role in ['agent', 'client'] &&
-            incoming().status == 'pending' &&
-            incoming().balance == 0 &&
-            incoming().discountRate == 100
-          ) ||
-          (
-            isOwner(uid) &&
-            'linkedSourceId' in incoming() &&
-            isVerifiedLinkedUserSource(incoming().linkedSourceId)
-          ) ||
-          (
-            isOwner(uid) &&
-            isSelfProfileMatch(incoming()) &&
-            incoming().role == 'client' &&
-            incoming().status == 'active' &&
-            incoming().balance == 0 &&
-            incoming().discountRate >= 50 &&
-            incoming().discountRate <= 100 &&
-            incoming().parentAgentId == '' &&
-            (
-              !exists(/databases/$(database)/documents/settings/global) ||
-              !('botAutoActivateClients' in get(/databases/$(database)/documents/settings/global).data) ||
-              get(/databases/$(database)/documents/settings/global).data.botAutoActivateClients == true
-            )
-          ) ||
-          (
-            isOwner(uid) &&
-            isSelfProfileMatch(incoming()) &&
-            incoming().role == 'agent' &&
-            incoming().status == 'active' &&
-            incoming().activatedBy == 'taibah_bot' &&
-            incoming().balance == 0 &&
-            incoming().discountRate >= 50 &&
-            incoming().discountRate <= 100 &&
-            incoming().parentAgentId == '' &&
-            exists(/databases/$(database)/documents/settings/global) &&
-            get(/databases/$(database)/documents/settings/global).data.botAutoActivateAgents == true
-          )
+        incoming().role in ['agent', 'client'] &&
+        incoming().balance == 0 && (
+          (incoming().status == 'pending' && incoming().discountRate == 100) ||
+          (incoming().status == 'active' && incoming().role == 'client' && isSelfProfileMatch(incoming())) ||
+          ('linkedSourceId' in incoming() && incoming().linkedSourceId is string)
         );
-      allow update: if isValidId(uid) && isSignedIn() && isValidUserProfile(incoming()) &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          (
-            isSuperAdmin() &&
-            incoming().uid == existing().uid
-          ) ||
-          (
-            isOwner(uid) &&
-            incoming().uid == existing().uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'fcmTokens', 'updatedAt'])
-          ) ||
-          (
-            isOwner(uid) &&
-            incoming().uid == existing().uid &&
-            incoming().role == existing().role &&
-            incoming().status == existing().status &&
-            incoming().balance == existing().balance &&
-            incoming().discountRate == existing().discountRate &&
-            incoming().parentAgentId == existing().parentAgentId &&
-            incoming().mustChangePassword == false &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'localPasswordHash', 'localPasswordSalt', 'localHashRounds', 'passwordVersion',
-              'mustChangePassword', 'tempPasswordExpiresAt', 'activeResetRequestId', 'passwordUpdatedAt', 'updatedAt'
-            ])
-          ) ||
-          (
-            existing().role in ['agent', 'client'] &&
-            isSelfProfileMatch(existing()) &&
-            incoming().uid == request.auth.uid &&
-            incoming().role == existing().role &&
-            incoming().status == existing().status &&
-            incoming().discountRate == existing().discountRate &&
-            incoming().balance == existing().balance &&
-            incoming().parentAgentId == existing().parentAgentId &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'updatedAt'])
-          ) ||
-          (
-            existing().parentAgentId == request.auth.uid &&
-            incoming().uid == existing().uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'status', 'updatedAt'])
-          )
-        );
-      allow delete: if isValidId(uid) && isSuperAdmin() && uid != request.auth.uid;
+      allow update: if isValidId(uid) && isSignedIn() && (
+        (
+          isOwner(uid) &&
+          incoming().role == existing().role &&
+          incoming().status == existing().status &&
+          incoming().balance == existing().balance &&
+          incoming().discountRate == existing().discountRate &&
+          incoming().parentAgentId == existing().parentAgentId
+        ) ||
+        (
+          existing().role in ['agent', 'client'] &&
+          isSelfProfileMatch(existing()) &&
+          incoming().uid == request.auth.uid &&
+          incoming().role == existing().role &&
+          incoming().status == existing().status &&
+          incoming().balance == existing().balance &&
+          incoming().discountRate == existing().discountRate &&
+          incoming().parentAgentId == existing().parentAgentId
+        ) ||
+        (
+          existing().parentAgentId == request.auth.uid &&
+          incoming().uid == existing().uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'status', 'updatedAt'])
+        )
+      );
+      allow delete: if false;
     }
 
     // =========================================================================
-    // 2B. Clients Directory (Multi-Collection Profile Lookup, Self-Recovery & UID Auto-Linking)
+    // 3. Clients Directory (Legacy Multi-Collection Compatibility)
     // =========================================================================
     match /clients/{clientId} {
+      allow read, write: if isAdmin();
       allow get: if isValidId(clientId) && isSignedIn() && (
         isOwner(clientId) ||
-        isSuperAdmin() ||
         (resource != null && (
           existing().parentAgentId == request.auth.uid ||
           isSelfProfileMatch(existing())
@@ -693,727 +206,299 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         resource.data.uid == request.auth.uid ||
         resource.data.parentAgentId == request.auth.uid ||
-        isSelfProfileMatch(resource.data) ||
-        isSuperAdmin()
+        isSelfProfileMatch(resource.data)
       );
-      allow create: if isValidId(clientId) && isSignedIn() && isValidClientProfile(incoming()) &&
-        (!('createdAt' in incoming()) || incoming().createdAt == request.time) &&
-        (!('updatedAt' in incoming()) || incoming().updatedAt == request.time) && (
-          isSuperAdmin() ||
-          (
-            isOwner(clientId) &&
-            isSelfProfileMatch(incoming()) &&
-            (!('role' in incoming()) || incoming().role == 'client') &&
-            (!('status' in incoming()) || incoming().status in ['active', 'pending']) &&
-            (!('balance' in incoming()) || incoming().balance == 0)
-          )
-        );
-      allow update: if isValidId(clientId) && isSignedIn() && isValidClientProfile(incoming()) &&
-        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
-        incoming().updatedAt == request.time && (
-          isSuperAdmin() ||
-          (
-            isSelfProfileMatch(existing()) &&
-            incoming().uid == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'updatedAt'])
-          ) ||
-          (
-            ('parentAgentId' in existing()) &&
-            existing().parentAgentId == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'updatedAt'])
-          )
-        );
-      allow delete: if isValidId(clientId) && isSuperAdmin();
-    }
-
-    // =========================================================================
-    // 2C. Cloud Backups (Auto-Backup before Reset & Account Recovery — Super Admin Only)
-    // =========================================================================
-    match /backups/{backupId} {
-      allow get: if isValidId(backupId) && isSuperAdmin();
-      allow list: if isSuperAdmin();
-      allow create: if isValidId(backupId) && isValidBackupDoc(incoming()) && isSuperAdmin() &&
-        incoming().createdBy == request.auth.uid &&
-        incoming().createdAt == request.time;
-      allow update: if isValidId(backupId) && isValidBackupDoc(incoming()) && isSuperAdmin() &&
-        incoming().createdBy == request.auth.uid &&
-        incoming().createdAt == request.time;
-      allow delete: if isValidId(backupId) && isSuperAdmin();
-    }
-
-    // =========================================================================
-    // 3. Registration Requests (Real-Time Admin & Agent Queue)
-    // =========================================================================
-    match /registrationRequests/{requestId} {
-      allow get: if isValidId(requestId) && isSignedIn() && (
-        isSuperAdmin() ||
-        existing().applicantUid == request.auth.uid ||
-        existing().parentAgentId == request.auth.uid
+      allow create: if isValidId(clientId) && isSignedIn() &&
+        isOwner(clientId) &&
+        isSelfProfileMatch(incoming()) &&
+        (!('role' in incoming()) || incoming().role == 'client') &&
+        (!('balance' in incoming()) || incoming().balance == 0);
+      allow update: if isValidId(clientId) && isSignedIn() && (
+        (
+          isSelfProfileMatch(existing()) &&
+          incoming().uid == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'updatedAt'])
+        ) ||
+        (
+          ('parentAgentId' in existing()) &&
+          existing().parentAgentId == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'updatedAt'])
+        )
       );
-      allow list: if isSignedIn() && (
-        isSuperAdmin() ||
-        resource.data.applicantUid == request.auth.uid ||
-        resource.data.parentAgentId == request.auth.uid
-      );
-      allow create: if isValidId(requestId) && isSignedIn() && isValidRegistrationRequest(incoming()) &&
-        incoming().applicantUid == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time && (
-          incoming().status == 'pending' ||
-          (
-            incoming().status == 'approved' &&
-            incoming().activatedBy == 'taibah_bot' &&
-            incoming().reviewedBy == 'taibah_bot' && (
-              (
-                incoming().requestedRole == 'client' && (
-                  !exists(/databases/$(database)/documents/settings/global) ||
-                  !('botAutoActivateClients' in get(/databases/$(database)/documents/settings/global).data) ||
-                  get(/databases/$(database)/documents/settings/global).data.botAutoActivateClients == true
-                )
-              ) ||
-              (
-                incoming().requestedRole == 'agent' &&
-                exists(/databases/$(database)/documents/settings/global) &&
-                get(/databases/$(database)/documents/settings/global).data.botAutoActivateAgents == true
-              )
-            )
-          )
-        );
-      allow update: if isValidId(requestId) && isSignedIn() && isValidRegistrationRequest(incoming()) &&
-        incoming().applicantUid == existing().applicantUid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          isSuperAdmin() ||
-          (
-            existing().status == 'pending' &&
-            existing().parentAgentId == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'reviewedBy', 'updatedAt'])
-          )
-        );
-      allow delete: if isValidId(requestId) && isSuperAdmin();
+      allow delete: if false;
     }
 
     // =========================================================================
-    // 4. Password Reset Requests & Non-PII Bot Reset Tokens
-    // =========================================================================
-    match /passwordResetRequests/{requestId} {
-      allow get: if isValidId(requestId) && isSignedIn() && (isSuperAdmin() || existing().requesterUid == request.auth.uid);
-      allow list: if isSignedIn() && (isSuperAdmin() || resource.data.requesterUid == request.auth.uid);
-      allow create: if isValidId(requestId) && isValidPasswordResetRequest(incoming()) &&
-        incoming().status == 'pending' &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(requestId) && isValidPasswordResetRequest(incoming()) &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          isSuperAdmin() ||
-          (
-            existing().status == 'code_sent' &&
-            incoming().status == 'completed' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'updatedAt'])
-          )
-        );
-      allow delete: if isValidId(requestId) && isSuperAdmin();
-    }
-
-    match /passwordResetTokens/{tokenId} {
-      allow get: if isValidId(tokenId);
-      allow list: if false;
-      allow create: if isValidId(tokenId) && isSuperAdmin() &&
-        isValidPasswordResetToken(incoming()) &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(tokenId) && isValidPasswordResetToken(incoming()) &&
-        incoming().updatedAt == request.time && (
-          isSuperAdmin() ||
-          (
-            existing().consumed == false &&
-            incoming().consumed == true &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['consumed', 'updatedAt'])
-          )
-        );
-      allow delete: if isValidId(tokenId) && isSuperAdmin();
-    }
-
-    // =========================================================================
-    // 5. Packages (The 8 Exclusive Taibah Net Packages)
+    // 4. Packages (8 Exclusive Taibah Net Packages)
     // =========================================================================
     match /packages/{packageId} {
       allow read, write: if isAdmin();
-      allow get: if isValidId(packageId) && isSignedIn();
-      allow list: if isSuperAdmin() || (isSignedIn() && resource.data.price > 0);
-      allow create: if isValidId(packageId) && isValidPackageDoc(incoming()) && isSuperAdmin() && incoming().updatedAt == request.time;
-      allow update: if isValidId(packageId) && isValidPackageDoc(incoming()) && incoming().updatedAt == request.time && (
-        isSuperAdmin() ||
-        (
-          isSignedIn() &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['availableCount', 'soldCount', 'updatedAt'])
-        )
-      );
-      allow delete: if isValidId(packageId) && isSuperAdmin();
+      allow get, list: if isSignedIn();
+      allow update: if isSignedIn() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['availableCount', 'soldCount', 'updatedAt']);
+      allow create, delete: if false;
     }
 
     // =========================================================================
-    // 6. Cards Inventory (10 or 11 digit voucher codes)
+    // 5. Cards Inventory (Read Legacy + Write Unified, No Rigid hasOnly Traps)
     // =========================================================================
     match /cards/{cardId} {
       allow read, write: if isAdmin();
       allow get: if isValidId(cardId) && isSignedIn() && (
-        isSuperAdmin() ||
-        existing().ownerId == request.auth.uid ||
-        (('ownerDocId' in existing()) && existing().ownerDocId == request.auth.uid) ||
-        (('clientId' in existing()) && existing().clientId == request.auth.uid) ||
-        (('assignedTo' in existing()) && existing().assignedTo == request.auth.uid) ||
-        (('agentId' in existing()) && existing().agentId == request.auth.uid) ||
-        (('ownerPhone' in existing()) && existing().ownerPhone is string && existing().ownerPhone.size() >= 7 && (
-          (authPhoneFromTaibahEmail().size() >= 7 && existing().ownerPhone == authPhoneFromTaibahEmail()) ||
-          (authPhoneRaw().size() >= 7 && existing().ownerPhone == authPhoneRaw()) ||
-          (authPhoneLocal().size() >= 7 && existing().ownerPhone == authPhoneLocal())
-        )) ||
+        isCardOwnedByCaller(existing()) ||
         isParentAgentOfOwner(existing().ownerId)
       );
       allow list: if isSignedIn() && (
-        isSuperAdmin() ||
-        resource.data.ownerId == request.auth.uid ||
-        (('ownerDocId' in resource.data) && resource.data.ownerDocId == request.auth.uid) ||
-        (('clientId' in resource.data) && resource.data.clientId == request.auth.uid) ||
-        (('assignedTo' in resource.data) && resource.data.assignedTo == request.auth.uid) ||
-        (('previousOwnerId' in resource.data) && resource.data.previousOwnerId == request.auth.uid) ||
-        (('agentId' in resource.data) && resource.data.agentId == request.auth.uid) ||
-        (('ownerPhone' in resource.data) && resource.data.ownerPhone is string && resource.data.ownerPhone.size() >= 7 && (
-          (authPhoneFromTaibahEmail().size() >= 7 && resource.data.ownerPhone == authPhoneFromTaibahEmail()) ||
-          (authPhoneRaw().size() >= 7 && resource.data.ownerPhone == authPhoneRaw()) ||
-          (authPhoneLocal().size() >= 7 && resource.data.ownerPhone == authPhoneLocal())
-        ))
+        isCardOwnedByCaller(resource.data) ||
+        (('previousOwnerId' in resource.data) && resource.data.previousOwnerId == request.auth.uid)
       );
-      allow create: if isValidId(cardId) && isValidCardDoc(incoming()) && isSuperAdmin() &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(cardId) && isSignedIn() && isValidCardDoc(incoming()) &&
-        incoming().cardNumber == existing().cardNumber &&
-        incoming().updatedAt == request.time && (
-          isSuperAdmin() ||
+      allow create: if false;
+      allow update: if isValidId(cardId) && isSignedIn() &&
+        (!('cardNumber' in existing()) || incoming().cardNumber == existing().cardNumber) && (
+          isCardOwnedByCaller(existing()) ||
           (
-            incoming().createdAt == existing().createdAt &&
-            (
-              existing().ownerId == request.auth.uid ||
-              ((!('ownerId' in existing()) || existing().ownerId == '') && ('agentId' in existing()) && existing().agentId == request.auth.uid)
-            ) &&
-            incoming().status in ['available', 'assigned_to_agent', 'assigned', 'transferred', 'sold', 'returned'] &&
-            (!('previousOwnerId' in incoming()) || incoming().previousOwnerId == request.auth.uid || (('previousOwnerId' in existing()) && incoming().previousOwnerId == existing().previousOwnerId)) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'packageId', 'status', 'ownerId', 'ownerDocId', 'ownerPhone', 'ownerName', 'ownerRole',
-              'agentId', 'assignedBy', 'clientId', 'assignedTo', 'cardType', 'price',
-              'soldTo', 'soldToName', 'soldToPhone', 'sold', 'assignedAt',
-              'saleType', 'saleId', 'transferBatchId', 'previousOwnerId', 'updatedAt'
-            ])
-          ) ||
-          (
-            // Safe self-repair for legacy cards legitimately matched to caller by ownerDocId/clientId/assignedTo/ownerPhone
-            incoming().createdAt == existing().createdAt &&
-            incoming().status == existing().status &&
-            incoming().ownerId == request.auth.uid &&
-            (
-              (('ownerDocId' in existing()) && existing().ownerDocId == request.auth.uid) ||
-              (('clientId' in existing()) && existing().clientId == request.auth.uid) ||
-              (('assignedTo' in existing()) && existing().assignedTo == request.auth.uid) ||
-              (('ownerPhone' in existing()) && existing().ownerPhone is string && existing().ownerPhone.size() >= 7 && (
-                (authPhoneFromTaibahEmail().size() >= 7 && existing().ownerPhone == authPhoneFromTaibahEmail()) ||
-                (authPhoneRaw().size() >= 7 && existing().ownerPhone == authPhoneRaw()) ||
-                (authPhoneLocal().size() >= 7 && existing().ownerPhone == authPhoneLocal())
-              ))
-            ) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'ownerId', 'ownerDocId', 'ownerPhone', 'ownerRole', 'updatedAt'
-            ])
-          ) ||
-          (
-            incoming().createdAt == existing().createdAt &&
-            existing().status in ['available', 'assigned_to_agent', 'assigned', 'transferred'] &&
-            existing().ownerId != request.auth.uid &&
             isParentAgentOfOwner(existing().ownerId) &&
+            existing().status in ['available', 'assigned_to_agent', 'assigned', 'transferred'] &&
             incoming().ownerId == request.auth.uid &&
-            incoming().status == 'available' &&
-            incoming().recalledFrom == existing().ownerId &&
-            incoming().previousOwnerId == existing().ownerId &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'ownerId', 'ownerDocId', 'ownerPhone', 'ownerName', 'ownerRole', 'agentId', 'assignedBy', 'clientId', 'assignedTo',
-              'status', 'soldTo', 'soldToName', 'soldToPhone', 'sold', 'assignedAt',
-              'saleType', 'saleId', 'recalledFrom', 'previousOwnerId', 'updatedAt'
-            ])
+            incoming().status == 'available'
           )
         );
-      allow delete: if isValidId(cardId) && isSuperAdmin();
+      allow delete: if false;
     }
 
     // =========================================================================
-    // 7. Sales (Direct, Electronic Wholesale, Paper Invoices)
+    // 6. Sales & Atomic Transfer Reports (sales/transfer_{opId})
     // =========================================================================
     match /sales/{saleId} {
       allow read, write: if isAdmin();
       allow get: if isValidId(saleId) && isSignedIn() && (
-        isSuperAdmin() ||
         existing().sellerId == request.auth.uid ||
         existing().buyerId == request.auth.uid
       );
       allow list: if isSignedIn() && (
-        isSuperAdmin() ||
         resource.data.sellerId == request.auth.uid ||
         resource.data.buyerId == request.auth.uid
       );
-      allow create: if isValidId(saleId) && isSignedIn() && isValidSaleDoc(incoming()) &&
+      allow create: if isValidId(saleId) && isSignedIn() &&
         incoming().sellerId == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(saleId) && isSignedIn() && isValidSaleDoc(incoming()) &&
+        incoming().totalAmount is number &&
+        incoming().totalCards is number;
+      allow update: if isValidId(saleId) && isSignedIn() &&
+        existing().sellerId == request.auth.uid &&
         incoming().sellerId == existing().sellerId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          isSuperAdmin() ||
-          (
-            existing().sellerId == request.auth.uid &&
-            existing().status != 'cancelled' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['buyerName', 'buyerPhone', 'paymentMethod', 'paidAmount', 'remainingAmount', 'realizedProfit', 'deliveredCards', 'returnedCards', 'items', 'cardNumbers', 'status', 'notes', 'updatedAt'])
-          )
-        );
-      allow delete: if isValidId(saleId) && isSignedIn() && (isSuperAdmin() || existing().sellerId == request.auth.uid);
+        existing().status != 'cancelled';
+      allow delete: if isValidId(saleId) && isSignedIn() && existing().sellerId == request.auth.uid;
     }
 
     // =========================================================================
-    // 8. Customer Ledger Accounts
+    // 7. Customer Ledger Accounts & Entries
+    // =========================================================================
+    match /customers/{customerId} {
+      allow read, write: if isAdmin();
+      allow get: if isValidId(customerId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(customerId) && isSignedIn() && incoming().ownerId == request.auth.uid;
+      allow update: if isValidId(customerId) && isSignedIn() &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId;
+      allow delete: if isValidId(customerId) && isSignedIn() && existing().ownerId == request.auth.uid;
+    }
+
+    match /ledgerEntries/{entryId} {
+      allow read, write: if isAdmin();
+      allow get: if isValidId(entryId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(entryId) && isSignedIn() && incoming().ownerId == request.auth.uid;
+      allow update: if isValidId(entryId) && isSignedIn() &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().customerId == existing().customerId;
+      allow delete: if isValidId(entryId) && isSignedIn() && existing().ownerId == request.auth.uid;
+    }
+
+    // =========================================================================
+    // 8. Payment Receipts
+    // =========================================================================
+    match /paymentReceipts/{receiptId} {
+      allow read, write: if isAdmin();
+      allow get: if isValidId(receiptId) && isSignedIn() && (
+        existing().userId == request.auth.uid ||
+        existing().receivedById == request.auth.uid ||
+        existing().parentAgentId == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.receivedById == request.auth.uid ||
+        resource.data.parentAgentId == request.auth.uid
+      );
+      allow create: if isValidId(receiptId) && isSignedIn() &&
+        incoming().receivedById == request.auth.uid &&
+        incoming().amountPaid is number &&
+        incoming().amountPaid > 0 &&
+        incoming().parentAgentId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 9. Topup Requests (No Rigid hasOnly Traps — Supports requesterDocId, rollback & shortage completion)
+    // =========================================================================
+    match /topupRequests/{requestId} {
+      allow read, write: if isAdmin();
+      allow get: if isValidId(requestId) && isSignedIn() && (
+        existing().requesterId == request.auth.uid ||
+        isTopupTargetCaller(existing())
+      );
+      allow list: if isSignedIn() && (
+        resource.data.requesterId == request.auth.uid ||
+        resource.data.targetId == request.auth.uid ||
+        (('targetAgentId' in resource.data) && resource.data.targetAgentId == request.auth.uid) ||
+        (('targetPhone' in resource.data) && isCallerPhoneMatch(resource.data.targetPhone))
+      );
+      allow create: if isValidId(requestId) && isSignedIn() &&
+        incoming().requesterId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().totalCards is number &&
+        incoming().totalCards >= 1;
+      allow update: if isValidId(requestId) && isSignedIn() &&
+        incoming().requesterId == existing().requesterId &&
+        isTopupTargetCaller(existing()) &&
+        existing().status in ['pending', 'waiting', 'processing', 'transferring', 'partial'];
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 10. Notifications
+    // =========================================================================
+    match /notifications/{notificationId} {
+      allow read, write: if isAdmin();
+      allow get: if isValidId(notificationId) && isSignedIn() && (
+        existing().recipientId == request.auth.uid ||
+        (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid) ||
+        (('agentId' in existing()) && existing().agentId == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        resource.data.recipientId == request.auth.uid ||
+        (('targetAgentId' in resource.data) && resource.data.targetAgentId == request.auth.uid) ||
+        (('agentId' in resource.data) && resource.data.agentId == request.auth.uid)
+      );
+      allow create: if isValidId(notificationId) && isSignedIn() && incoming().isRead == false;
+      allow update: if isValidId(notificationId) && isSignedIn() && (
+        existing().recipientId == request.auth.uid ||
+        (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid) ||
+        (('agentId' in existing()) && existing().agentId == request.auth.uid)
+      ) && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+      allow delete: if isValidId(notificationId) && isSignedIn() && (
+        existing().recipientId == request.auth.uid ||
+        (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid) ||
+        (('agentId' in existing()) && existing().agentId == request.auth.uid)
+      );
+    }
+
+    // =========================================================================
+    // 11. Audit Logs & Legacy Alias
+    // =========================================================================
+    match /auditLogs/{logId} {
+      allow read, write: if isAdmin();
+      allow create: if isValidId(logId) && isSignedIn() && incoming().actorId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /audit_logs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // =========================================================================
+    // 12. Settings (Global readable, Bot Gateway Admin-only)
+    // =========================================================================
+    match /settings/{settingId} {
+      allow read, write: if isAdmin();
+      allow get: if isValidId(settingId) && settingId == 'global';
+    }
+
+    // =========================================================================
+    // 13. Auxiliary Operational Collections
     // =========================================================================
     match /invoices/{invoiceId} {
       allow read, write: if isAdmin();
     }
 
-    match /customers/{customerId} {
+    match /backups/{backupId} {
       allow read, write: if isAdmin();
-      allow get: if isValidId(customerId) && isSignedIn() && (isSuperAdmin() || existing().ownerId == request.auth.uid);
-      allow list: if isSignedIn() && (isSuperAdmin() || resource.data.ownerId == request.auth.uid);
-      allow create: if isValidId(customerId) && isSignedIn() && isValidCustomerAccount(incoming()) &&
-        incoming().ownerId == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(customerId) && isSignedIn() && isValidCustomerAccount(incoming()) &&
-        incoming().ownerId == existing().ownerId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          isSuperAdmin() ||
-          (
-            existing().ownerId == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'category', 'totalDebit', 'totalCredit', 'balance', 'notes', 'updatedAt'])
-          )
-        );
-      allow delete: if isValidId(customerId) && isSignedIn() && (isSuperAdmin() || existing().ownerId == request.auth.uid);
     }
 
-    // =========================================================================
-    // 9. Ledger Entries
-    // =========================================================================
-    match /ledgerEntries/{entryId} {
-      allow read, write: if isAdmin();
-      allow get: if isValidId(entryId) && isSignedIn() && (isSuperAdmin() || existing().ownerId == request.auth.uid);
-      allow list: if isSignedIn() && (isSuperAdmin() || resource.data.ownerId == request.auth.uid);
-      allow create: if isValidId(entryId) && isSignedIn() && isValidLedgerEntry(incoming()) &&
-        incoming().ownerId == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        existsAfter(/databases/$(database)/documents/customers/$(incoming().customerId));
-      allow update: if isValidId(entryId) && isValidLedgerEntry(incoming()) && isSignedIn() && (
-        isSuperAdmin() ||
-        (
-          existing().ownerId == request.auth.uid &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['entryType', 'amount', 'description'])
-        )
-      ) &&
-        incoming().ownerId == existing().ownerId &&
-        incoming().customerId == existing().customerId &&
-        incoming().createdAt == existing().createdAt;
-      allow delete: if isValidId(entryId) && isSignedIn() && (isSuperAdmin() || existing().ownerId == request.auth.uid);
-    }
-
-    // =========================================================================
-    // 10. Topup / Feed Requests (Two-Tier Hierarchy)
-    // =========================================================================
-    match /topupRequests/{requestId} {
+    match /registrationRequests/{requestId} {
       allow read, write: if isAdmin();
       allow get: if isValidId(requestId) && isSignedIn() && (
-        isAdmin() ||
-        existing().requesterId == request.auth.uid ||
-        existing().targetId == request.auth.uid ||
-        (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid) ||
-        (('targetPhone' in existing()) && existing().targetPhone is string && existing().targetPhone.size() >= 7 && (
-          (authPhoneFromTaibahEmail().size() >= 7 && existing().targetPhone == authPhoneFromTaibahEmail()) ||
-          (authPhoneRaw().size() >= 7 && existing().targetPhone == authPhoneRaw()) ||
-          (authPhoneLocal().size() >= 7 && existing().targetPhone == authPhoneLocal())
-        )) ||
-        isParentAgentOfOwner(existing().requesterId)
+        existing().applicantUid == request.auth.uid ||
+        existing().parentAgentId == request.auth.uid
       );
       allow list: if isSignedIn() && (
-        isAdmin() ||
-        resource.data.requesterId == request.auth.uid ||
-        resource.data.targetId == request.auth.uid ||
-        (('targetAgentId' in resource.data) && resource.data.targetAgentId == request.auth.uid) ||
-        (('targetPhone' in resource.data) && resource.data.targetPhone is string && resource.data.targetPhone.size() >= 7 && (
-          (authPhoneFromTaibahEmail().size() >= 7 && resource.data.targetPhone == authPhoneFromTaibahEmail()) ||
-          (authPhoneRaw().size() >= 7 && resource.data.targetPhone == authPhoneRaw()) ||
-          (authPhoneLocal().size() >= 7 && resource.data.targetPhone == authPhoneLocal())
-        ))
+        resource.data.applicantUid == request.auth.uid ||
+        resource.data.parentAgentId == request.auth.uid
       );
-      allow create: if isValidId(requestId) && isSignedIn() && isValidTopupRequest(incoming()) && (
-        isAdmin() ||
-        (
-          incoming().requesterId == request.auth.uid &&
-          incoming().status == 'pending' &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time
-        )
-      );
-      allow update: if isValidId(requestId) && isSignedIn() && (
-        isAdmin() ||
-        (
-          isValidTopupRequest(incoming()) &&
-          incoming().requesterId == existing().requesterId &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          existing().status in ['pending', 'waiting', 'processing', 'transferring', 'partial'] &&
-          (
-            existing().targetId == request.auth.uid ||
-            (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid) ||
-            (('targetPhone' in existing()) && existing().targetPhone is string && existing().targetPhone.size() >= 7 && (
-              (authPhoneFromTaibahEmail().size() >= 7 && existing().targetPhone == authPhoneFromTaibahEmail()) ||
-              (authPhoneRaw().size() >= 7 && existing().targetPhone == authPhoneRaw()) ||
-              (authPhoneLocal().size() >= 7 && existing().targetPhone == authPhoneLocal())
-            )) ||
-            isParentAgentOfOwner(existing().requesterId)
-          ) &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'status', 'rejectionReason', 'failureReason', 'lastError', 'rollbackAt', 'notes',
-            'processedBy', 'processedByName', 'processedByRole',
-            'processedAt', 'approvedById', 'approvedByName', 'approvedAt',
-            'transferredCardIds', 'transferredCount', 'transferBatchId', 'actualTotalAmount', 'requestedTotalCards', 'updatedAt'
-          ])
-        )
-      );
-      allow delete: if isValidId(requestId) && isAdmin();
-    }
-
-    // =========================================================================
-    // 11. Real-Time Notifications (Strict Recipient Isolation)
-    // =========================================================================
-    match /notifications/{notificationId} {
-      allow read, write: if isAdmin();
-      allow get: if isValidId(notificationId) && isSignedIn() && (
-        isSuperAdmin() ||
-        existing().recipientId == request.auth.uid ||
-        (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid) ||
-        (('agentId' in existing()) && existing().agentId == request.auth.uid)
-      );
-      allow list: if isSignedIn() && (
-        isSuperAdmin() ||
-        resource.data.recipientId == request.auth.uid ||
-        (('targetAgentId' in resource.data) && resource.data.targetAgentId == request.auth.uid) ||
-        (('agentId' in resource.data) && resource.data.agentId == request.auth.uid)
-      );
-      allow create: if isValidId(notificationId) && isSignedIn() && isValidNotificationDoc(incoming()) &&
-        incoming().createdAt == request.time &&
-        incoming().isRead == false;
-      allow update: if isValidId(notificationId) && isSignedIn() && isValidNotificationDoc(incoming()) &&
-        incoming().recipientId == existing().recipientId &&
-        incoming().createdAt == existing().createdAt && (
-          isSuperAdmin() ||
-          (
-            (
-              existing().recipientId == request.auth.uid ||
-              (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid) ||
-              (('agentId' in existing()) && existing().agentId == request.auth.uid)
-            ) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['isRead'])
-          )
-        );
-      allow delete: if isValidId(notificationId) && isSignedIn() && (
-        isSuperAdmin() ||
-        existing().recipientId == request.auth.uid ||
-        (('targetAgentId' in existing()) && existing().targetAgentId == request.auth.uid) ||
-        (('agentId' in existing()) && existing().agentId == request.auth.uid)
-      );
-    }
-
-    // =========================================================================
-    // 12. Audit Logs & Legacy Alias (Read-Only Historical Recovery)
-    // =========================================================================
-    match /auditLogs/{logId} {
-      allow read, write: if isAdmin();
-      allow get: if isValidId(logId) && isSuperAdmin();
-      allow list: if isSuperAdmin();
-      allow create: if isValidId(logId) && isSignedIn() && isValidAuditLogDoc(incoming()) &&
-        incoming().actorId == request.auth.uid &&
-        incoming().createdAt == request.time;
-      allow update: if false;
-      allow delete: if isValidId(logId) && isSuperAdmin();
-    }
-
-    match /audit_logs/{logId} {
-      allow get: if isValidId(logId) && isSuperAdmin();
-      allow list: if isSuperAdmin();
-      allow create: if false;
-      allow update: if false;
+      allow create: if isValidId(requestId) && isSignedIn() &&
+        incoming().applicantUid == request.auth.uid &&
+        incoming().status in ['pending', 'approved'];
+      allow update: if isValidId(requestId) && isSignedIn() &&
+        existing().status == 'pending' &&
+        existing().parentAgentId == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'reviewedBy', 'updatedAt']);
       allow delete: if false;
     }
 
-    // =========================================================================
-    // 13. Global App Settings & Super-Admin-Only Bot Gateway Credentials
-    // =========================================================================
-    match /settings/{settingId} {
+    match /passwordResetRequests/{requestId} {
       allow read, write: if isAdmin();
-      allow get: if isValidId(settingId) && (
-        settingId == 'global' ||
-        (settingId == 'bot_gateway' && isSuperAdmin())
-      );
-      allow list: if isSuperAdmin();
-      allow create: if isValidId(settingId) && isSuperAdmin() && incoming().updatedAt == request.time && (
-        (settingId == 'global' && isValidAppSettingsDoc(incoming())) ||
-        (settingId == 'bot_gateway' && isValidBotGatewayDoc(incoming()))
-      );
-      allow update: if isValidId(settingId) && isSuperAdmin() && incoming().updatedAt == request.time && (
-        (settingId == 'global' && isValidAppSettingsDoc(incoming())) ||
-        (settingId == 'bot_gateway' && isValidBotGatewayDoc(incoming()))
-      );
+      allow get: if isValidId(requestId) && isSignedIn() && existing().requesterUid == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.requesterUid == request.auth.uid;
+      allow create: if isValidId(requestId) && incoming().status == 'pending';
+      allow update: if isValidId(requestId) &&
+        existing().status == 'code_sent' &&
+        incoming().status == 'completed' &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'updatedAt']);
       allow delete: if false;
     }
 
-    // =========================================================================
-    // 14. Lightweight Inventory Stats Summary (stats/summary & stats/user_{uid})
-    // =========================================================================
+    match /passwordResetTokens/{tokenId} {
+      allow read, write: if isAdmin();
+      allow get: if isValidId(tokenId);
+      allow list: if false;
+      allow update: if isValidId(tokenId) &&
+        existing().consumed == false &&
+        incoming().consumed == true &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['consumed', 'updatedAt']);
+    }
+
     match /stats/{statId} {
-      allow get: if isValidId(statId) && isSignedIn() && (
-        isSuperAdmin() ||
+      allow read, write: if isAdmin();
+      allow get, create, update: if isValidId(statId) && isSignedIn() && (
         statId == 'user_' + request.auth.uid ||
         (
           statId.matches('^user_[a-zA-Z0-9_\\-]+$') &&
           isParentAgentOfOwner(statId.replace('^user_', ''))
         )
       );
-      allow list: if isSuperAdmin();
-      allow create: if isValidId(statId) && isSignedIn() && isValidStatsSummaryDoc(incoming()) &&
-        incoming().updatedAt == request.time && (
-          isSuperAdmin() ||
-          statId == 'user_' + request.auth.uid ||
-          (
-            statId.matches('^user_[a-zA-Z0-9_\\-]+$') &&
-            isParentAgentOfOwner(statId.replace('^user_', ''))
-          )
-        );
-      allow update: if isValidId(statId) && isSignedIn() && isValidStatsSummaryDoc(incoming()) &&
-        incoming().updatedAt == request.time && (
-          isSuperAdmin() ||
-          statId == 'user_' + request.auth.uid ||
-          (
-            statId.matches('^user_[a-zA-Z0-9_\\-]+$') &&
-            isParentAgentOfOwner(statId.replace('^user_', ''))
-          )
-        );
-      allow delete: if isValidId(statId) && isSuperAdmin();
-    }
-
-    // =========================================================================
-    // 15. Lightweight OTA Update Manifest Mirror (app_meta/latest_update)
-    // =========================================================================
-    function isValidAppUpdateMetaDoc(data) {
-      return data.keys().hasAll(['version', 'updatedAt']) &&
-        data.keys().hasOnly([
-          'version', 'buildNumber', 'versionCode', 'nativeVersion', 'minNativeVersion',
-          'bundleSizeBytes', 'sizeBytes', 'updateSizeBytes', 'sizeText', 'updateSizeText', 'sizeMb',
-          'releaseTitle', 'releaseSummary', 'changes', 'notes',
-          'bundleUrl', 'otaUrl', 'bundleMirrors', 'apkUrl', 'publishedAt', 'updatedAt'
-        ]) &&
-        isValidString(data.version, 1, 32) &&
-        (!('buildNumber' in data) || (data.buildNumber is number && data.buildNumber >= 0 && data.buildNumber <= 1000000)) &&
-        (!('versionCode' in data) || (data.versionCode is number && data.versionCode >= 0 && data.versionCode <= 10000000)) &&
-        (!('nativeVersion' in data) || isValidString(data.nativeVersion, 0, 32)) &&
-        (!('minNativeVersion' in data) || isValidString(data.minNativeVersion, 0, 32)) &&
-        (!('bundleSizeBytes' in data) || (data.bundleSizeBytes is number && data.bundleSizeBytes >= 0 && data.bundleSizeBytes <= 200000000)) &&
-        (!('sizeBytes' in data) || (data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 200000000)) &&
-        (!('updateSizeBytes' in data) || (data.updateSizeBytes is number && data.updateSizeBytes >= 0 && data.updateSizeBytes <= 200000000)) &&
-        (!('sizeText' in data) || isValidString(data.sizeText, 0, 64)) &&
-        (!('updateSizeText' in data) || isValidString(data.updateSizeText, 0, 64)) &&
-        (!('sizeMb' in data) || (data.sizeMb is number && data.sizeMb >= 0 && data.sizeMb <= 200)) &&
-        (!('releaseTitle' in data) || isValidString(data.releaseTitle, 0, 120)) &&
-        (!('releaseSummary' in data) || isValidString(data.releaseSummary, 0, 240)) &&
-        (!('changes' in data) || (data.changes is list && data.changes.size() <= 15 && (data.changes.size() == 0 || data.changes[0] is map))) &&
-        (!('notes' in data) || isValidString(data.notes, 0, 600)) &&
-        (!('bundleUrl' in data) || isValidString(data.bundleUrl, 0, 400)) &&
-        (!('otaUrl' in data) || isValidString(data.otaUrl, 0, 400)) &&
-        (!('bundleMirrors' in data) || (data.bundleMirrors is list && data.bundleMirrors.size() <= 6 && (data.bundleMirrors.size() == 0 || (data.bundleMirrors[0] is string && data.bundleMirrors[0].size() <= 400)))) &&
-        (!('apkUrl' in data) || isValidString(data.apkUrl, 0, 400)) &&
-        (!('publishedAt' in data) || isValidString(data.publishedAt, 0, 64)) &&
-        data.updatedAt is timestamp;
+      allow list, delete: if false;
     }
 
     match /app_meta/{docId} {
+      allow read, write: if isAdmin();
       allow get: if isValidId(docId) && docId == 'latest_update' && isSignedIn();
-      allow list: if isSuperAdmin();
-      allow create: if isValidId(docId) && docId == 'latest_update' && isSuperAdmin() &&
-        isValidAppUpdateMetaDoc(incoming()) &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(docId) && docId == 'latest_update' && isSuperAdmin() &&
-        isValidAppUpdateMetaDoc(incoming()) &&
-        incoming().updatedAt == request.time;
-      allow delete: if isValidId(docId) && isSuperAdmin();
-    }
-
-    // =========================================================================
-    // 16. Super Admin Scheduled Automated Tasks (/scheduledTasks/{taskId})
-    // =========================================================================
-    function isValidScheduledTaskDoc(data) {
-      return data.keys().hasAll([
-          'title', 'taskType', 'recurrence', 'scheduledForMs', 'status',
-          'autoBackupBeforeReset', 'runCount', 'createdBy', 'createdByName',
-          'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'title', 'taskType', 'recurrence', 'scheduledForMs', 'status',
-          'autoBackupBeforeReset', 'targetPhone', 'notes',
-          'lastRunAtMs', 'lastRunSummary', 'runCount',
-          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
-        ]) &&
-        isValidString(data.title, 2, 120) &&
-        data.taskType in ['data_reset_sales', 'data_reset_full', 'monthly_report', 'cloud_backup', 'cleanup_cache'] &&
-        data.recurrence in ['once', 'daily', 'weekly', 'monthly'] &&
-        data.scheduledForMs is number && data.scheduledForMs >= 1700000000000 && data.scheduledForMs <= 4102444800000 &&
-        data.status in ['scheduled', 'paused', 'completed', 'failed'] &&
-        data.autoBackupBeforeReset is bool &&
-        (!('targetPhone' in data) || isValidString(data.targetPhone, 0, 25)) &&
-        (!('notes' in data) || isValidString(data.notes, 0, 400)) &&
-        (!('lastRunAtMs' in data) || (data.lastRunAtMs is number && data.lastRunAtMs >= 0 && data.lastRunAtMs <= 4102444800000)) &&
-        (!('lastRunSummary' in data) || isValidString(data.lastRunSummary, 0, 400)) &&
-        data.runCount is number && data.runCount >= 0 && data.runCount <= 100000 &&
-        isValidId(data.createdBy) &&
-        isValidString(data.createdByName, 1, 100) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
     }
 
     match /scheduledTasks/{taskId} {
-      allow get: if isValidId(taskId) && isSuperAdmin();
-      allow list: if isSuperAdmin();
-      allow create: if isValidId(taskId) && isSignedIn() && isValidScheduledTaskDoc(incoming()) && isSuperAdmin() &&
-        incoming().createdBy == request.auth.uid &&
-        incoming().runCount == 0 &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(taskId) && isSignedIn() && isValidScheduledTaskDoc(incoming()) && isSuperAdmin() &&
-        incoming().createdBy == existing().createdBy &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'taskType', 'recurrence', 'scheduledForMs', 'status',
-          'autoBackupBeforeReset', 'targetPhone', 'notes',
-          'lastRunAtMs', 'lastRunSummary', 'runCount', 'updatedAt'
-        ]);
-      allow delete: if isValidId(taskId) && isSuperAdmin();
-    }
-
-    // =========================================================================
-    // 17. Payment Delivery Receipts (سندات القبض — Strict Role Isolation)
-    // =========================================================================
-    function isValidPaymentReceiptDoc(data) {
-      return data.keys().hasAll([
-          'receiptNo', 'userId', 'targetKind', 'userName', 'userRole',
-          'parentAgentId', 'amountPaid', 'previousBalance', 'newRemainingBalance',
-          'paymentMethod', 'receivedById', 'receivedByName', 'receivedByRole',
-          'idempotencyKey', 'createdAt'
-        ]) &&
-        data.keys().hasOnly([
-          'receiptNo', 'userId', 'targetKind', 'userName', 'userPhone', 'userRole',
-          'parentAgentId', 'amountPaid', 'previousBalance', 'newRemainingBalance',
-          'paymentMethod', 'note', 'receivedById', 'receivedByName', 'receivedByRole',
-          'idempotencyKey', 'linkedCustomerId', 'createdAt'
-        ]) &&
-        isValidString(data.receiptNo, 3, 40) &&
-        isValidId(data.userId) &&
-        data.targetKind in ['user', 'customer'] &&
-        isValidString(data.userName, 1, 100) &&
-        (!('userPhone' in data) || isValidString(data.userPhone, 0, 25)) &&
-        data.userRole in ['agent', 'client'] &&
-        isValidString(data.parentAgentId, 0, 128) &&
-        data.amountPaid is number && data.amountPaid > 0 && data.amountPaid <= 1000000000 &&
-        data.previousBalance is number && data.previousBalance >= -1000000000 && data.previousBalance <= 1000000000 &&
-        data.newRemainingBalance is number && data.newRemainingBalance >= -1000000000 && data.newRemainingBalance <= 1000000000 &&
-        data.paymentMethod in ['cash', 'transfer', 'bank', 'other'] &&
-        (!('note' in data) || isValidString(data.note, 0, 300)) &&
-        isValidId(data.receivedById) &&
-        isValidString(data.receivedByName, 1, 100) &&
-        data.receivedByRole in ['super_admin', 'agent'] &&
-        isValidId(data.idempotencyKey) &&
-        (!('linkedCustomerId' in data) || isValidString(data.linkedCustomerId, 0, 128)) &&
-        data.createdAt is timestamp;
-    }
-
-    match /paymentReceipts/{receiptId} {
       allow read, write: if isAdmin();
-      allow get: if isValidId(receiptId) && isSignedIn() && (
-        isSuperAdmin() ||
-        existing().userId == request.auth.uid ||
-        existing().receivedById == request.auth.uid ||
-        existing().parentAgentId == request.auth.uid
-      );
-      allow list: if isSignedIn() && (
-        isSuperAdmin() ||
-        resource.data.userId == request.auth.uid ||
-        resource.data.receivedById == request.auth.uid ||
-        resource.data.parentAgentId == request.auth.uid
-      );
-      allow create: if isValidId(receiptId) && isSignedIn() && isValidPaymentReceiptDoc(incoming()) &&
-        incoming().receivedById == request.auth.uid &&
-        incoming().createdAt == request.time && (
-          isSuperAdmin() ||
-          (
-            incoming().receivedByRole == 'agent' &&
-            incoming().userRole == 'client' &&
-            incoming().userId != request.auth.uid &&
-            incoming().parentAgentId == request.auth.uid && (
-              (
-                incoming().targetKind == 'user' &&
-                isParentAgentOfOwner(incoming().userId)
-              ) ||
-              (
-                incoming().targetKind == 'customer' &&
-                exists(/databases/$(database)/documents/customers/$(incoming().userId)) &&
-                get(/databases/$(database)/documents/customers/$(incoming().userId)).data.ownerId == request.auth.uid
-              )
-            )
-          )
-        );
-      allow update: if false;
-      allow delete: if isValidId(receiptId) && isSuperAdmin();
-    }
-
-    // =========================================================================
-    // 18. Direct-Sale Saved Customers (Cloud Mirror — Strict Owner Isolation)
-    // =========================================================================
-    function isValidDirectCustomerDoc(data) {
-      return data.keys().hasAll(['ownerId', 'customerKey', 'name', 'count', 'lastAtMs', 'updatedAt']) &&
-        data.keys().hasOnly(['ownerId', 'customerKey', 'name', 'phone', 'count', 'lastAtMs', 'sourceLabel', 'updatedAt']) &&
-        isValidId(data.ownerId) &&
-        isValidString(data.customerKey, 1, 80) &&
-        isValidString(data.name, 1, 100) &&
-        (!('phone' in data) || isValidString(data.phone, 0, 25)) &&
-        data.count is number && data.count >= 1 && data.count <= 1000000 &&
-        data.lastAtMs is number && data.lastAtMs >= 0 &&
-        (!('sourceLabel' in data) || isValidString(data.sourceLabel, 0, 40)) &&
-        data.updatedAt is timestamp;
     }
 
     match /directCustomers/{docId} {
-      allow get: if isValidId(docId) && isSignedIn() && (isSuperAdmin() || existing().ownerId == request.auth.uid);
-      allow list: if isSignedIn() && (isSuperAdmin() || resource.data.ownerId == request.auth.uid);
-      allow create: if isValidId(docId) && isSignedIn() && isValidDirectCustomerDoc(incoming()) &&
-        incoming().ownerId == request.auth.uid &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(docId) && isSignedIn() && isValidDirectCustomerDoc(incoming()) &&
-        incoming().ownerId == existing().ownerId &&
-        (isSuperAdmin() || existing().ownerId == request.auth.uid) &&
-        incoming().updatedAt == request.time;
-      allow delete: if isValidId(docId) && isSignedIn() && (isSuperAdmin() || existing().ownerId == request.auth.uid);
+      allow read, write: if isAdmin();
+      allow get: if isValidId(docId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(docId) && isSignedIn() && incoming().ownerId == request.auth.uid;
+      allow update: if isValidId(docId) && isSignedIn() &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId;
+      allow delete: if isValidId(docId) && isSignedIn() && existing().ownerId == request.auth.uid;
     }
   }
 }

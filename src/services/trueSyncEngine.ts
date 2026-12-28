@@ -22,12 +22,10 @@ import {
   isFirestoreOfflineError,
   isFirestoreQuotaError,
 } from '../lib/firebase';
-import { normalizePhone } from '../lib/cardOwnership';
+import { normalizePhone } from './identityService';
 import { safeNumber, safeTimestampMs } from '../lib/safeUtils';
-import { getOfflineSyncQueue } from '../lib/offlineSyncQueue';
 import { getCachedAvailableCards, getPendingOfflineSales } from '../lib/offlineCards';
 import { centralRealtimeStore } from './centralRealtimeStore';
-import { autoSyncEngine } from './autoSyncEngine';
 import {
   clearQuotaExceeded,
   isQuotaExceededActive,
@@ -325,8 +323,7 @@ export async function runCloudDiagnostics(
   const isAgent = role === 'agent';
   const ownerPhoneNormalized = normalizePhone(profile?.phone || '');
   const liveConnected = Boolean(options?.liveConnected);
-  const pendingOfflineCount =
-    getOfflineSyncQueue(uid || undefined).length + getPendingOfflineSales(uid || undefined).length;
+  const pendingOfflineCount = getPendingOfflineSales(uid || undefined).length;
 
   let cachedCardsCount = centralRealtimeStore.getAllCards().length;
   try {
@@ -340,7 +337,7 @@ export async function runCloudDiagnostics(
     // ignore
   }
 
-  const lastSyncedAt = autoSyncEngine.getSnapshot().lastSyncedAt;
+  const lastSyncedAt = centralRealtimeStore.getLastCardsSyncAtMs();
 
   // 1. Lightweight Single-Doc Server Ping (`settings/global`, fallback `users/{uid}`)
   let pingMs = 0;
@@ -680,8 +677,7 @@ export function computeAdminWatchdog(topupRequests: TopupRequest[]): AdminWatchd
     }
   }
 
-  const pendingOfflineCount =
-    getOfflineSyncQueue().length + getPendingOfflineSales().length;
+  const pendingOfflineCount = getPendingOfflineSales().length;
   const issues: AdminWatchdogSummary['issues'] = [];
   if (stuckProcessingTopups > 0) {
     issues.push({

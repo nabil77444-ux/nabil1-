@@ -176,18 +176,6 @@ export default defineConfig(({ command, mode }) => {
             if (id.includes('node_modules/lucide-react/')) {
               return 'vendor-icons';
             }
-            if (id.includes('node_modules/jspdf/') || id.includes('node_modules/html2canvas/')) {
-              return 'vendor-export';
-            }
-            if (id.includes('node_modules/xlsx/')) {
-              return 'vendor-xlsx';
-            }
-            if (id.includes('node_modules/pdfjs-dist/')) {
-              return 'vendor-pdf';
-            }
-            if (id.includes('node_modules/tesseract.js/')) {
-              return 'vendor-ocr';
-            }
           },
         },
       },

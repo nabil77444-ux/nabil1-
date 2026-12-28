@@ -1,27 +1,35 @@
 /**
- * Unified Card Ownership Single Source of Truth (`cardOwnership.ts`) for TAIBAH NET.
+ * Unified Identity Resolution Service (`src/services/identityService.ts`)
+ * for TAIBAH NET.
  *
- * Guarantees 100% mathematical parity across:
- *  - Admin inspection of Agent / Client inventory (`AgentCardAuditModal` & `fetchUserCardInventory`)
- *  - Agent / Client personal stock count (`StockCountScreen`)
- *  - Direct & Wholesale Sales (`DirectSaleScreen`, `executeSaleTransaction`)
- *  - Topup Approval & Card Transfer engine (`approveTopupRequest`)
- *  - Reports Center live inventory (`ReportsCenterScreen`)
+ * Single Source of Truth for matching legacy and modern accounts across:
+ *  - `users` (primary Auth profiles)
+ *  - `clients` (legacy directory)
+ *  - `customers` (ledger accounts)
+ *
+ * Guarantees ZERO data loss: reads legacy `uid`, `id`, `docId`, `linkedSourceId`,
+ * `phone` variants (`77xxxxxxx`, `96777xxxxxxx`, `+96777xxxxxxx`, Arabic numerals),
+ * and writes canonical unified owner fields on all new transfers.
  */
 
 const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 const PERSIAN_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
 
-function toAsciiDigits(input: string): string {
+export function toAsciiDigits(input: string): string {
   return input
     .trim()
     .replace(/[٠-٩]/g, (d) => String(ARABIC_DIGITS.indexOf(d)))
     .replace(/[۰-۹]/g, (d) => String(PERSIAN_DIGITS.indexOf(d)));
 }
 
+export function cleanToken(val: unknown): string {
+  if (typeof val !== 'string' && typeof val !== 'number') return '';
+  return String(val).trim();
+}
+
 /**
- * Normalize any Yemeni phone number to pure local ASCII digits (`0-9`)
- * stripping `+967`, `00967`, `967`, spaces, dashes, and Arabic-Indic numerals.
+ * Normalize any Yemeni phone number to pure local ASCII digits (`9` digits when Yemeni),
+ * stripping `+967`, `00967`, `967`, spaces, dashes, and Arabic/Persian numerals.
  */
 export function normalizePhone(phone: unknown): string {
   if (phone === null || phone === undefined) return '';
@@ -33,7 +41,7 @@ export function normalizePhone(phone: unknown): string {
 
 /**
  * Generate all normalized lookup variants for Firestore `where('ownerPhone', '==', ...)`
- * so legacy cards written with `+967`, `967`, or `00967` are still found and repaired.
+ * so legacy cards written with `+967`, `967`, or `00967` are always matched.
  */
 export function buildPhoneQueryVariants(phone: unknown): string[] {
   if (phone === null || phone === undefined) return [];
@@ -51,15 +59,37 @@ export function buildPhoneQueryVariants(phone: unknown): string[] {
   return Array.from(out);
 }
 
-export interface CardOwnershipUser {
+export interface UnifiedIdentityInput {
   uid?: string | null;
   id?: string | null;
   docId?: string | null;
   linkedSourceId?: string | null;
   phone?: string | null;
   email?: string | null;
+  name?: string | null;
   role?: string | null;
 }
+
+export interface UnifiedIdentity {
+  canonicalUid: string;
+  primaryUid: string; // Alias for backward compatibility
+  docId: string;
+  linkedSourceId: string;
+  normalizedPhone: string;
+  name: string;
+  role: 'super_admin' | 'agent' | 'client';
+  isAdmin: boolean;
+  isAgent: boolean;
+  uids: Set<string>;
+  docIds: Set<string>;
+  phones: Set<string>;
+  emails: Set<string>;
+  allTokens: Set<string>;
+  allLowerTokens: Set<string>;
+}
+
+export type CardOwnershipUser = UnifiedIdentityInput;
+export type UserIdentitySet = UnifiedIdentity;
 
 export interface CardOwnershipRecord {
   ownerId?: string | null;
@@ -72,24 +102,9 @@ export interface CardOwnershipRecord {
   previousOwnerId?: string | null;
 }
 
-export interface UserIdentitySet {
-  primaryUid: string;
-  docId: string;
-  normalizedPhone: string;
-  role: string;
-  isAdmin: boolean;
-  isAgent: boolean;
-  uids: Set<string>;
-  docIds: Set<string>;
-  phones: Set<string>;
-  emails: Set<string>;
-  allTokens: Set<string>;
-  allLowerTokens: Set<string>;
-}
-
-function isUserIdentitySet(
-  val: CardOwnershipUser | UserIdentitySet | null | undefined
-): val is UserIdentitySet {
+export function isUnifiedIdentity(
+  val: UnifiedIdentityInput | UnifiedIdentity | null | undefined
+): val is UnifiedIdentity {
   return Boolean(
     val &&
       typeof val === 'object' &&
@@ -98,18 +113,10 @@ function isUserIdentitySet(
   );
 }
 
-function cleanToken(val: unknown): string {
-  if (typeof val !== 'string' && typeof val !== 'number') return '';
-  return String(val).trim();
-}
-
-/**
- * Build a complete, deduplicated identity set strictly scoped to a single account.
- */
-export function buildUserIdentitySet(
-  user: CardOwnershipUser | null | undefined,
+export function buildUnifiedIdentity(
+  user: UnifiedIdentityInput | null | undefined,
   fallbackUid?: string
-): UserIdentitySet {
+): UnifiedIdentity {
   const uids = new Set<string>();
   const docIds = new Set<string>();
   const phones = new Set<string>();
@@ -141,6 +148,11 @@ export function buildUserIdentitySet(
   const roleNorm = cleanToken(user?.role).toLowerCase();
   const isAdmin = roleNorm === 'super_admin' || roleNorm === 'admin';
   const isAgent = roleNorm === 'agent';
+  const role: 'super_admin' | 'agent' | 'client' = isAdmin
+    ? 'super_admin'
+    : isAgent
+      ? 'agent'
+      : 'client';
 
   if (user) {
     addUid(user.uid);
@@ -172,7 +184,7 @@ export function buildUserIdentitySet(
     addAll('admin');
   }
 
-  const primaryUid =
+  const canonicalUid =
     cleanToken(user?.uid) ||
     cleanToken(user?.id) ||
     cleanToken(fallbackUid) ||
@@ -180,14 +192,19 @@ export function buildUserIdentitySet(
   const docId =
     cleanToken(user?.docId) ||
     cleanToken(user?.linkedSourceId) ||
-    primaryUid;
+    canonicalUid;
+  const linkedSourceId = cleanToken(user?.linkedSourceId);
   const normalizedPhone = normalizePhone(user?.phone);
+  const name = cleanToken(user?.name);
 
   return {
-    primaryUid,
+    canonicalUid,
+    primaryUid: canonicalUid,
     docId,
+    linkedSourceId,
     normalizedPhone,
-    role: roleNorm || 'client',
+    name,
+    role,
     isAdmin,
     isAgent,
     uids,
@@ -199,7 +216,9 @@ export function buildUserIdentitySet(
   };
 }
 
-function phoneMatchesIdentity(rawPhone: unknown, identity: UserIdentitySet): boolean {
+export const buildUserIdentitySet = buildUnifiedIdentity;
+
+export function phoneMatchesIdentity(rawPhone: unknown, identity: UnifiedIdentity): boolean {
   if (identity.phones.size === 0) return false;
   const norm = normalizePhone(rawPhone);
   if (norm.length >= 7 && identity.phones.has(norm)) return true;
@@ -210,22 +229,18 @@ function phoneMatchesIdentity(rawPhone: unknown, identity: UserIdentitySet): boo
 }
 
 /**
- * Determine strictly whether `card` belongs to `userOrSet`.
- *
- * Isolation guarantee:
- *  - Cards owned by another user UID (not in this user's identity set) NEVER leak to an agent or client.
- *  - `card.agentId` represents the sender (Admin or parent Agent) when `ownerId` is set to a recipient,
- *    so it is NEVER treated as ownership unless `ownerId` is empty or `allowAgentField` is explicitly enabled.
+ * Determine whether `card` belongs to `userOrSet` across all legacy & unified fields.
+ * Strictly isolates Admin vault vs Agent vs Client so zero cards leak or disappear.
  */
 export function doesCardBelongToUser(
   card: CardOwnershipRecord | null | undefined,
-  userOrSet: CardOwnershipUser | UserIdentitySet | null | undefined,
+  userOrSet: UnifiedIdentityInput | UnifiedIdentity | null | undefined,
   options?: { allowAdminCentral?: boolean; allowAgentField?: boolean }
 ): boolean {
   if (!card || !userOrSet) return false;
-  const identity = isUserIdentitySet(userOrSet)
+  const identity = isUnifiedIdentity(userOrSet)
     ? userOrSet
-    : buildUserIdentitySet(userOrSet);
+    : buildUnifiedIdentity(userOrSet);
 
   const allowAdminCentral = options?.allowAdminCentral ?? identity.isAdmin;
 
@@ -233,12 +248,19 @@ export function doesCardBelongToUser(
   const ownerIdLower = ownerIdRaw.toLowerCase();
   const ownerDocIdRaw = cleanToken(card.ownerDocId);
   const ownerDocIdLower = ownerDocIdRaw.toLowerCase();
+  const ownerRoleLower = cleanToken(card.ownerRole).toLowerCase();
   const clientIdRaw = cleanToken(card.clientId);
   const assignedToRaw = cleanToken(card.assignedTo);
   const agentIdRaw = cleanToken(card.agentId);
 
   if (identity.isAdmin && allowAdminCentral) {
-    if (!ownerIdRaw || ownerIdLower === 'admin' || ownerIdLower === 'super_admin') {
+    if (
+      !ownerIdRaw ||
+      ownerIdLower === 'admin' ||
+      ownerIdLower === 'super_admin' ||
+      ownerRoleLower === 'super_admin' ||
+      ownerRoleLower === 'admin'
+    ) {
       return true;
     }
     if (identity.allTokens.has(ownerIdRaw) || identity.allLowerTokens.has(ownerIdLower)) {
@@ -253,7 +275,7 @@ export function doesCardBelongToUser(
     return false;
   }
 
-  // Direct ownerId match (UID, linkedSourceId, docId, email, or phone stored inside ownerId)
+  // Direct ownerId match
   if (
     ownerIdRaw &&
     (identity.allTokens.has(ownerIdRaw) ||
@@ -273,8 +295,12 @@ export function doesCardBelongToUser(
     return true;
   }
 
-  // Legacy clientId / assignedTo match (only if not explicitly owned by admin vault 'admin'/'super_admin')
-  const isVaultOwner = ownerIdLower === 'super_admin' || ownerIdLower === 'admin';
+  // Legacy clientId / assignedTo / ownerPhone match (excluding Admin vault)
+  const isVaultOwner =
+    ownerIdLower === 'super_admin' ||
+    ownerIdLower === 'admin' ||
+    ownerRoleLower === 'super_admin' ||
+    ownerRoleLower === 'admin';
   if (!isVaultOwner) {
     if (
       clientIdRaw &&
@@ -297,7 +323,7 @@ export function doesCardBelongToUser(
     }
   }
 
-  // Fallback for legacy agent cards where ownerId was left empty
+  // Legacy agentId field (only if ownerId is empty OR caller explicitly permits)
   if (
     agentIdRaw &&
     (!ownerIdRaw || options?.allowAgentField === true) &&
@@ -309,15 +335,11 @@ export function doesCardBelongToUser(
   return false;
 }
 
-/**
- * Returns true if a card legitimately belongs to `identity` via phone/docId/clientId/assignedTo,
- * yet its stored `ownerId` does not match `identity.primaryUid` (meaning it needs silent auto-repair).
- */
 export function doesCardNeedOwnerIdRepair(
   card: CardOwnershipRecord | null | undefined,
-  identity: UserIdentitySet
+  identity: UnifiedIdentity
 ): boolean {
-  if (!card || !identity.primaryUid || identity.isAdmin) return false;
+  if (!card || !identity.canonicalUid || identity.isAdmin) return false;
   if (!doesCardBelongToUser(card, identity, { allowAdminCentral: false, allowAgentField: false })) {
     return false;
   }
@@ -325,14 +347,14 @@ export function doesCardNeedOwnerIdRepair(
   const currentOwnerDocId = cleanToken(card.ownerDocId);
   const currentOwnerPhone = normalizePhone(card.ownerPhone);
   return (
-    currentOwnerId !== identity.primaryUid ||
+    currentOwnerId !== identity.canonicalUid ||
     (identity.docId && !currentOwnerDocId) ||
     (identity.normalizedPhone.length >= 7 && currentOwnerPhone !== identity.normalizedPhone)
   );
 }
 
 /**
- * Build canonical required owner fields written on EVERY new card transfer / topup.
+ * Canonical unified owner fields written on EVERY new card transfer / topup.
  */
 export function buildCanonicalCardOwnerFields(recipient: {
   uid: string;
@@ -354,4 +376,40 @@ export function buildCanonicalCardOwnerFields(recipient: {
     ownerName: cleanToken(recipient.name).slice(0, 128),
     ownerRole: recipient.role,
   };
+}
+
+/**
+ * Resolve a recipient's full canonical identity by cross-matching `users`, `clients`, and `customers`.
+ */
+export function resolveCanonicalUserFromList<T extends UnifiedIdentityInput>(
+  target: UnifiedIdentityInput,
+  managedUsers: T[]
+): UnifiedIdentity {
+  const targetPhone = normalizePhone(target.phone);
+  const targetUid = cleanToken(target.uid || target.id);
+  const targetDocId = cleanToken(target.docId || target.linkedSourceId);
+
+  const match = managedUsers.find((u) => {
+    const uUid = cleanToken(u.uid || u.id);
+    const uDoc = cleanToken(u.docId || u.linkedSourceId);
+    const uPhone = normalizePhone(u.phone);
+    if (targetUid && (uUid === targetUid || uDoc === targetUid)) return true;
+    if (targetDocId && (uUid === targetDocId || uDoc === targetDocId)) return true;
+    if (targetPhone.length >= 7 && uPhone === targetPhone) return true;
+    return false;
+  });
+
+  if (match) {
+    return buildUnifiedIdentity({
+      uid: cleanToken(match.uid || match.id || targetUid),
+      docId: cleanToken(targetDocId || match.docId || match.uid || match.id),
+      linkedSourceId: cleanToken(match.linkedSourceId || target.linkedSourceId),
+      phone: normalizePhone(match.phone || target.phone),
+      email: cleanToken(match.email || target.email),
+      name: cleanToken(match.name || target.name),
+      role: cleanToken(match.role || target.role || 'client'),
+    });
+  }
+
+  return buildUnifiedIdentity(target);
 }

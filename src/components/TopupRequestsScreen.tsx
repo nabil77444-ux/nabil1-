@@ -22,7 +22,7 @@ import {
 import { useFirebase } from '../contexts/FirebaseContext';
 import { normalizeDigits } from '../lib/firebase';
 import { openWhatsAppShare } from '../lib/exportUtils';
-import { isOfflineQueuedTopupId } from '../lib/offlineSyncQueue';
+const isOfflineQueuedTopupId = (reqId: string): boolean => String(reqId || '').startsWith('offline_');
 import {
   EXCLUSIVE_PACKAGES,
   formatCount,

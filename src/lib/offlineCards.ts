@@ -1,7 +1,7 @@
 import { EXCLUSIVE_PACKAGES, type SaleDoc, type SaleLineItem } from '../types/taibah';
-import { buildUserIdentitySet, doesCardBelongToUser, normalizePhone } from './cardOwnership';
+import { buildUserIdentitySet, doesCardBelongToUser, normalizePhone } from '../services/identityService';
 import { normalizeDigits } from './firebase';
-import { getAvailableCardsForPackage } from '../utils/cardMatcher';
+import { getAvailableCardsForPackage } from '../services/inventoryService';
 
 export type CardInventoryKind = 'electronic' | 'paper';
 

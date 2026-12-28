@@ -645,94 +645,21 @@ async function renderRoyalCanvasFallback2D(
 }
 
 /**
- * Render Royal Document to crisp HD Canvas.
- * Strips Tailwind v4 `oklch()` / `color-mix()` stylesheets inside html2canvas `onclone`
- * so html2canvas NEVER crashes on unsupported CSS color functions, with pure Canvas 2D fallback.
+ * Render Royal Document directly with zero-dependency Pure Canvas 2D engine
+ * (eliminates heavy html2canvas bundle and prevents oklch/color-mix crashes).
  */
 async function renderRoyalCanvas(payload: PrintableDocumentPayload): Promise<HTMLCanvasElement> {
   const logoSrc = await getOfficialLogoDataUrl();
-
   try {
-    const { default: html2canvas } = await import('html2canvas');
-    const container = document.createElement('div');
-    container.style.position = 'fixed';
-    container.style.left = '-10000px';
-    container.style.top = '0';
-    container.style.zIndex = '-1';
-    container.style.background = '#ffffff';
-    container.innerHTML = buildRoyalDocumentHTML(payload, logoSrc);
-    document.body.appendChild(container);
-
-    try {
-      if (document.fonts?.ready) {
-        await Promise.race([
-          document.fonts.ready,
-          new Promise((resolve) => setTimeout(resolve, 600)),
-        ]);
-      }
-    } catch {
-      // ignore font wait errors
+    if (document.fonts?.ready) {
+      await Promise.race([
+        document.fonts.ready,
+        new Promise((resolve) => setTimeout(resolve, 400)),
+      ]);
     }
-
-    const imgs = Array.from(container.querySelectorAll('img'));
-    await Promise.all(
-      imgs.map(
-        (img) =>
-          new Promise<void>((resolve) => {
-            if (img.complete) return resolve();
-            img.onload = () => resolve();
-            img.onerror = () => resolve();
-            setTimeout(() => resolve(), 1500);
-          })
-      )
-    );
-
-    try {
-      const target = container.firstElementChild as HTMLElement;
-      const estimatedHeight = Math.max(target.scrollHeight || 900, 600);
-      // Clamp scale so tall reports never exceed Android WebView GPU canvas texture limits
-      const safeScale = Math.min(2.2, Math.max(1.25, 6400 / estimatedHeight));
-
-      const canvas = await html2canvas(target, {
-        scale: safeScale,
-        useCORS: true,
-        allowTaint: false,
-        backgroundColor: '#ffffff',
-        logging: false,
-        onclone: (clonedDoc) => {
-          // CRITICAL FIX: Remove Tailwind v4 stylesheets containing `oklch()` / `oklab()` /
-          // `color-mix()` that crash html2canvas 1.4.1 color parser!
-          clonedDoc.querySelectorAll('style, link[rel="stylesheet"]').forEach((node) => {
-            const href = node.getAttribute('href') || '';
-            if (href.includes('fonts.googleapis.com')) return;
-            node.remove();
-          });
-          const resetStyle = clonedDoc.createElement('style');
-          resetStyle.textContent = `
-            * { box-sizing: border-box; }
-            html, body {
-              margin: 0 !important;
-              padding: 0 !important;
-              background: #ffffff !important;
-              color: #0f172a !important;
-              font-family: 'Cairo', system-ui, -apple-system, sans-serif !important;
-              direction: rtl !important;
-            }
-          `;
-          clonedDoc.head.appendChild(resetStyle);
-        },
-      });
-      if (canvas && canvas.width > 0 && canvas.height > 0) {
-        return canvas;
-      }
-    } finally {
-      container.remove();
-    }
-  } catch (err) {
-    console.warn('html2canvas fallback triggered:', err);
+  } catch {
+    // ignore font wait errors
   }
-
-  // Zero-Fail Pure Canvas 2D Fallback
   return renderRoyalCanvasFallback2D(payload, logoSrc);
 }
 
@@ -915,45 +842,96 @@ export async function exportAsHDImage(payload: PrintableDocumentPayload): Promis
 }
 
 /**
- * Generate and share/download a crisp Arabic RTL A4 PDF with smart auto-fit
- * so short/medium invoices fit cleanly on a single A4 page with zero trailing blank pages.
+ * Build a minimal, valid single-page PDF 1.4 wrapping a JPEG byte stream (zero jsPDF dependency).
+ */
+function buildSinglePageJpegPdfBlob(
+  jpegBytes: Uint8Array,
+  imgWidthPx: number,
+  imgHeightPx: number
+): Blob {
+  // Fit neatly onto A4 portrait (595.28 x 841.89 pt) with 22pt margins
+  const pageW = 595.28;
+  const pageH = 841.89;
+  const margin = 22;
+  const usableW = pageW - margin * 2;
+  const usableH = pageH - margin * 2;
+  const scale = Math.min(usableW / Math.max(1, imgWidthPx), usableH / Math.max(1, imgHeightPx));
+  const drawW = imgWidthPx * scale;
+  const drawH = imgHeightPx * scale;
+  const drawX = margin + (usableW - drawW) / 2;
+  const drawY = pageH - margin - drawH;
+
+  const enc = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  const offsets: number[] = [0];
+  let bytePos = 0;
+
+  const pushStr = (s: string) => {
+    const b = enc.encode(s);
+    chunks.push(b);
+    bytePos += b.length;
+  };
+  const pushBytes = (b: Uint8Array) => {
+    chunks.push(b);
+    bytePos += b.length;
+  };
+
+  pushStr('%PDF-1.4\n%\xFF\xFF\xFF\xFF\n');
+
+  offsets.push(bytePos);
+  pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+
+  offsets.push(bytePos);
+  pushStr('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n');
+
+  offsets.push(bytePos);
+  pushStr(
+    `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageW.toFixed(2)} ${pageH.toFixed(2)}] ` +
+      '/Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n'
+  );
+
+  offsets.push(bytePos);
+  pushStr(
+    `4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${Math.round(imgWidthPx)} /Height ${Math.round(imgHeightPx)} ` +
+      `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.length} >>\nstream\n`
+  );
+  pushBytes(jpegBytes);
+  pushStr('\nendstream\nendobj\n');
+
+  const contentStream = `q ${drawW.toFixed(2)} 0 0 ${drawH.toFixed(2)} ${drawX.toFixed(2)} ${drawY.toFixed(2)} cm /Im0 Do Q`;
+  offsets.push(bytePos);
+  pushStr(`5 0 obj\n<< /Length ${contentStream.length} >>\nstream\n${contentStream}\nendstream\nendobj\n`);
+
+  const xrefOffset = bytePos;
+  pushStr(`xref\n0 ${offsets.length}\n0000000000 65535 f \n`);
+  for (let i = 1; i < offsets.length; i++) {
+    pushStr(`${String(offsets[i]).padStart(10, '0')} 00000 n \n`);
+  }
+  pushStr(`trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`);
+
+  const merged = new Uint8Array(bytePos);
+  let cursor = 0;
+  for (const c of chunks) {
+    merged.set(c, cursor);
+    cursor += c.length;
+  }
+  return new Blob([merged], { type: 'application/pdf' });
+}
+
+/**
+ * Generate and share/download a crisp Arabic RTL A4 PDF (zero jsPDF/html2canvas dependency).
  */
 export async function exportAsArabicPDF(payload: PrintableDocumentPayload): Promise<ExportShareResult> {
-  const [canvas, { jsPDF }] = await Promise.all([renderRoyalCanvas(payload), import('jspdf')]);
-  const imgData = canvas.toDataURL('image/jpeg', 0.94);
-  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const pageWidth = pdf.internal.pageSize.getWidth();
-  const pageHeight = pdf.internal.pageSize.getHeight();
-  const margin = 8;
-  const usableWidth = pageWidth - margin * 2;
-  const usableHeight = pageHeight - margin * 2;
-  const rawImgHeight = (canvas.height * usableWidth) / canvas.width;
-
-  // Smart Auto-Fit: if content fits on 1 page OR overflows by <= 22%, scale smoothly to fit 1 crisp A4 page
-  if (rawImgHeight <= usableHeight * 1.22) {
-    const scaleDown = rawImgHeight > usableHeight ? usableHeight / rawImgHeight : 1;
-    const renderW = usableWidth * scaleDown;
-    const renderH = rawImgHeight * scaleDown;
-    const xOffset = margin + (usableWidth - renderW) / 2;
-    pdf.addImage(imgData, 'JPEG', xOffset, margin, renderW, renderH);
-  } else {
-    let heightLeft = rawImgHeight;
-    let position = margin;
-
-    pdf.addImage(imgData, 'JPEG', margin, position, usableWidth, rawImgHeight);
-    heightLeft -= usableHeight;
-
-    // Require > 5mm remaining content before adding a new page (prevents stray empty trailing pages)
-    while (heightLeft > 5) {
-      position = heightLeft - rawImgHeight + margin;
-      pdf.addPage();
-      pdf.addImage(imgData, 'JPEG', margin, position, usableWidth, rawImgHeight);
-      heightLeft -= usableHeight;
-    }
+  const canvas = await renderRoyalCanvas(payload);
+  const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.92);
+  const base64 = jpegDataUrl.split(',')[1] || '';
+  const binaryStr = atob(base64);
+  const jpegBytes = new Uint8Array(binaryStr.length);
+  for (let i = 0; i < binaryStr.length; i++) {
+    jpegBytes[i] = binaryStr.charCodeAt(i);
   }
-
   const safeName = `${payload.fileName.replace(/[^\w\u0600-\u06FF-]+/g, '_')}.pdf`;
-  const pdfBlob = pdf.output('blob');
+  const pdfBlob = buildSinglePageJpegPdfBlob(jpegBytes, canvas.width, canvas.height);
   return shareOrDownloadFile(pdfBlob, safeName, 'pdf', payload.title, payload.shareText, payload.sharePhone);
 }
 
@@ -995,21 +973,36 @@ export async function printRoyalDocument(payload: PrintableDocumentPayload): Pro
 }
 
 /**
- * Export structured data to Excel (.xlsx) with RTL sheet direction via dynamic import.
+ * Export structured data to an Excel-compatible UTF-8 BOM CSV spreadsheet
+ * (zero heavy xlsx dependency while preserving full Arabic text in Excel).
  */
 export async function exportAsExcel(
-  sheetName: string,
+  _sheetName: string,
   headers: string[],
   rows: Array<Array<string | number>>,
   fileName: string
 ): Promise<void> {
-  const XLSX = await import('xlsx');
-  const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-  worksheet['!views'] = [{ rightToLeft: true }];
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, sheetName.slice(0, 30));
-  const safeName = `${fileName.replace(/[^\w\u0600-\u06FF-]+/g, '_')}.xlsx`;
-  XLSX.writeFile(workbook, safeName);
+  const escapeCell = (value: string | number): string => {
+    const str = String(value ?? '');
+    if (/[",\r\n]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+  const csvLines = [headers, ...rows].map((row) => row.map(escapeCell).join(','));
+  const bom = '\uFEFF';
+  const blob = new Blob([bom + csvLines.join('\r\n')], {
+    type: 'text/csv;charset=utf-8;',
+  });
+  const safeName = `${fileName.replace(/[^\w\u0600-\u06FF-]+/g, '_')}.csv`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = safeName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 /**

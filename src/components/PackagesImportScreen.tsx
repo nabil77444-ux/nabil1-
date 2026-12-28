@@ -80,130 +80,64 @@ export const PackagesImportScreen: React.FC<PackagesImportScreenProps> = ({ hide
       const ext = file.name.toLowerCase().split('.').pop() || '';
       let extractedText = '';
 
-      if (ext === 'txt' || ext === 'csv') {
+      if (ext === 'txt' || ext === 'csv' || ext === 'tsv') {
         extractedText = await file.text();
-      } else if (ext === 'xlsx' || ext === 'xls') {
-        setParsingStatus('جاري قراءة ملف Excel بسرعة عالية...');
-        const [buffer, XLSX] = await Promise.all([file.arrayBuffer(), import('xlsx')]);
-        const wb = XLSX.read(buffer, { type: 'array' });
-        const parts: string[] = [];
-        for (const sheetName of wb.SheetNames) {
-          const sheet = wb.Sheets[sheetName];
-          const rows = XLSX.utils.sheet_to_json<Array<unknown>>(sheet, { header: 1 });
-          for (const row of rows) {
-            parts.push(row.map((cell) => String(cell ?? '')).join(' '));
-          }
-        }
-        extractedText = parts.join('\n');
       } else if (ext === 'pdf') {
         const parseStart = performance.now();
-        setParsingStatus('جاري استخراج أرقام الكروت من ملف PDF بالتوازي بسرعة فائقة...');
+        setParsingStatus('جاري استخراج أرقام الكروت من ملف PDF بسرعة فائقة...');
         const buffer = await file.arrayBuffer();
         const bytes = new Uint8Array(buffer);
-        let pdfCodes: string[] = [];
+        const decoder = new TextDecoder('latin1');
+        const rawLatin = decoder.decode(bytes);
+        const chunks: string[] = [rawLatin];
 
-        try {
-          const pdfjsLib = await import('pdfjs-dist');
-          try {
-            pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-              'pdfjs-dist/build/pdf.worker.min.mjs',
-              import.meta.url
-            ).toString();
-          } catch {
-            // Worker URL fallback handled gracefully by pdfjs
-          }
+        // Zero-dependency FlateDecode stream inflation via native Chromium/WebView DecompressionStream
+        if (typeof DecompressionStream !== 'undefined') {
+          let searchFrom = 0;
+          let streamsChecked = 0;
+          while (streamsChecked < 180) {
+            const sIdx = rawLatin.indexOf('stream', searchFrom);
+            if (sIdx === -1) break;
+            let dataStart = sIdx + 6;
+            if (rawLatin[dataStart] === '\r' && rawLatin[dataStart + 1] === '\n') dataStart += 2;
+            else if (rawLatin[dataStart] === '\n' || rawLatin[dataStart] === '\r') dataStart += 1;
+            const eIdx = rawLatin.indexOf('endstream', dataStart);
+            if (eIdx === -1) break;
+            searchFrom = eIdx + 9;
+            streamsChecked += 1;
 
-          const loadingTask = pdfjsLib.getDocument({
-            data: bytes,
-            disableFontFace: true,
-            useSystemFonts: true,
-          });
-          const pdf = await loadingTask.promise;
-          const totalPages = pdf.numPages || 0;
-          const allPageCodes: string[][] = new Array(totalPages);
-
-          // Step 1 (Primary Ultra-Fast Path): Parallel direct text extraction across all pages (ZERO Canvas, ZERO OCR)
-          const PAGE_WAVE = 40;
-          for (let start = 1; start <= totalPages; start += PAGE_WAVE) {
-            const end = Math.min(totalPages, start + PAGE_WAVE - 1);
-            setParsingStatus(`استخراج نصي فائق السرعة للصفحات ${start} - ${end} من ${totalPages}...`);
-            const pageNumbers = Array.from({ length: end - start + 1 }, (_, i) => start + i);
-            await Promise.all(
-              pageNumbers.map(async (pageNum) => {
-                const page = await pdf.getPage(pageNum);
-                try {
-                  const content = await page.getTextContent({ includeMarkedContent: false });
-                  const items = content?.items || [];
-                  const chunks: string[] = [];
-                  for (let i = 0; i < items.length; i++) {
-                    const item = items[i];
-                    if (item && 'str' in item && item.str) {
-                      chunks.push(item.str);
-                    }
-                  }
-                  allPageCodes[pageNum - 1] = extractVoucherNumbers(chunks.join(' '));
-                } finally {
-                  page.cleanup();
-                }
-              })
-            );
-          }
-
-          pdfCodes = allPageCodes.flat();
-
-          // Step 2 (OCR Fallback ONLY if PDF is a scanned image with 0 extractable text codes)
-          if (pdfCodes.length === 0 && totalPages > 0) {
-            const maxOcrPages = Math.min(totalPages, 15);
-            setParsingStatus(
-              `الملف عبارة عن صور ممسوحة — جاري تشغيل خطة OCR البديلة (${maxOcrPages} صفحة)...`
-            );
-            const Tesseract = await import('tesseract.js');
-            const ocrParts: string[] = [];
-            for (let pageNum = 1; pageNum <= maxOcrPages; pageNum++) {
-              setParsingStatus(`قراءة ضوئية (OCR) للصفحة ${pageNum} من ${maxOcrPages}...`);
-              const page = await pdf.getPage(pageNum);
-              try {
-                const viewport = page.getViewport({ scale: 1.75 });
-                const canvas = document.createElement('canvas');
-                canvas.width = Math.round(viewport.width);
-                canvas.height = Math.round(viewport.height);
-                const ctx = canvas.getContext('2d');
-                if (ctx) {
-                  await page.render({ canvasContext: ctx, viewport, canvas }).promise;
-                  const ocrRes = await Tesseract.recognize(canvas, 'eng');
-                  if (ocrRes?.data?.text) {
-                    ocrParts.push(ocrRes.data.text);
-                  }
-                }
-              } finally {
-                page.cleanup();
-              }
+            const streamBytes = bytes.slice(dataStart, eIdx);
+            if (streamBytes.length < 8 || streamBytes.length > 2_000_000) continue;
+            try {
+              const ds = new DecompressionStream('deflate');
+              const writer = ds.writable.getWriter();
+              void writer.write(streamBytes).then(() => writer.close()).catch(() => {});
+              const inflated = await new Response(ds.readable).text();
+              if (inflated) chunks.push(inflated);
+            } catch {
+              // Skip non-deflate or raw streams gracefully
             }
-            pdfCodes = extractVoucherNumbers(ocrParts.join('\n'));
           }
-
-          await loadingTask.destroy();
-          extractedText = pdfCodes.join('\n');
-          const sec = ((performance.now() - parseStart) / 1000).toFixed(1);
-          if (pdfCodes.length > 0) {
-            setParsingStatus(`تم استخراج ${pdfCodes.length} رقم خلال ${sec} ثانية ⚡`);
-          }
-        } catch {
-          // Clean fallback: decode raw PDF bytes text stream if pdfjs worker is restricted
-          const decoder = new TextDecoder('latin1');
-          extractedText = decoder.decode(buffer);
         }
+
+        const pdfCodes = extractVoucherNumbers(chunks.join('\n'));
+        extractedText = pdfCodes.join('\n');
+        const sec = ((performance.now() - parseStart) / 1000).toFixed(1);
+        if (pdfCodes.length > 0) {
+          setParsingStatus(`تم استخراج ${pdfCodes.length} رقم خلال ${sec} ثانية ⚡`);
+        }
+      } else if (ext === 'xlsx' || ext === 'xls') {
+        notifyInfo(
+          'صيغة Excel ثقيلة أُزيلت لتخفيف حجم التطبيق',
+          'احفظ الملف بصيغة CSV أو TXT أو PDF لاستيراده فوراً وبسرعة فائقة.'
+        );
+        return;
       } else if (['png', 'jpg', 'jpeg', 'webp'].includes(ext)) {
-        setParsingStatus('جاري تحليل الصورة واستخراج الأرقام عبر OCR...');
-        const Tesseract = await import('tesseract.js');
-        const result = await Tesseract.recognize(file, 'eng', {
-          logger: (m) => {
-            if (m.status === 'recognizing text' && typeof m.progress === 'number') {
-              setParsingStatus(`جاري قراءة الصورة (OCR): ${Math.round(m.progress * 100)}%`);
-            }
-          },
-        });
-        extractedText = result?.data?.text || '';
+        notifyInfo(
+          'تم إزالة محرك OCR الثقيل لتقليص حجم APK لأقل من 10 ميجا',
+          'انسخ أرقام الكروت أو اختر ملف TXT / CSV / PDF نصي للاستيراد الفوري.'
+        );
+        return;
       } else {
         extractedText = await file.text();
       }
@@ -212,7 +146,7 @@ export const PackagesImportScreen: React.FC<PackagesImportScreenProps> = ({ hide
       const allCodes = extractVoucherNumbers(extractedText);
       const uniqueCodes = Array.from(new Set(allCodes));
       if (uniqueCodes.length === 0) {
-        notifyInfo('لم يُعثر على أرقام كروت (10 أو 11 خانة)', 'تأكد من وضوح الملف أو الصق الأرقام مباشرة.');
+        notifyInfo('لم يُعثر على أرقام كروت (10 أو 11 خانة)', 'تأكد من أن الملف نصي (TXT / CSV / PDF) أو الصق الأرقام مباشرة.');
       } else {
         setRawText((prev) =>
           prev.trim() ? `${prev.trim()}\n${uniqueCodes.join('\n')}` : uniqueCodes.join('\n')

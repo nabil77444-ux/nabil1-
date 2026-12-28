@@ -29,7 +29,7 @@ import { centralRealtimeStore } from '../services/centralRealtimeStore';
 import {
   buildUserIdentitySet,
   doesCardBelongToUser,
-} from '../lib/cardOwnership';
+} from '../services/identityService';
 import {
   canonicalPackageId,
   getLocallyLockedCards,
