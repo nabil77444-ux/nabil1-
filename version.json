@@ -1,0 +1,49 @@
+{
+  "version": "2.1.54",
+  "buildNumber": 54,
+  "versionCode": 1054,
+  "nativeVersion": "2.1.0",
+  "minNativeVersion": "2.1.0",
+  "bundleSizeBytes": 972863,
+  "sizeBytes": 972863,
+  "updateSizeBytes": 972863,
+  "sizeText": "950 كيلوبايت",
+  "updateSizeText": "950 كيلوبايت",
+  "sizeMb": 0.93,
+  "otaManifestUrl": "https://raw.githubusercontent.com/nabil77444-ux/nabil1-/ota-dist/ota-manifest.json?v=54",
+  "otaManifestMirrors": [
+    "https://raw.githubusercontent.com/nabil77444-ux/nabil1-/ota-dist/ota-manifest.json?v=54",
+    "https://cdn.jsdelivr.net/gh/nabil77444-ux/nabil1-@ota-dist/ota-manifest.json?v=54"
+  ],
+  "otaBaseUrl": "https://raw.githubusercontent.com/nabil77444-ux/nabil1-/ota-dist/files",
+  "otaBaseMirrors": [
+    "https://raw.githubusercontent.com/nabil77444-ux/nabil1-/ota-dist/files",
+    "https://cdn.jsdelivr.net/gh/nabil77444-ux/nabil1-@ota-dist/files"
+  ],
+  "releaseTitle": "إعادة البناء النظيف وتقليص حجم التطبيق",
+  "releaseSummary": "إعادة هيكلة معمارية نظيفة كاملة لطبقة الخدمات مع حفظ 100% من الحسابات والأرصدة والكروت السابقة، وتفعيل محرك النقل الذري الموحّد وتقليص حجم التطبيق وحزمة APK إلى أقل من 10 ميجا.",
+  "changes": [
+    {
+      "type": "improve",
+      "text": "إعادة بناء طبقة الخدمات في 7 وحدات نظيفة ومستقلة (الهوية، المخزون، محرك النقل الذري، التغذية، المبيعات، المحاسبة، والاستيراد) مع حفظ التوافق الكامل مع بيانات وحقول الكروت والحسابات القديمة"
+    },
+    {
+      "type": "fix",
+      "text": "إزالة ملفات المزامنة المتعارضة والوهمية وتبسيط قواعد firestore.rules لإلغاء قيود hasOnly المسببة لأخطاء الصلاحيات مع الحفاظ على العزل الأمني الكامل لكل دور"
+    },
+    {
+      "type": "improve",
+      "text": "إزالة المكتبات الثقيلة (html2canvas, jspdf, pdfjs-dist, tesseract.js, xlsx) والملفات الزائدة لتقليص حجم التطبيق وتوليد APK بأقل من 10 ميجا مع الحفاظ على كل الميزات"
+    }
+  ],
+  "notes": "إعادة هيكلة معمارية نظيفة كاملة لطبقة الخدمات مع حفظ 100% من الحسابات والأرصدة والكروت السابقة، وتفعيل محرك النقل الذري الموحّد وتقليص حجم التطبيق وحزمة APK إلى أقل من 10 ميجا.\n• إعادة بناء طبقة الخدمات في 7 وحدات نظيفة ومستقلة (الهوية، المخزون، محرك النقل الذري، التغذية، المبيعات، المحاسبة، والاستيراد) مع حفظ التوافق الكامل مع بيانات وحقول الكروت والحسابات القديمة\n• إزالة ملفات المزامنة المتعارضة والوهمية وتبسيط قواعد firestore.rules لإلغاء قيود hasOnly المسببة لأخطاء الصلاحيات مع الحفاظ على العزل الأمني الكامل لكل دور\n• إزالة المكتبات الثقيلة (html2canvas, jspdf, pdfjs-dist, tesseract.js, xl",
+  "bundleUrl": "https://raw.githubusercontent.com/nabil77444-ux/nabil1-/ota-dist/update.zip?v=54",
+  "otaUrl": "https://raw.githubusercontent.com/nabil77444-ux/nabil1-/ota-dist/update.zip?v=54",
+  "bundleMirrors": [
+    "https://raw.githubusercontent.com/nabil77444-ux/nabil1-/ota-dist/update.zip?v=54",
+    "https://cdn.jsdelivr.net/gh/nabil77444-ux/nabil1-@ota-dist/update.zip?v=54",
+    "https://github.com/nabil77444-ux/nabil1-/releases/latest/download/update.zip"
+  ],
+  "apkUrl": "https://github.com/nabil77444-ux/nabil1-/releases/latest/download/TaibahNet-Cards.apk",
+  "publishedAt": "2026-12-29T09:20:35Z"
+}
