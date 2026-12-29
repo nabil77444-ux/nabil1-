@@ -218,10 +218,10 @@ export const DirectSaleScreen: React.FC<DirectSaleScreenProps> = ({ hideNumbers 
   // Silent auto-cache into IndexedDB whenever opening Direct Sale online (keeps offline pool 100% fresh without manual tap)
   const didSilentWarmupRef = useRef(false);
   useEffect(() => {
-    if (!isOnline || didSilentWarmupRef.current || isRefreshingInventory) return;
+    if (!isOnline || didSilentWarmupRef.current || isRefreshingInventory || localOfflineCards.length > 0) return;
     didSilentWarmupRef.current = true;
     void refreshMyInventory(false);
-  }, [isOnline, isRefreshingInventory, refreshMyInventory]);
+  }, [isOnline, isRefreshingInventory, localOfflineCards.length, refreshMyInventory]);
 
   // Unified Single Source of Truth + O(1) indexed Map per package
   const isEffectivelyOffline =

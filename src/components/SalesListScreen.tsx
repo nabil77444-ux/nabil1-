@@ -31,6 +31,7 @@ import {
 } from '../lib/exportUtils';
 import { ContactPickerButton } from './ContactPickerButton';
 import { ExportPreviewModal } from './ExportPreviewModal';
+import { WholesaleInvoiceModal } from './WholesaleInvoiceModal';
 import {
   formatCount,
   formatDateTimeAr,
@@ -201,6 +202,7 @@ export const SalesListScreen: React.FC<SalesListScreenProps> = ({ hideNumbers, o
 
   // Modals
   const [selectedSale, setSelectedSale] = useState<SaleDoc | null>(null);
+  const [invoiceModalSale, setInvoiceModalSale] = useState<SaleDoc | null>(null);
   const [exportPreview, setExportPreview] = useState<ExportShareResult | null>(null);
   const [editingSale, setEditingSale] = useState<SaleDoc | null>(null);
   const [editBuyerName, setEditBuyerName] = useState('');
@@ -795,6 +797,21 @@ export const SalesListScreen: React.FC<SalesListScreenProps> = ({ hideNumbers, o
                                     remainingToDeliver
                                   );
                                   if (deliveredNums.length > 0) {
+                                    const updatedItems = (selectedSale.items || []).map((it) =>
+                                      it.packageId === item.packageId
+                                        ? {
+                                            ...it,
+                                            delivered: (it.delivered || 0) + deliveredNums.length,
+                                            cardNumbers: deliveredNums.slice(0, 200),
+                                          }
+                                        : it
+                                    );
+                                    setInvoiceModalSale({
+                                      ...selectedSale,
+                                      items: updatedItems,
+                                      deliveredCards: (selectedSale.deliveredCards || 0) + deliveredNums.length,
+                                      cardNumbers: deliveredNums.slice(0, 200),
+                                    });
                                     setSelectedSale(null);
                                   }
                                 } finally {
@@ -1044,6 +1061,13 @@ export const SalesListScreen: React.FC<SalesListScreenProps> = ({ hideNumbers, o
           </div>
         </div>
       )}
+
+      <WholesaleInvoiceModal
+        sale={invoiceModalSale}
+        operationTitle="فاتورة تسليم متبقي (جملة)"
+        appSettings={appSettings}
+        onClose={() => setInvoiceModalSale(null)}
+      />
 
       <ExportPreviewModal result={exportPreview} onClose={() => setExportPreview(null)} />
     </div>

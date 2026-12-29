@@ -28,6 +28,7 @@ import {
 import { ContactPickerButton } from './ContactPickerButton';
 import { ExportPreviewModal } from './ExportPreviewModal';
 import { PackageCardTile } from './PackageCardTile';
+import { WholesaleInvoiceModal } from './WholesaleInvoiceModal';
 import {
   EXCLUSIVE_PACKAGES,
   formatDateTimeAr,
@@ -88,12 +89,15 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
   // Multi-package cart
   const [cart, setCart] = useState<Record<string, number>>({});
   const [submitting, setSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
 
   // Modals
   const [showNewRecipientModal, setShowNewRecipientModal] = useState(false);
   const [newRecName, setNewRecName] = useState('');
   const [newRecPhone, setNewRecPhone] = useState('');
   const [completedSale, setCompletedSale] = useState<SaleDoc | null>(null);
+  const [completedInvoiceTitle, setCompletedInvoiceTitle] = useState<string | undefined>(undefined);
+  const [completedInvoiceBalance, setCompletedInvoiceBalance] = useState<number | null>(null);
   const [exportPreview, setExportPreview] = useState<ExportShareResult | null>(null);
 
   const recipientOptions = useMemo(() => {
@@ -232,6 +236,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
   );
 
   const handleExecuteWholesale = async (autoPrint = false) => {
+    if (submitLockRef.current) return;
     if (selectedItems.length === 0) {
       notifyWarning('اختر باقة واحدة على الأقل');
       return;
@@ -241,6 +246,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
       return;
     }
 
+    submitLockRef.current = true;
     setSubmitting(true);
     try {
       const selectedOpt = recipientOptions.find((o) => o.key === selectedRecipientKey);
@@ -272,6 +278,20 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
       });
 
       if (sale) {
+        const matchedUser = selectedOpt?.id
+          ? managedUsers.find((u) => u.uid === selectedOpt.id)
+          : undefined;
+        const nextBalance = matchedUser
+          ? Math.round((matchedUser.balance || 0) + (sale.remainingAmount || 0))
+          : null;
+        setCompletedInvoiceTitle(
+          isElectronic
+            ? deliveryMode === 'partial'
+              ? 'فاتورة كروت إلكترونية (تسليم على دفعات)'
+              : 'فاتورة كروت إلكترونية (جملة)'
+            : 'فاتورة كروت ورقية بالجملة'
+        );
+        setCompletedInvoiceBalance(nextBalance);
         setCompletedSale(sale);
         setCart({});
         setNotes('');
@@ -282,6 +302,7 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
         }
       }
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
@@ -713,16 +734,46 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
               </div>
               <button
                 type="button"
+                disabled={submitting}
                 onClick={async () => {
+                  if (submitLockRef.current) return;
                   const pendingItem = (s.items || []).find(
                     (i) => i.quantity - i.delivered - (i.returned || 0) > 0
                   );
-                  if (pendingItem) {
+                  if (!pendingItem) return;
+                  submitLockRef.current = true;
+                  setSubmitting(true);
+                  try {
                     const rem = pendingItem.quantity - pendingItem.delivered - (pendingItem.returned || 0);
-                    await deliverPartialCards(s, pendingItem.packageId, rem);
+                    const deliveredNums = await deliverPartialCards(s, pendingItem.packageId, rem);
+                    if (deliveredNums.length > 0) {
+                      const nextItems = (s.items || []).map((it) =>
+                        it.packageId === pendingItem.packageId
+                          ? {
+                              ...it,
+                              delivered: (it.delivered || 0) + deliveredNums.length,
+                              cardNumbers: [...(it.cardNumbers || []), ...deliveredNums].slice(0, 200),
+                            }
+                          : it
+                      );
+                      const matchedUser = s.buyerId
+                        ? managedUsers.find((u) => u.uid === s.buyerId)
+                        : undefined;
+                      setCompletedInvoiceTitle('فاتورة تسليم متبقي (جملة)');
+                      setCompletedInvoiceBalance(matchedUser ? Math.round(matchedUser.balance || 0) : null);
+                      setCompletedSale({
+                        ...s,
+                        items: nextItems,
+                        deliveredCards: (s.deliveredCards || 0) + deliveredNums.length,
+                        cardNumbers: deliveredNums.slice(0, 200),
+                      });
+                    }
+                  } finally {
+                    submitLockRef.current = false;
+                    setSubmitting(false);
                   }
                 }}
-                className="min-h-[34px] px-3 rounded-lg bg-emerald-600 text-white text-[11px] font-extrabold shrink-0"
+                className="min-h-[34px] px-3 rounded-lg bg-emerald-600 text-white text-[11px] font-extrabold shrink-0 disabled:opacity-60"
               >
                 تسليم المتبقي
               </button>
@@ -801,112 +852,15 @@ export const WholesaleCardsScreen: React.FC<WholesaleCardsScreenProps> = ({ mode
         </div>
       )}
 
-      {/* POST-SALE UNIFIED INVOICE & SHARE MODAL */}
-      {completedSale && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 overflow-y-auto">
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#163269] shadow-2xl overflow-hidden my-auto">
-            <div className="royal-header-3d px-4 py-3.5 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-6 h-6 text-emerald-400" />
-                <div>
-                  <h3 className="text-sm font-extrabold text-white">تم إصدار الفاتورة بنجاح ✅</h3>
-                  <p className="text-[11px] font-bold text-[#FDE68A]">
-                    {completedSale.invoiceNumber} · {completedSale.buyerName}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCompletedSale(null)}
-                className="w-8 h-8 rounded-full bg-white/15 text-white flex items-center justify-center"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-4 space-y-3">
-              {/* Per-Denomination Breakdown Summary */}
-              <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-[#163269]/60 p-2.5 space-y-1">
-                <div className="text-[11px] font-extrabold text-[#1A365D] dark:text-[#FDE68A]">
-                  تفصيل الفئات ({getBuyerRoleArabicLabel(completedSale.buyerRole, completedSale.saleType)} — {getBuyerPriceTierLabel(completedSale.buyerRole, completedSale.saleType, completedSale.discountRate)}):
-                </div>
-                {buildSingleSaleBreakdown(completedSale, appSettings).map((b) => (
-                  <div
-                    key={b.key}
-                    className="flex items-center justify-between gap-2 text-[11px] font-extrabold tabular-nums"
-                  >
-                    <span className="text-slate-700 dark:text-slate-200">فئة {formatNumEn(b.denomination)} ريال</span>
-                    <span className="text-[#1A365D] dark:text-[#FDE68A]">{b.formulaText}</span>
-                  </div>
-                ))}
-              </div>
-
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-800 border-2 border-[#1A365D]/50 dark:border-blue-500/40 p-3 text-xs font-bold whitespace-pre-wrap leading-relaxed max-h-56 overflow-y-auto">
-                {buildWholesaleMessage(completedSale)}
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => openWhatsAppShare(completedSale.buyerPhone, buildWholesaleMessage(completedSale))}
-                  className="min-h-[42px] rounded-xl bg-emerald-600 text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
-                >
-                  <Send className="w-4 h-4" />
-                  واتساب
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openSmsShare(completedSale.buyerPhone, buildWholesaleMessage(completedSale))}
-                  className="min-h-[42px] rounded-xl bg-blue-600 text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
-                >
-                  <MessageSquare className="w-4 h-4" />
-                  SMS
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      const res = await exportAsHDImage(buildWholesalePrintable(completedSale));
-                      notifySuccess('تم تجهيز الملف بنجاح ✅');
-                      if (!res.sharedNatively) setExportPreview(res);
-                    } catch {
-                      notifyError('تعذر إنشاء الصورة');
-                    }
-                  }}
-                  className="min-h-[40px] rounded-xl gold-btn-3d text-[#0F172A] text-xs font-extrabold flex items-center justify-center gap-1.5"
-                >
-                  <ImageDown className="w-4 h-4" />
-                  صورة HD
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      const res = await exportAsArabicPDF(buildWholesalePrintable(completedSale));
-                      notifySuccess('تم تجهيز الملف بنجاح ✅');
-                      if (!res.sharedNatively) setExportPreview(res);
-                    } catch {
-                      notifyError('تعذر إنشاء PDF');
-                    }
-                  }}
-                  className="min-h-[40px] rounded-xl bg-red-600 text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
-                >
-                  <FileDown className="w-4 h-4" />
-                  PDF عربي
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void printRoyalDocument(buildWholesalePrintable(completedSale))}
-                  className="col-span-2 min-h-[40px] rounded-xl bg-[#1A365D] text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
-                >
-                  <Printer className="w-4 h-4 text-[#FDE68A]" />
-                  طباعة الفاتورة الرسمية
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* POST-SALE UNIFIED WHOLESALE INVOICE MODAL */}
+      <WholesaleInvoiceModal
+        sale={completedSale}
+        operationTitle={completedInvoiceTitle}
+        currentBalance={completedInvoiceBalance}
+        appSettings={appSettings}
+        defaultIncludeCardNumbers={!isElectronic || (completedSale?.cardNumbers?.length || 0) <= 30}
+        onClose={() => setCompletedSale(null)}
+      />
 
       <ExportPreviewModal result={exportPreview} onClose={() => setExportPreview(null)} />
     </div>

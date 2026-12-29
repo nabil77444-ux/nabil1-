@@ -316,10 +316,12 @@ export interface TopupActionResult {
   ok: boolean;
   message?: string;
   transferredCount?: number;
+  transferredCardIds?: string[];
   actualTotalAmount?: number;
   transferBatchId?: string;
   needsPartialConfirm?: boolean;
   shortages?: TopupShortageItem[];
+  invoiceSale?: SaleDoc;
 }
 
 export function isPendingTopupStatus(status?: string | null): boolean {

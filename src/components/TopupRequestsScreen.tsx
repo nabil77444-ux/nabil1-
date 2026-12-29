@@ -22,6 +22,7 @@ import {
 import { useFirebase } from '../contexts/FirebaseContext';
 import { normalizeDigits } from '../lib/firebase';
 import { openWhatsAppShare } from '../lib/exportUtils';
+import { WholesaleInvoiceModal } from './WholesaleInvoiceModal';
 const isOfflineQueuedTopupId = (reqId: string): boolean => String(reqId || '').startsWith('offline_');
 import {
   EXCLUSIVE_PACKAGES,
@@ -34,6 +35,7 @@ import {
   SUPER_ADMIN_CONFIG,
   TAIBAH_ASSETS,
   type PackageDoc,
+  type SaleDoc,
   type TopupLineItem,
   type TopupRequest,
   type TopupShortageItem,
@@ -350,6 +352,13 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
     report: Awaited<ReturnType<typeof auditTopupRequestParity>> | null;
   } | null>(null);
 
+  // Unified post-approval wholesale invoice modal
+  const [approvedInvoice, setApprovedInvoice] = useState<{
+    sale: SaleDoc;
+    title: string;
+    balance: number | null;
+  } | null>(null);
+
   const handleOpenParityAudit = async (req: TopupRequest) => {
     setParityState({ req, loading: true, busy: false, report: null });
     try {
@@ -404,6 +413,20 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
           type: 'success',
           text: result.message || 'تم قبول التغذية ونقل الكروت بنجاح',
         });
+        if ('invoiceSale' in result && result.invoiceSale) {
+          const matchedUser = managedUsers.find((u) => u.uid === req.requesterId);
+          const nextBal = matchedUser
+            ? Math.round((matchedUser.balance || 0) + (result.invoiceSale.remainingAmount || 0))
+            : null;
+          setApprovedInvoice({
+            sale: result.invoiceSale,
+            title:
+              result.invoiceSale.status === 'partial'
+                ? 'فاتورة تنفيذ طلب تغذية (جزئي)'
+                : 'فاتورة تنفيذ طلب تغذية',
+            balance: nextBal,
+          });
+        }
       } else if (result.needsPartialConfirm && result.shortages && result.shortages.length > 0) {
         setPartialConfirm({ req, shortages: result.shortages });
       } else if (result.message) {
@@ -1938,7 +1961,18 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
                           if (!parityState.report) return;
                           setParityState((s) => (s ? { ...s, busy: true } : null));
                           const missingItems = parityState.report.items.filter((i) => i.missing > 0);
-                          await completeTopupShortage(parityState.req, missingItems);
+                          const fixRes = await completeTopupShortage(parityState.req, missingItems);
+                          if (fixRes.ok && fixRes.invoiceSale) {
+                            const matchedUser = managedUsers.find((u) => u.uid === parityState.req.requesterId);
+                            const nextBal = matchedUser
+                              ? Math.round((matchedUser.balance || 0) + (fixRes.invoiceSale.remainingAmount || 0))
+                              : null;
+                            setApprovedInvoice({
+                              sale: fixRes.invoiceSale,
+                              title: 'فاتورة إكمال نقص تغذية',
+                              balance: nextBal,
+                            });
+                          }
                           setParityState(null);
                         }}
                         className="w-full min-h-[42px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 disabled:opacity-60"
@@ -1975,6 +2009,16 @@ export const TopupRequestsScreen: React.FC<TopupRequestsScreenProps> = ({ hideNu
           </div>
         </div>
       )}
+
+      {/* UNIFIED WHOLESALE INVOICE MODAL AFTER TOPUP APPROVAL */}
+      <WholesaleInvoiceModal
+        sale={approvedInvoice?.sale || null}
+        operationTitle={approvedInvoice?.title}
+        currentBalance={approvedInvoice?.balance ?? null}
+        appSettings={appSettings}
+        defaultIncludeCardNumbers={false}
+        onClose={() => setApprovedInvoice(null)}
+      />
     </div>
   );
 };

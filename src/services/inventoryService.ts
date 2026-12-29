@@ -501,7 +501,8 @@ export function computePackageCounts(
     out[pkg.id] = { electronic: 0, paper: 0, total: 0 };
   }
   const seen = new Set<string>();
-  const isAdmin = cleanToken(user?.role).toLowerCase() === 'super_admin';
+  const roleNorm = cleanToken(user?.role).toLowerCase();
+  const isAdmin = roleNorm === 'super_admin' || roleNorm === 'admin';
 
   for (const c of cards) {
     if (c.sold === true) continue;

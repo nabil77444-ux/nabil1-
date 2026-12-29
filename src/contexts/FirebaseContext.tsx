@@ -1156,15 +1156,41 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         notifyError('تعذر إتمام البيع', res.error || 'تحقق من المخزون.');
         return null;
       }
-      // Remove sold cards from local RAM immediately for instant UI feedback
-      if (res.sale.cardNumbers?.length) {
-        const soldSet = new Set(res.sale.cardNumbers);
-        setOwnedCards((prev) => prev.filter((c) => !soldSet.has(c.cardNumber)));
+      // Remove sold/transferred cards from local RAM immediately (zero server reload!)
+      const removedIds = new Set(res.affectedCardIds || []);
+      const removedNums = new Set(res.sale.cardNumbers || []);
+      if (removedIds.size > 0 || removedNums.size > 0) {
+        setOwnedCards((prev) =>
+          prev.filter((c) => !removedIds.has(c.id) && !removedNums.has(c.cardNumber))
+        );
       }
-      notifySuccess('تم تنفيذ البيع وتأكيده على السيرفر بنجاح ✅');
+      // Non-blocking background side effects
+      void writeAuditLog(
+        input.saleType === 'direct' ? 'بيع مباشر' : input.saleType === 'paper_invoice' ? 'فاتورة ورقية' : 'بيع جملة',
+        `${res.sale.totalCards} كرت بمبلغ ${Math.round(res.sale.totalAmount)} ر.ي إلى ${res.sale.buyerName}`,
+        {
+          targetId: res.sale.buyerId,
+          targetName: res.sale.buyerName,
+          amount: Math.round(res.sale.totalAmount),
+          cardCount: res.sale.totalCards,
+        }
+      ).catch(() => {});
+      if (input.saleType === 'electronic_wholesale' && res.sale.buyerId) {
+        void sendCloudNotification({
+          recipientId: res.sale.buyerId,
+          targetRole: res.sale.buyerRole === 'agent' ? 'agent' : 'client',
+          title: 'تم إضافة كروت جديدة لحسابك ✅',
+          body: `تم تحويل ${res.sale.deliveredCards} كرت بمبلغ ${Math.round(res.sale.totalAmount)} ر.ي`,
+          category: 'sale',
+          targetRoute: 'stock_count',
+          type: 'sale',
+          eventId: res.sale.id,
+        }).catch(() => {});
+      }
+      notifySuccess('تم تنفيذ العملية بنجاح ✅');
       return res.sale;
     },
-    [profile, packages, ownedCards, managedUsers, notifyError, notifySuccess]
+    [profile, packages, ownedCards, managedUsers, writeAuditLog, sendCloudNotification, notifyError, notifySuccess]
   );
 
   const deliverPartialCards = useCallback(
@@ -1176,18 +1202,27 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         countToDeliver,
         seller: profile,
         packages,
+        cachedCards: ownedCards,
         managedUsers,
       });
       if (!res.ok) {
         notifyError('تعذر تسليم الدفعة', res.error || '');
         return [];
       }
+      const sentIds = new Set(res.cardIds || []);
       const sentSet = new Set(res.cardNumbers);
-      setOwnedCards((prev) => prev.filter((c) => !sentSet.has(c.cardNumber)));
-      notifySuccess(`تم تسليم ${res.cardNumbers.length} كرت بنجاح وتأكيدها ✅`);
+      setOwnedCards((prev) =>
+        prev.filter((c) => !sentIds.has(c.id) && !sentSet.has(c.cardNumber))
+      );
+      void writeAuditLog('تسليم دفعة متبقية', `تسليم ${res.cardNumbers.length} كرت للفاتورة ${sale.invoiceNumber}`, {
+        targetId: sale.buyerId,
+        targetName: sale.buyerName,
+        cardCount: res.cardNumbers.length,
+      }).catch(() => {});
+      notifySuccess(`تم تسليم ${res.cardNumbers.length} كرت بنجاح ✅`);
       return res.cardNumbers;
     },
-    [profile, packages, managedUsers, notifyError, notifySuccess]
+    [profile, packages, ownedCards, managedUsers, writeAuditLog, notifyError, notifySuccess]
   );
 
   const processSaleReturn = useCallback(
@@ -1335,27 +1370,44 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         approver: profile,
         managedUsers,
         packages,
+        cachedCards: ownedCards,
         allowPartial: options?.allowPartial,
       });
       if (res.ok) {
-        void refreshMyInventory(true);
+        // Remove transferred cards from local RAM immediately (zero server reload!)
+        if (res.transferredCardIds && res.transferredCardIds.length > 0) {
+          const sentIds = new Set(res.transferredCardIds);
+          setOwnedCards((prev) => prev.filter((c) => !sentIds.has(c.id)));
+        }
+        // Non-blocking background notification & audit log
         void sendCloudNotification({
           recipientId: req.requesterId,
           targetRole: req.requesterRole,
           title: 'تمت الموافقة على طلب التغذية ✅',
-          body: `تم نقل ${res.transferredCount} كرت لحسابك وتأكيدها على السيرفر.`,
+          body: `تم نقل ${res.transferredCount} كرت لحسابك بنجاح.`,
           category: 'topup',
           targetRoute: 'stock_count',
           type: 'topup_approved',
           eventId: req.id,
-        });
-        notifySuccess(res.message || 'تمت التغذية بنجاح وتأكيد النقل ✅');
+        }).catch(() => {});
+        void writeAuditLog(
+          'قبول طلب تغذية',
+          `نقل ${res.transferredCount} كرت بمبلغ ${Math.round(res.actualTotalAmount || 0)} ر.ي إلى ${req.requesterName}`,
+          {
+            targetId: req.requesterId,
+            targetName: req.requesterName,
+            amount: Math.round(res.actualTotalAmount || 0),
+            cardCount: res.transferredCount || 0,
+            batchId: res.transferBatchId,
+          }
+        ).catch(() => {});
+        notifySuccess(res.message || 'تمت التغذية بنجاح ✅');
       } else {
         notifyError('تعذر إتمام التغذية', res.message || '');
       }
       return res;
     },
-    [profile, managedUsers, packages, refreshMyInventory, sendCloudNotification, notifySuccess, notifyError]
+    [profile, managedUsers, packages, ownedCards, sendCloudNotification, writeAuditLog, notifySuccess, notifyError]
   );
 
   const rejectTopupRequest = useCallback(
